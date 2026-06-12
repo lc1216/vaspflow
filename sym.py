@@ -1,0 +1,198 @@
+# -*- coding: utf-8 -*-
+import os
+import sys
+import re
+import shutil
+import subprocess
+from pathlib import Path
+
+try:
+    import spglib
+    import numpy as np
+    from ase.io import read as ase_read
+    from ase.io import write as ase_write
+    SPGLIB_AVAILABLE = True
+except ImportError:
+    SPGLIB_AVAILABLE = False
+
+def get_crystal_system(num):
+    """根据空间群编号反演所属晶系"""
+    if 1 <= num <= 2: return "三斜晶系 (Triclinic)"
+    if 3 <= num <= 15: return "单斜晶系 (Monoclinic)"
+    if 16 <= num <= 74: return "正交晶系 (Orthorhombic)"
+    if 75 <= num <= 142: return "四方晶系 (Tetragonal)"
+    if 143 <= num <= 167: return "三方晶系 (Trigonal)"
+    if 168 <= num <= 194: return "六方晶系 (Hexagonal)"
+    if 195 <= num <= 230: return "立方晶系 (Cubic)"
+    return "未知晶系"
+
+def run_sym_workflow(args):
+    """🚀 VASPFLOW SYM 核心：空间群反演 + 多元素群不等价点位极简纯编号造样流"""
+    print("\n======================================================================================")
+    print(" 🔮 VASPFLOW SYM 模块: 晶体空间群拓扑与原子占位对称性深度解析")
+    print("======================================================================================")
+    
+    if not SPGLIB_AVAILABLE:
+        print("[-] 核心错误: 对称性分析功能强依赖 spglib 和 ase 模块！")
+        print("    👉 请先在超算 python 环境中执行: pip install spglib ase")
+        sys.exit(1)
+        
+    poscar_name = args[0] if len(args) > 0 else "POSCAR"
+    poscar_path = Path(poscar_name)
+    
+    if not poscar_path.exists():
+        print(f"[-] VASPFLOW 错误: 未能在当前目录下定位到目标结构文件 '{poscar_name}'！")
+        sys.exit(1)
+        
+    try:
+        print(f"[*] 正在精密流式加载结构质心并构建晶胞矩阵: {poscar_name}...")
+        atoms = ase_read(str(poscar_path))
+        cell = (atoms.get_cell(), atoms.get_scaled_positions(), atoms.get_atomic_numbers())
+        
+        # 唤醒 spglib 核心引擎进行高精度对称性矩阵反演
+        dataset = spglib.get_symmetry_dataset(cell, symprec=1e-5)
+        if not dataset:
+            print("[-] 错误: spglib 对称性矩阵变换反演失败，请检查 POSCAR 晶格几何是否规整。")
+            sys.exit(1)
+            
+        sg_num = dataset['number']
+        sg_symbol = dataset['international']
+        crystal_system = get_crystal_system(sg_num)
+        
+        print(f"\n🏛  【整体晶体群拓扑指标】")
+        print(f"  -> 目标结构源 : {poscar_name}")
+        print(f"  -> 空间群符号 : {sg_symbol}")
+        print(f"  -> 空间群编号 : No. {sg_num}")
+        print(f"  -> 所属晶体系统: {crystal_system}")
+        print("-" * 102)
+        
+        unique_elements = []
+        for sym in atoms.get_chemical_symbols():
+            if sym not in unique_elements: unique_elements.append(sym)
+        
+        for el in unique_elements:
+            print(f"\n✨ 元素 【{el:2s}】 的原子点群占位与对称性分析:")
+            print("-" * 102)
+            print(f" {'Atom_ID':^9} | {'Wyckoff':^9} | {'Site Symmetry':^15} | {'Fractional Coordinates (x, y, z)':^45}")
+            print("-" * 102)
+            for idx, atom in enumerate(atoms):
+                if atom.symbol == el:
+                    wyckoff_letter = dataset['wyckoffs'][idx]
+                    site_sym = dataset['site_symmetry_symbols'][idx]
+                    coord = atoms.get_scaled_positions()[idx]
+                    coord_str = f"{coord[0]:12.6f} {coord[1]:12.6f} {coord[2]:12.6f}"
+                    print(f" {idx+1:^9d} | {wyckoff_letter:^9} | {site_sym:^15} | {coord_str:^45}")
+            print("-" * 102)
+            
+        # =====================================================================
+        # 🧪 多元素群组自动化高阶造样流
+        # =====================================================================
+        print("\n" + "="*102)
+        modify_choice = input("[?] 是否开启不等价原子智能化缺陷/替换造样流? (y/n, 回车默认 n): ").strip().lower()
+        if modify_choice != 'y':
+            print("[*] SYM 分析流程正常结束。")
+            return
+
+        while True:
+            target_el_input = input("\n1. 请输入准备进行造样操作的靶向元素群 (如 Fe,Na): ").strip()
+            target_elements = [el.strip() for el in re.split(r'[,\s]+', target_el_input) if el.strip()]
+            
+            invalid_elements = [el for el in target_elements if not any(atom.symbol == el for atom in atoms)]
+            if not invalid_elements and target_elements: 
+                break
+            print(f"[-] 错误: 元素 {invalid_elements} 并不存在于当前晶格结构中，请重新输入。")
+
+        eq_atoms = dataset['equivalent_atoms']
+        wyckoffs = dataset['wyckoffs']
+        site_symmetries = dataset['site_symmetry_symbols']
+        
+        all_ineq_sites = {}
+        total_folder_count = 0
+        
+        print(f"\n[+] 💡 正在对目标元素群进行多维对称性扫描...")
+        for target_el in target_elements:
+            ineq_sites = {}
+            for idx, atom in enumerate(atoms):
+                if atom.symbol == target_el:
+                    eq_id = eq_atoms[idx]
+                    if eq_id not in ineq_sites:
+                        ineq_sites[eq_id] = {
+                            'rep_idx': idx,
+                            'wyckoff': wyckoffs[idx],
+                            'site_sym': site_symmetries[idx],
+                            'all_indices': []
+                        }
+                    ineq_sites[eq_id]['all_indices'].append(idx)
+            all_ineq_sites[target_el] = ineq_sites
+            total_folder_count += len(ineq_sites)
+            
+            print(f"  -> 元素 【{target_el:2s}】: 包含 {len(ineq_sites)} 组不等价对称性点位")
+            site_counter = 1
+            for eq_id, info in ineq_sites.items():
+                print(f"     └─ 点位 [{target_el}{site_counter}]: 代表原子 ID={info['rep_idx']+1:<3d} | Wyckoff位置={info['wyckoff']} | 点群对称性={info['site_sym']:<6s}")
+                site_counter += 1
+
+        print("\n2. 请选择造样操作类型:")
+        print("  [1] 删除 (Vacancy 缺陷造样 - 移除对应点位的代表原子，构造单空位)")
+        print("  [2] 替换 (Doping  掺杂造样 - 将对应点位的代表原子替换为目标新元素)")
+        action_choice = input("  请输入选项序号 (1/2): ").strip()
+        
+        action_type = None
+        new_el = None
+        if action_choice == '1':
+            action_type = 'vacancy'
+        elif action_choice == '2':
+            action_type = 'replace'
+            new_el = input("   -> 请输入要替换引入的新元素种类 (如 Sb): ").strip()
+        else:
+            print("[-] 输入无效，智能化造样流终止。")
+            return
+
+        # 创建统一的父级收纳文件夹 'sym'
+        parent_dir = Path("sym")
+        parent_dir.mkdir(exist_ok=True)
+
+        print(f"\n>>> 正在向 ./{parent_dir}/ 统一收纳域中并行派发 {total_folder_count} 个独立计算子目录...")
+        
+        for target_el in target_elements:
+            ineq_sites = all_ineq_sites[target_el]
+            site_counter = 1
+            
+            for eq_id, info in ineq_sites.items():
+                rep_idx = info['rep_idx']
+                
+                # 🔍 终极进化命名：替换时完全剥离 _to_xx，直接精简为 Fe1、Fe2、Na1
+                if action_type == 'vacancy':
+                    sub_folder_name = f"{target_el}{site_counter}_vacancy"
+                else:
+                    sub_folder_name = f"{target_el}{site_counter}"
+                    
+                tp = parent_dir / sub_folder_name
+                tp.mkdir(exist_ok=True)
+                
+                # 拷贝原子矩阵原位篡改
+                atoms_mod = atoms.copy()
+                if action_type == 'vacancy':
+                    del atoms_mod[rep_idx]
+                else:
+                    atoms_mod[rep_idx].symbol = new_el
+                    
+                # 写出 POSCAR
+                ase_write(str(tp / "POSCAR"), atoms_mod, format="vasp", direct=True)
+                
+                # 智能继承配置
+                for f in ["INCAR", "KPOINTS", "vasp_slurm.sh"]:
+                    if Path(f).exists(): shutil.copy2(f, tp / f)
+                        
+                # 🔩 自动唤醒 vaspkit 103 精准洗牌新 POTCAR
+                if (tp / "POSCAR").exists():
+                    subprocess.run(['vaspkit'], cwd=tp, input="103\n", text=True, capture_output=True)
+                    
+                print(f"  [√] 子计算域构建完成: ./{parent_dir}/{sub_folder_name}/")
+                site_counter += 1
+            
+        print(f"\n[√] 🎉 所有不等价占位文件夹已成功收纳至 `./{parent_dir}/` 目录下！")
+        
+    except Exception as e:
+        print(f"[-] 解析过程中发生未知异常: {e}")
+        sys.exit(1)

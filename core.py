@@ -1,0 +1,189 @@
+import os
+import sys
+import re
+import math
+from pathlib import Path
+
+# 动态注入 ASE 核心架构
+try:
+    from ase.io import read as ase_read
+    from ase.io import write as ase_write
+    from ase.geometry import find_mic
+    try:
+        from ase.mep import NEB
+    except ImportError:
+        from ase.neb import NEB
+    ASE_AVAILABLE = True
+except ImportError:
+    ase_read = ase_write = find_mic = NEB = None
+    ASE_AVAILABLE = False
+
+# V-MATE 全周期过渡金属数据库
+TM_DATA = {
+    'Sc': {'mag': 1.0, 'u_default': 0.0, 'u_range': '0.0 - 3.0'},
+    'Ti': {'mag': 2.0, 'u_default': 3.0, 'u_range': '2.5 - 4.0'},
+    'V':  {'mag': 3.0, 'u_default': 3.1, 'u_range': '3.0 - 4.0'},
+    'Cr': {'mag': 4.0, 'u_default': 3.5, 'u_range': '3.0 - 4.0'},
+    'Mn': {'mag': 5.0, 'u_default': 4.0, 'u_range': '3.9 - 5.0'},
+    'Fe': {'mag': 4.0, 'u_default': 4.5, 'u_range': '4.0 - 5.3'},
+    'Co': {'mag': 3.0, 'u_default': 3.3, 'u_range': '3.0 - 5.0'},
+    'Ni': {'mag': 2.0, 'u_default': 6.2, 'u_range': '5.0 - 6.5'},
+    'Cu': {'mag': 1.0, 'u_default': 4.0, 'u_range': '4.0 - 5.0'},
+    'Zn': {'mag': 0.0, 'u_default': 0.0, 'u_range': '0.0'},
+    'Y':  {'mag': 0.0, 'u_default': 0.0, 'u_range': '0.0'},
+    'Zr': {'mag': 0.0, 'u_default': 0.0, 'u_range': '0.0'},
+    'Nb': {'mag': 1.0, 'u_default': 0.0, 'u_range': '0.0 - 2.0'},
+    'Mo': {'mag': 3.0, 'u_default': 4.38,'u_range': '2.0 - 4.5'},
+    'Tc': {'mag': 1.0, 'u_default': 0.0, 'u_range': '0.0'},
+    'Ru': {'mag': 1.0, 'u_default': 0.0, 'u_range': '0.0 - 3.0'},
+    'Rh': {'mag': 0.0, 'u_default': 0.0, 'u_range': '0.0'},
+    'Pd': {'mag': 0.0, 'u_default': 0.0, 'u_range': '0.0'},
+    'Ag': {'mag': 0.0, 'u_default': 0.0, 'u_range': '0.0'},
+    'Cd': {'mag': 0.0, 'u_default': 0.0, 'u_range': '0.0'},
+    'Hf': {'mag': 0.0, 'u_default': 0.0, 'u_range': '0.0'},
+    'Ta': {'mag': 0.0, 'u_default': 0.0, 'u_range': '0.0 - 2.0'},
+    'W':  {'mag': 3.0, 'u_default': 0.0, 'u_range': '0.0 - 4.0'},
+    'Re': {'mag': 1.0, 'u_default': 0.0, 'u_range': '0.0'},
+    'Os': {'mag': 1.0, 'u_default': 0.0, 'u_range': '0.0'},
+    'Ir': {'mag': 0.0, 'u_default': 0.0, 'u_range': '0.0'},
+    'Pt': {'mag': 0.0, 'u_default': 0.0, 'u_range': '0.0'},
+    'Au': {'mag': 0.0, 'u_default': 0.0, 'u_range': '0.0'},
+    'Hg': {'mag': 0.0, 'u_default': 0.0, 'u_range': '0.0'}
+}
+TRANSITION_METALS = set(TM_DATA.keys())
+
+def parse_poscar(poscar_path="POSCAR"):
+    if not Path(poscar_path).exists():
+        print(f"[-] V-MATE 错误: 未找到 {poscar_path} 文件！")
+        sys.exit(1)
+    with open(poscar_path, 'r') as f:
+        lines = f.readlines()
+    elements = lines[5].strip().split()
+    counts = [int(x) for x in lines[6].strip().split()]
+    total_atoms = sum(counts)
+    has_tm = any(el in TRANSITION_METALS for el in elements)
+    NON_METALS = {'H', 'He', 'B', 'C', 'N', 'O', 'F', 'Ne', 'Si', 'P', 'S', 'Cl', 'Ar', 'As', 'Se', 'Br', 'Kr', 'Te', 'I', 'Xe', 'At', 'Rn'}
+    only_metals = all(el not in NON_METALS for el in elements)
+    return elements, counts, has_tm, total_atoms, only_metals
+
+def setup_magmom_and_u(elements, counts, has_tm, context_name="体系", u_dict=None):
+    if not has_tm: 
+        return "", "", "", ""
+    magmom_list, ldaul, ldauu, ldauj = [], [], [], []
+    for el, count in zip(elements, counts):
+        if el in TRANSITION_METALS:
+            data = TM_DATA[el]
+            magmom_list.append(f"{count}*{data['mag']}")
+            if u_dict is not None and el in u_dict:
+                u_val = u_dict[el]
+            else:
+                print(f"\n[*] V-MATE 检测到 [{context_name}] 存在过渡金属，准备配置磁矩与 DFT+U...")
+                prompt = f"  [?] 请输入 {context_name} 中 {el} 的 U值 (范围: {data['u_range']}, 回车默认: {data['u_default']}): "
+                u_input = input(prompt).strip()
+                u_val = float(u_input) if u_input else data['u_default']
+                if u_dict is not None:
+                    u_dict[el] = u_val
+            ldaul.append("-1" if abs(u_val) < 0.01 else "2")
+            ldauu.append(str(u_val))
+            ldauj.append("0")
+        else:
+            magmom_list.append(f"{count}*0")
+            ldaul.append("-1")
+            ldauu.append("0")
+            ldauj.append("0")
+    return " ".join(magmom_list), " ".join(ldaul), " ".join(ldauu), " ".join(ldauj)
+
+def get_fft_grid_from_outcar(source_dir="."):
+    outcar_path = Path(source_dir) / "OUTCAR"
+    if not outcar_path.exists(): 
+        return None
+    with open(outcar_path, 'r', encoding='utf-8', errors='ignore') as f:
+        for line in f:
+            if "dimension" in line.lower() and "ngxf" in line.lower() and "support" not in line.lower():
+                mx = re.search(r"NGXF\s*=\s*(\d+)", line, re.IGNORECASE)
+                my = re.search(r"NGYF\s*=\s*(\d+)", line, re.IGNORECASE)
+                mz = re.search(r"NGZF\s*=\s*(\d+)", line, re.IGNORECASE)
+                if mx and my and mz:
+                    return {"NGXF": mx.group(1), "NGYF": my.group(1), "NGZF": mz.group(1)}
+    return None
+
+def get_kspacing_from_kpoints(kpoints_path="KPOINTS"):
+    if Path(kpoints_path).exists():
+        with open(kpoints_path, 'r', encoding='utf-8', errors='ignore') as f:
+            first_line = f.readline()
+            match = re.search(r"K-Spacing:\s*([\d\.]+)", first_line, re.IGNORECASE)
+            if match:
+                return match.group(1).strip()
+    return None
+
+def smart_modify_incar(filepath, overrides, to_disable=None):
+    if to_disable is None: 
+        to_disable = []
+    algo_override = overrides.get('ALGO', None)
+    with open(filepath, 'r', encoding='utf-8', errors='ignore') as f: 
+        raw_lines = f.readlines()
+    lines = [l.replace('\xa0', ' ') for l in raw_lines]
+    key_pattern = re.compile(r"^\s*#?\s*([A-Za-z0-9_]+)\s*=\s*([^#\n(]+)?(.*)?")
+    best_occ = {}
+    for idx, line in enumerate(lines):
+        match = key_pattern.match(line)
+        if match:
+            key = match.group(1).upper()
+            is_active = not line.strip().startswith('#')
+            description = match.group(3) if match.group(3) else ""
+            if key not in best_occ or is_active or not best_occ[key]['is_active']:
+                best_occ[key] = {'idx': idx, 'is_active': is_active, 'desc': description.strip()}
+    valid_indices = {v['idx'] for v in best_occ.values()}
+    intermediate_lines = []
+    for idx, line in enumerate(lines):
+        match = key_pattern.match(line)
+        if match:
+            if idx in valid_indices:
+                key = match.group(1).upper()
+                desc = best_occ[key]['desc']
+                if key in to_disable:
+                    val_str = match.group(2).strip() if match.group(2) else ""
+                    intermediate_lines.append(f"#{key:10} = {val_str:<15} {desc} # Disabled by V-MATE\n")
+                elif key in overrides:
+                    new_val = overrides.pop(key)
+                    intermediate_lines.append(f"{key:10} = {str(new_val):<15} {desc}\n")
+                else:
+                    intermediate_lines.append(line)
+        else:
+            intermediate_lines.append(line)
+    for key, val in overrides.items():
+        intermediate_lines.append(f"{key:10} = {val}\n")
+    intermediate_lines = [l for l in intermediate_lines if not re.match(r"^\s*#?\s*ALGO\s*=", l.strip(), re.IGNORECASE)]
+    if algo_override:
+        algo_line = f"{'ALGO':10} = {str(algo_override):<15} # Set by V-MATE\n"
+    else:
+        algo_line = f"{'ALGO':10} = Fast            # (Normal | Fast | VeryFast)\n"
+    lines_with_algo = []
+    algo_inserted = False
+    for line in intermediate_lines:
+        lines_with_algo.append(line)
+        if re.search(r"^\s*#?\s*NGZF\s*=", line, re.IGNORECASE) and not algo_inserted:
+            lines_with_algo.append(algo_line)
+            algo_inserted = True
+    if not algo_inserted: 
+        lines_with_algo.append(algo_line)
+    final_lines = []
+    headers = ["Calculation", "Parameters", "Relaxation", "Settings"] 
+    i = 0
+    while i < len(lines_with_algo):
+        line = lines_with_algo[i]
+        if "=" not in line and any(h in line for h in headers):
+            has_active = False
+            j = i + 1
+            while j < len(lines_with_algo):
+                nl = lines_with_algo[j]
+                if "=" not in nl and any(h in nl for h in headers): break
+                if "=" in nl and not nl.strip().startswith('#'): 
+                    has_active = True
+                    break
+                j += 1
+            if has_active: final_lines.append(line)
+        else: final_lines.append(line)
+        i += 1
+    with open(filepath, 'w', encoding='utf-8') as f: 
+        f.writelines(final_lines)
