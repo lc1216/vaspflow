@@ -156,9 +156,8 @@ def run_neb_energy_matrix(path_dir, is_dir, fs_dir, inter_dirs, win_size):
     all_shapes = []
     
     for step_idx in range(max_steps):
-        row_vals = [is_fixed_val, fs_fixed_val]
+        row_vals = [is_fixed_val]
         row_str = f" {step_idx + 1:^6} | {f'{is_fixed_val:.4f}':^12} |"
-        inter_vals = []
         
         for d in inter_dirs:
             eng_list = matrix_data[d.name]
@@ -167,33 +166,42 @@ def run_neb_energy_matrix(path_dir, is_dir, fs_dir, inter_dirs, win_size):
             elif step_idx < len(eng_list):
                 v = eng_list[step_idx]
                 row_vals.append(v)
-                inter_vals.append(v)
                 row_str += f" {f'{v:.4f}':^12} |"
             else:
                 v = eng_list[-1]
                 row_vals.append(v)
-                inter_vals.append(v)
                 row_str += f" {f'{v:.4f}*':^12} |"
                 
+        row_vals.append(fs_fixed_val)
+        
         delta_energy = max(row_vals) - min(row_vals)
         all_deltas.append(delta_energy)
         
-        if inter_vals:
-            max_img = max(inter_vals)
-            min_img = min(inter_vals)
-            max_endpoints = max(is_fixed_val, fs_fixed_val)
-            min_endpoints = min(is_fixed_val, fs_fixed_val)
+        # 👑 🔍 High-Precision Discrete Derivative Topology Engine (Local Extrema Counter)
+        num_peaks = 0
+        num_valleys = 0
+        
+        # Scan through intermediate images to detect signs of direction changes
+        for i in range(1, len(row_vals) - 1):
+            left_v = row_vals[i - 1]
+            mid_v = row_vals[i]
+            right_v = row_vals[i + 1]
             
-            if max_img > max_endpoints and min_img < min_endpoints:
-                shape_str = "Mixed"
-            elif max_img > max_endpoints:
-                shape_str = "Hump"
-            elif min_img < min_endpoints:
-                shape_str = "Valley"
-            else:
-                shape_str = "Flat"
+            if mid_v > left_v and mid_v > right_v:
+                num_peaks += 1
+            elif mid_v < left_v and mid_v < right_v:
+                num_valleys += 1
+                
+        # Structural Topology Classification Decision Matrix
+        if num_peaks == 1 and num_valleys == 0:
+            shape_str = "Hump"
+        elif num_peaks == 0 and num_valleys == 1:
+            shape_str = "Valley"
+        elif num_peaks > 1 or num_valleys > 0:
+            shape_str = "Mixed"
         else:
-            shape_str = "N/A"
+            # Monotonic or absolute flat band
+            shape_str = "Flat"
             
         all_shapes.append(shape_str)
         row_str += f" {f'{fs_fixed_val:.4f}':^12} | {f'{delta_energy:.4f}':^12} | {shape_str:^10} |"
@@ -205,60 +213,60 @@ def run_neb_energy_matrix(path_dir, is_dir, fs_dir, inter_dirs, win_size):
     total_steps = len(all_deltas)
     if total_steps < win_size:
         print(f"[-] Info: Total ionic steps ({total_steps}) less than specified window size ({win_size}), skipping rolling analysis.")
-        return
+    else:
+        # Mode A: Last N steps tracking metrics
+        last_window = all_deltas[-win_size:]
+        mean_last = np.mean(last_window)
+        std_last = np.std(last_window)
+        amp_last = max(last_window) - min(last_window)
         
-    # Mode A: Last N steps tracking metrics
-    last_window = all_deltas[-win_size:]
-    mean_last = np.mean(last_window)
-    std_last = np.std(last_window)
-    amp_last = max(last_window) - min(last_window)
-    
-    # Mode B: Best N consecutive steps convergence window slice
-    best_std = float('inf')
-    best_window = None
-    best_start_idx = 0
-    
-    for i in range(total_steps - win_size + 1):
-        current_win = all_deltas[i : i + win_size]
-        current_std = np.std(current_win)
-        if current_std < best_std:
-            best_std = current_std
-            best_window = current_win
-            best_start_idx = i
-            
-    mean_best = np.mean(best_window)
-    amp_best = max(best_window) - min(best_window)
-    
-    # Absolute Summary Matrix Framework Alignment Parameters
-    w_type, w_steps, w_mean, w_std, w_amp = 16, 15, 13, 13, 14
-    header_summary = f" {'Type':^{w_type}} | {'Steps':^{w_steps}} | {'Mean (eV)':^{w_mean}} | {'Std Dev (eV)':^{w_std}} | {'Amp (eV)':^{w_amp}} |"
-    sep_len_summary = len(header_summary)
-    
-    print(f"\n📊 MEP Barrier Profile Rolling Convergence Dashboard (Window Block: {win_size} Steps)")
-    print("=" * sep_len_summary)
-    print(header_summary)
-    print("-" * sep_len_summary)
-    
-    lbl_last = f"Last {win_size} Steps"
-    range_last = f"{total_steps - win_size + 1} - {total_steps}"
-    print(f" {lbl_last:<{w_type}} | {range_last:^{w_steps}} | {f'{mean_last:.4f}':^{w_mean}} | {f'{std_last:.6f}':^{w_std}} | {f'{amp_last:.4f}':^{w_amp}} |")
-          
-    lbl_best = f"Best {win_size} Steps"
-    range_best = f"{best_start_idx + 1} - {best_start_idx + win_size}"
-    print(f" {lbl_best:<{w_type}} | {range_best:^{w_steps}} | {f'{mean_best:.4f}':^{w_mean}} | {f'{best_std:.6f}':^{w_std}} | {f'{amp_best:.4f}':^{w_amp}} |")
-    print("=" * sep_len_summary)
+        # Mode B: Best N consecutive steps convergence window slice
+        best_std = float('inf')
+        best_window = None
+        best_start_idx = 0
+        
+        for i in range(total_steps - win_size + 1):
+            current_win = all_deltas[i : i + win_size]
+            current_std = np.std(current_win)
+            if current_std < best_std:
+                best_std = current_std
+                best_window = current_win
+                best_start_idx = i
+                
+        mean_best = np.mean(best_window)
+        amp_best = max(best_window) - min(best_window)
+        
+        w_type, w_steps, w_mean, w_std, w_amp = 16, 15, 13, 13, 14
+        header_summary = f" {'Type':^{w_type}} | {'Steps':^{w_steps}} | {'Mean (eV)':^{w_mean}} | {'Std Dev (eV)':^{w_std}} | {'Amp (eV)':^{w_amp}} |"
+        sep_len_summary = len(header_summary)
+        
+        print(f"\n📊 MEP Barrier Profile Rolling Convergence Dashboard (Window Block: {win_size} Steps)")
+        print("=" * sep_len_summary)
+        print(header_summary)
+        print("-" * w_type)
+        
+        lbl_last = f"Last {win_size} Steps"
+        range_last = f"{total_steps - win_size + 1} - {total_steps}"
+        print(f" {lbl_last:<{w_type}} | {range_last:^{w_steps}} | {f'{mean_last:.4f}':^{w_mean}} | {f'{std_last:.6f}':^{w_std}} | {f'{amp_last:.4f}':^{w_amp}} |")
+              
+        lbl_best = f"Best {win_size} Steps"
+        range_best = f"{best_start_idx + 1} - {best_start_idx + win_size}"
+        print(f" {lbl_best:<{w_type}} | {range_best:^{w_steps}} | {f'{mean_best:.4f}':^{w_mean}} | {f'{best_std:.6f}':^{w_std}} | {f'{amp_best:.4f}':^{w_amp}} |")
+        print("=" * sep_len_summary)
 
-    # 👑 🔍 New Addition: Automated Target Transition State Step Recommendation Block
+    # SYSTEM RECOMMENDATION FOR TRANSITION STATE ANALYSIS
     rec_step = total_steps
     rec_barrier = all_deltas[-1]
     rec_shape = all_shapes[-1]
     
+    # Secure clean fallback layout length
+    w_box = max(sep_len_main, 72)
     print(f"\n🎯 SYSTEM RECOMMENDATION FOR TRANSITION STATE ANALYSIS")
-    print("=" * sep_len_summary)
+    print("=" * w_box)
     print(f"  Recommended Ionic Step : Step {rec_step} (Final fully-relaxed frame)")
     print(f"  Effective Energy Span  : {rec_barrier:.4f} eV (Global Max - Min)")
     print(f"  Path Topology Shape    : {rec_shape}")
-    print("-" * sep_len_summary)
+    print("-" * w_box)
     
     if rec_shape == "Hump":
         print(f"  Scientific Note: Healthy single-peak profile verified. Ready for activation energy plotting.")
@@ -266,11 +274,11 @@ def run_neb_energy_matrix(path_dir, is_dir, fs_dir, inter_dirs, win_size):
         print(f"  🚨 WARNING: Deep thermodynamic sink detected! Ion is trapped in an intermediate stable phase.")
         print(f"              Extract the structure from path/04/CONTCAR and perform split-path NEB segmentation.")
     elif rec_shape == "Mixed":
-        print(f"  ⚠️ WARNING: Complex profile layout detected. Some images are relaxing into a local well.")
-        print(f"              Run 'conv neb_traj' to verify whether local coordinate collisions occurred.")
+        print(f"  ⚠️ WARNING: Fluctuating multi-peak profile detected. Local traps/valleys found inside the path.")
+        print(f"              Run 'conv neb_traj' immediately to check for coordinate cross-over or multi-step phases.")
     else:
         print(f"  ⚠️ WARNING: Flat potential energy surface. Verify your initial magnetic moments or ionic constraints.")
-    print("=" * sep_len_summary + "\n")
+    print("=" * w_box + "\n")
 
 
 def run_conv_neb_workflow(args=None):
