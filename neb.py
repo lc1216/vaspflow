@@ -75,7 +75,7 @@ def run_neb1_workflow(args):
             idx_start = int(input(f"2. 请输入【IS 起点迁移原子（即 FS 空位位点）】的局部序号 (1-{total_count}): "))
             idx_target = int(input(f"3. 请输入【FS 终点空位占据（即 IS 空位位点）】的局部序号 (1-{total_count}): "))
             if idx_start != idx_target and 1 <= idx_start <= total_count and 1 <= idx_target <= total_count: break
-            print("[-] 错误: 起始迁移原子位置与目标占据位点不能重合，且输入的序号必须在有效范围内！")
+            print("[-] 错误: 起使迁移原子位置与目标占据位点不能重合，且输入的序号必须在有效范围内！")
         except ValueError: print("[-] 输入无效，请输入纯整数序号。")
         
     global_start_idx = elem_entries[idx_start - 1]
@@ -96,7 +96,10 @@ def run_neb1_workflow(args):
     ase_write(str(neb_base / "FS" / "POSCAR"), fs_atoms, format="vasp", direct=True)
     print(f"\n[√] 两端缺陷结构解耦映射成功！\n  -> 初始态结构: ./{target_neb_name}/IS/POSCAR\n  -> 末尾态结构: ./{target_neb_name}/FS/POSCAR")
     
+    # 👑 核心重构点：全量流式反演解析同级母版 INCAR 资产，精准识别自旋极化与 Hubbard U 状态
+    parent_has_spin = False
     shared_u_dict = {el: data['u_default'] for el, data in TM_DATA.items()}
+    
     if Path("INCAR").exists():
         try:
             poscar_to_read = "CONTCAR" if (Path("CONTCAR").exists() and Path("CONTCAR").stat().st_size > 0) else "POSCAR"
@@ -106,19 +109,30 @@ def run_neb1_workflow(args):
                 parent_elements = []
                 for atom in atoms:
                     if atom.symbol not in parent_elements: parent_elements.append(atom.symbol)
+            
             parent_ldauu = None
             with open("INCAR", 'r', encoding='utf-8', errors='ignore') as inf: ilines = inf.readlines()
             for iline in ilines:
                 iline_clean = iline.split('#')[0].split('!')[0].strip()
                 if '=' in iline_clean:
                     k, v = map(str.strip, iline_clean.split('=', 1))
-                    if k.upper() == 'LDAUU': parent_ldauu = v.split(); break
+                    if k.upper() == 'ISPIN' and v == '2':
+                        parent_has_spin = True
+                    if k.upper() == 'LDAUU':
+                        parent_ldauu = v.split()
+                        
             if parent_ldauu and len(parent_ldauu) == len(parent_elements):
                 for el, u_val_str in zip(parent_elements, parent_ldauu):
                     try: shared_u_dict[el] = float(u_val_str)
                     except ValueError: pass
-                print(f"  [√] [参数对齐] 成功自动反演并继承母版 Hubbard U 参数: {shared_u_dict}")
-        except Exception as e: print(f"  [-] 提示: 自动继承母版 U 值时跳过 ({e})")
+                print(f"  [√] [参数对齐] 成功自动反演并继承同级母版 Hubbard U 参数: {shared_u_dict}")
+        except Exception as e: 
+            print(f"  [-] 提示: 自动解析同级母版 INCAR 特征时跳过 ({e})")
+
+    if parent_has_spin:
+        print("  [√] [自旋检测] 监测到同级母版开启了自旋极化 (ISPIN=2)。子环境将联动继承该设定。")
+    else:
+        print("  [-] [自旋检测] 同级母版未开启自旋极化。子环境将强制锁定为无自旋模式。")
 
     k_input_val = "0.04"
     if Path("KPOINTS").exists():
@@ -141,21 +155,25 @@ def run_neb1_workflow(args):
         subprocess.run(['vaspkit'], cwd=target_dir, input=f"102\n2\n{k_input_val}\n", text=True, capture_output=True)
         
         p_elements, p_counts, p_has_tm, _, p_only_metals = parse_poscar(target_dir / "POSCAR")
-        if p_only_metals:
-            mag_str, ldaul, ldauu, ldauj = "", "", "", ""
-            p_has_tm_for_spin = False
-        else:
-            p_has_tm_for_spin = p_has_tm
-            mag_str, ldaul, ldauu, ldauj = setup_magmom_and_u(p_elements, p_counts, p_has_tm_for_spin, context_name=f"NEB-{folder}", u_dict=shared_u_dict)
         
         overrides = {'IBRION': 2, 'NSW': 500, 'ISIF': 2, 'EDIFF': "1E-05", 'EDIFFG': "-3E-02"}
-        if p_has_tm_for_spin:
-            overrides.update({'ISPIN': 2, 'MAGMOM': mag_str, 'LDAU': ".TRUE.", 'LDAUTYPE': 2, 'LDAUL': ldaul, 'LDAUU': ldauu, 'LDAUJ': ldauj})
-        elif p_only_metals:
-            overrides.update({'ISPIN': 1})
-        if grid: overrides.update(grid)
-            
         to_disable = ["IMAGES", "SPRING", "LCLIMB", "IOPT", "ICHAIN", "POTIM"]
+        
+        # 👑 核心控制总线：根据同级母版的自旋极化决断，实施分支覆盖或强力剥离
+        if parent_has_spin:
+            if p_only_metals:
+                overrides['ISPIN'] = 1
+                to_disable.extend(['MAGMOM', 'LDAU', 'LDAUTYPE', 'LDAUL', 'LDAUU', 'LDAUJ'])
+            else:
+                mag_str, ldaul, ldauu, ldauj = setup_magmom_and_u(p_elements, p_counts, p_has_tm, context_name=f"NEB-{folder}", u_dict=shared_u_dict)
+                overrides.update({'ISPIN': 2, 'MAGMOM': mag_str})
+                if p_has_tm:
+                    overrides.update({'LDAU': ".TRUE.", 'LDAUTYPE': 2, 'LDAUL': ldaul, 'LDAUU': ldauu, 'LDAUJ': ldauj})
+        else:
+            overrides['ISPIN'] = 1
+            to_disable.extend(['MAGMOM', 'LDAU', 'LDAUTYPE', 'LDAUL', 'LDAUU', 'LDAUJ'])
+            
+        if grid: overrides.update(grid)
         smart_modify_incar(target_dir / "INCAR", overrides, to_disable)
         
     print("\n" + "=" * 90)
@@ -202,11 +220,11 @@ def run_neb2_workflow(args):
     diff_mic, _ = find_mic(fs_atoms.get_positions() - is_atoms.get_positions(), is_atoms.get_cell(), is_atoms.get_pbc())
     pbc_displacements = np.linalg.norm(diff_mic, axis=1)
     
-    migrating_indices = np.where(pbc_displacements > 0.8)[0]
-    if len(migrating_indices) == 0:
-        migrating_indices = np.array([np.argmax(pbc_displacements)])
+    moving_indices = np.where(pbc_displacements > 0.8)[0]
+    if len(moving_indices) == 0:
+        moving_indices = np.array([np.argmax(pbc_displacements)])
         
-    skeleton_indices = np.array([i for i in range(len(is_atoms)) if i not in migrating_indices])
+    skeleton_indices = np.array([i for i in range(len(is_atoms)) if i not in moving_indices])
     
     current_positions = fs_atoms.get_positions()
     for idx in skeleton_indices:
@@ -235,7 +253,7 @@ def run_neb2_workflow(args):
         
         migrating_symbols = []
         migrating_positions = []
-        for idx in migrating_indices:
+        for idx in moving_indices:
             sym = images[0][idx].symbol
             for r in range(n_replicas):
                 migrating_symbols.append(sym)
@@ -324,7 +342,6 @@ def run_neb3_workflow(args=None):
     print(" 🧭 VASPFLOW NEB 工作流 (三): 过渡态收敛资产链式续算空间组装面板")
     print("======================================================================================")
     
-    # 1. 智能感应当前的工作空间目录结构
     img_dirs = [d for d in cwd.iterdir() if d.is_dir() and re.match(r'^\d\d$', d.name)]
     img_dirs.sort(key=lambda x: x.name)
     
@@ -334,7 +351,6 @@ def run_neb3_workflow(args=None):
         
     end_folder = img_dirs[-1].name
     
-    # 防止原地循环嵌套，如果本身在 path 目录里，则将续算文件夹建立在父级
     if cwd.name == "path":
         restart_base = cwd.parent / "path_restart"
     else:
@@ -343,7 +359,6 @@ def run_neb3_workflow(args=None):
     print(f"[*] 智能判定成功！全新的过渡态续算环境将部署至: ./{restart_base.name}/")
     restart_base.mkdir(exist_ok=True)
     
-    # 2. 对中间及端点镜像资产进行精密平移和 CONTCAR -> POSCAR 转换
     print(f"[*] 正在跨目录拉平原子资产拓扑结构...")
     for d_path in img_dirs:
         d = d_path.name
@@ -351,11 +366,9 @@ def run_neb3_workflow(args=None):
         target_img_dir.mkdir(parents=True, exist_ok=True)
         
         if d == "00" or d == end_folder:
-            # 端点文件夹本来就是标准 POSCAR 固定资产，直接无损拷贝
             shutil.copy2(d_path / "POSCAR", target_img_dir / "POSCAR")
             print(f"  [+] 边界端点 {d} : 继承固定格点 POSCAR 成功")
         else:
-            # 中间演化镜像：提取彻底弛豫好的 CONTCAR 资产作为新一代 POSCAR
             src_contcar = d_path / "CONTCAR"
             if src_contcar.exists() and src_contcar.stat().st_size > 0:
                 shutil.copy2(src_contcar, target_img_dir / "POSCAR")
@@ -364,19 +377,15 @@ def run_neb3_workflow(args=None):
                 shutil.copy2(d_path / "POSCAR", target_img_dir / "POSCAR")
                 print(f"  [-] 演化镜像 {d} : 未检测到有效 CONTCAR，降级沿用旧 POSCAR")
                 
-        # 同步分发底层配套资产
         for f in ["POTCAR", "KPOINTS"]:
             if (cwd / f).exists(): shutil.copy2(cwd / f, target_img_dir / f)
 
-    # 3. 根目录全局资产对齐平移
     for f in ["KPOINTS", "POTCAR", "vasp_slurm.sh"]:
         if (cwd / f).exists(): shutil.copy2(cwd / f, restart_base / f)
         
-    # 将 00 文件夹的结构复制一份作为主干参考 POSCAR，确保 VASP 通过初始化启动检查
     shutil.copy2(restart_base / "00" / "POSCAR", restart_base / "POSCAR")
     print(f"  [√] 主干环境 : 主启动参考文件 ./{restart_base.name}/POSCAR 部署成功")
 
-    # 4. 🎛️ 核心交互：根据自旋开启选择，对 INCAR 参数实施科学重构
     print("-" * 86)
     spin_choice = input("[?] 是否开启自旋极化计算以进行更精准的续算？ (y/n, 默认 y): ").strip().lower() or 'y'
     
@@ -389,7 +398,6 @@ def run_neb3_workflow(args=None):
             overrides = {'ISPIN': 1}
             to_disable = ['MAGMOM', 'LDAU', 'LDAUTYPE', 'LDAUL', 'LDAUU', 'LDAUJ']
         else:
-            # 反演读取原有 INCAR 中的原有 U 值，以防覆盖用户的自定义 U
             shared_u_dict = {el: data['u_default'] for el, data in TM_DATA.items()}
             try:
                 parent_ldauu = None
