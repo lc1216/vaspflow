@@ -19,9 +19,12 @@ def show_help():
 【🧭 NEB 模块 - 过渡态橡皮筋能带寻径】
  - python vaspflow.py neb1                     : 智能缺陷初末态切片衍生 (缺陷位点交互式剥离筛选、初末两端 Hubbard U 轨道拓扑完全互锁绑定防线)
  - python vaspflow.py neb2 [文件夹名]           : 跨周期智能路径插值与算力对齐 (支持 IDPP/Linear 插值、MIC 跨周期边界纠偏、超算核心数整除平齐对齐)
+ - python vaspflow.py neb3                     : 过渡态链式无损续算空间构建 (全量自适应转化 CONTCAR 为新 POSCAR，支持交互式选择重组/剥离自旋、磁矩与 U 参数)
 
 【📊 CONV 模块 - 多维数据矩阵监控中心】
- - python vaspflow.py conv_neb                 : 能带多维度矩阵收敛数据透视 (阶梯流式扫描各子目录 OSZICAR，横向平齐提取排布 F/E0/dE/mag 特性大表)
+ - python vaspflow.py conv neb_energy [n]      : 势垒收敛大表与滚动统计面板 (流式提取真离子步 TOTEN 能量，高精一阶导数拓扑诊断，可选统计步长 n 默认 15)
+ - python vaspflow.py conv neb_traj            : 真实优化路径轨迹无损熔炼 (一键抽取全路径演化资产叠盘，引入 3D 坐标 Unwrapping 机制修复周期性跳转)
+ - python vaspflow.py conv_neb                 : 传统能带多维度矩阵数据透视 (阶梯流式扫描各子目录 OSZICAR，横向平齐提取排布 F/E0/dE/mag 特性大表)
 
 【🔬 ESC 模块 - 电子结构特性分析】
  - python vaspflow.py elf [文件夹名]           : 建立电子定位函数静态分析子目录 (LELF=.TRUE. 静态计算环境一键切换与原始精细网格互锁注入)
