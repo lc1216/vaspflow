@@ -14,12 +14,10 @@ except ImportError as e:
     sys.exit(1)
 
 def main():
-    # 🛡️ 缺省防线：如果未键入任何有效动作，直接拉起全景帮助菜单
     if len(sys.argv) < 2: 
         help_mod.show_help()
         sys.exit(0)
         
-    # 🛰️ 解耦中央指令与外挂流式参数
     cmd = sys.argv[1].lower()
     args = sys.argv[2:]
     
@@ -36,7 +34,6 @@ def main():
         opt.run_geo_workflow()
         
     elif cmd == 'sym':
-        # 🏛️ 空间群占位与多元素智能化缺陷/掺杂造样流
         import sym
         sym.run_sym_workflow(args)
         
@@ -46,9 +43,11 @@ def main():
     elif cmd == 'neb2':
         neb.run_neb2_workflow(args)
         
+    elif cmd == 'neb3':
+        # 👑 闪亮登场：注册 NEB 续算控制中央闸门
+        neb.run_neb3_workflow(args)
+        
     elif cmd in ['conv', 'conv_neb']:    
-        # 👑 核心修复锁死点：强制携带外部 args 参数下发！
-        # 完美支持 "conv neb_energy" 与 "conv neb_traj" 穿透式状态机辨识
         conv.run_conv_neb_workflow(args)
         
     elif cmd == 'chgspin':
@@ -68,7 +67,7 @@ def main():
         
     elif cmd == 'parchg':
         if len(args) < 2:
-            print("[-] VASPFLOW 错误: PARCHG 局部波函数分量提取参数不完整！")
+            print("[-] VASPFLOW 错误: PARCHG 参数不完整！")
             sys.exit(1)
         esc.run_post_workflow(cmd, args)
         

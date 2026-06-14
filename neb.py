@@ -268,7 +268,6 @@ def run_neb2_workflow(args):
     for f in ["INCAR", "KPOINTS", "POTCAR", "vasp_slurm.sh"]:
         if Path(f"IS/{f}").exists(): shutil.copy2(f"IS/{f}", path_base / f)
         
-    # 👑 核心修补：复制 00 镜像的源结构作为主干参考 POSCAR 投放至 path/ 根目录下，彻底解决 VASP 找不到主 POSCAR 报错闪退的问题
     shutil.copy2(is_structure, path_base / "POSCAR")
     print(f"  [√] [区域互锁] 成功向主干路径域分发主参考结构资产: ./{path_base}/POSCAR")
         
@@ -290,11 +289,9 @@ def run_neb2_workflow(args):
             
     spring_val = float(input("\n[?] 请输入 NEB 弹簧力常量 SPRING (格式为负实数, 回车默认 -5.0): ").strip() or -5.0)
     
-    # 清除可能残留在原有电子步 INCAR 中的单行无注释 NEB 标签
     tags_to_strip = ["IMAGES", "SPRING", "IBRION", "POTIM", "LCLIMB", "ICHAIN", "IOPT", "LWAVE", "LCHARG", "ISIF"]
     smart_modify_incar(path_base / "INCAR", {}, to_disable=tags_to_strip)
     
-    # 🔍 核心对齐调整：默认完美切回 VASP 内置标准 NEB (LCLIMB=.FALSE. 且保持原生的步进缩放)
     neb_template = f"""
 # =====================================================================
 # 🧭 NEB & CI-NEB Transition State Search Control Block
@@ -310,19 +307,121 @@ LWAVE  = .FALSE.      # Disable WAVECAR output to drastically save disk space
 # --- Climbing Image Control (Toggle CI-NEB / Standard NEB Mode) ---
 LCLIMB = .FALSE.      # .FALSE. -> Standard NEB (Regular Elastic Band Mode) [DEFAULT]
 # LCLIMB = .TRUE.       # .TRUE.  -> Activate CI-NEB (Climbing Image enabled)
-
-# --- VTST Extension Optimizer Options (Uncomment and set POTIM=0.0 to use VTST code) ---
-# POTIM  = 0.0          # Set POTIM=0.0 to completely disable VASP native optimizer
-# ICHAIN = 0            # 0: NEB method
-# IOPT   = 1            # 1: LBFGS; 2: CG; 3: Quick-Min; 7: FIRE
 """
-    
-    # 追加注入至 path/INCAR 末尾
     with open(path_base / "INCAR", "a", encoding="utf-8") as f:
         f.write(neb_template)
         
     print("\n" + "=" * 80)
     print(f"[√] 🎉 NEB 跨周期路径插值环境组装成功！目标路径执行区: {path_base.resolve()}/")
-    print("    💡 提示：INCAR 默认已锁定为 VASP 自带标准 NEB 模式。若后续需要开启爬坡或外挂优化器，随时在 Vim 中修改即可。")
-    print("" + "=" * 80)
+    print("=" * 80)
     os.chdir(current_origin)
+
+
+def run_neb3_workflow(args=None):
+    """🚀 VASPFLOW NEB-3 : 过渡态链式无损续算空间构建引擎"""
+    cwd = Path.cwd()
+    print("\n======================================================================================")
+    print(" 🧭 VASPFLOW NEB 工作流 (三): 过渡态收敛资产链式续算空间组装面板")
+    print("======================================================================================")
+    
+    # 1. 智能感应当前的工作空间目录结构
+    img_dirs = [d for d in cwd.iterdir() if d.is_dir() and re.match(r'^\d\d$', d.name)]
+    img_dirs.sort(key=lambda x: x.name)
+    
+    if len(img_dirs) < 2:
+        print("[-] 错误: 在当前执行目录下未检测到合规的 NEB 镜像文件夹序列 (00, 01...)")
+        return
+        
+    end_folder = img_dirs[-1].name
+    
+    # 防止原地循环嵌套，如果本身在 path 目录里，则将续算文件夹建立在父级
+    if cwd.name == "path":
+        restart_base = cwd.parent / "path_restart"
+    else:
+        restart_base = cwd / "path_restart"
+        
+    print(f"[*] 智能判定成功！全新的过渡态续算环境将部署至: ./{restart_base.name}/")
+    restart_base.mkdir(exist_ok=True)
+    
+    # 2. 对中间及端点镜像资产进行精密平移和 CONTCAR -> POSCAR 转换
+    print(f"[*] 正在跨目录拉平原子资产拓扑结构...")
+    for d_path in img_dirs:
+        d = d_path.name
+        target_img_dir = restart_base / d
+        target_img_dir.mkdir(parents=True, exist_ok=True)
+        
+        if d == "00" or d == end_folder:
+            # 端点文件夹本来就是标准 POSCAR 固定资产，直接无损拷贝
+            shutil.copy2(d_path / "POSCAR", target_img_dir / "POSCAR")
+            print(f"  [+] 边界端点 {d} : 继承固定格点 POSCAR 成功")
+        else:
+            # 中间演化镜像：提取彻底弛豫好的 CONTCAR 资产作为新一代 POSCAR
+            src_contcar = d_path / "CONTCAR"
+            if src_contcar.exists() and src_contcar.stat().st_size > 0:
+                shutil.copy2(src_contcar, target_img_dir / "POSCAR")
+                print(f"  [√] 演化镜像 {d} : 成功将最新 CONTCAR 转变为新 POSCAR")
+            else:
+                shutil.copy2(d_path / "POSCAR", target_img_dir / "POSCAR")
+                print(f"  [-] 演化镜像 {d} : 未检测到有效 CONTCAR，降级沿用旧 POSCAR")
+                
+        # 同步分发底层配套资产
+        for f in ["POTCAR", "KPOINTS"]:
+            if (cwd / f).exists(): shutil.copy2(cwd / f, target_img_dir / f)
+
+    # 3. 根目录全局资产对齐平移
+    for f in ["KPOINTS", "POTCAR", "vasp_slurm.sh"]:
+        if (cwd / f).exists(): shutil.copy2(cwd / f, restart_base / f)
+        
+    # 将 00 文件夹的结构复制一份作为主干参考 POSCAR，确保 VASP 通过初始化启动检查
+    shutil.copy2(restart_base / "00" / "POSCAR", restart_base / "POSCAR")
+    print(f"  [√] 主干环境 : 主启动参考文件 ./{restart_base.name}/POSCAR 部署成功")
+
+    # 4. 🎛️ 核心交互：根据自旋开启选择，对 INCAR 参数实施科学重构
+    print("-" * 86)
+    spin_choice = input("[?] 是否开启自旋极化计算以进行更精准的续算？ (y/n, 默认 y): ").strip().lower() or 'y'
+    
+    shutil.copy2(cwd / "INCAR", restart_base / "INCAR")
+    p_elements, p_counts, p_has_tm, _, p_only_metals = parse_poscar(restart_base / "00" / "POSCAR")
+    
+    if spin_choice == 'y':
+        print(f"  [*] 正在为续算 INCAR 重组自旋及 Hubbard U 资产矩阵...")
+        if p_only_metals:
+            overrides = {'ISPIN': 1}
+            to_disable = ['MAGMOM', 'LDAU', 'LDAUTYPE', 'LDAUL', 'LDAUU', 'LDAUJ']
+        else:
+            # 反演读取原有 INCAR 中的原有 U 值，以防覆盖用户的自定义 U
+            shared_u_dict = {el: data['u_default'] for el, data in TM_DATA.items()}
+            try:
+                parent_ldauu = None
+                with open(cwd / "INCAR", 'r', encoding='utf-8', errors='ignore') as inf: ilines = inf.readlines()
+                for iline in ilines:
+                    iline_clean = iline.split('#')[0].split('!')[0].strip()
+                    if '=' in iline_clean:
+                        k, v = map(str.strip, iline_clean.split('=', 1))
+                        if k.upper() == 'LDAUU': parent_ldauu = v.split(); break
+                if parent_ldauu and len(parent_ldauu) == len(p_elements):
+                    for el, u_val_str in zip(p_elements, parent_ldauu):
+                        try: shared_u_dict[el] = float(u_val_str)
+                        except ValueError: pass
+            except Exception: pass
+            
+            mag_str, ldaul, ldauu, ldauj = setup_magmom_and_u(p_elements, p_counts, p_has_tm, context_name="NEB-Restart", u_dict=shared_u_dict)
+            overrides = {'ISPIN': 2, 'MAGMOM': mag_str}
+            to_disable = []
+            if p_has_tm:
+                overrides.update({'LDAU': ".TRUE.", 'LDAUTYPE': 2, 'LDAUL': ldaul, 'LDAUU': ldauu, 'LDAUJ': ldauj})
+                
+        smart_modify_incar(restart_base / "INCAR", overrides, to_disable=to_disable)
+        print(f"  [√] 自旋完全体 INCAR 调整完毕 (ISPIN=2, MAGMOM 磁矩已刷新)")
+    else:
+        print(f"  [*] 正在彻底从续算 INCAR 中剥离自旋与所有 Hubbard U 资产...")
+        overrides = {'ISPIN': 1}
+        to_disable = ['MAGMOM', 'LDAU', 'LDAUTYPE', 'LDAUL', 'LDAUU', 'LDAUJ']
+        smart_modify_incar(restart_base / "INCAR", overrides, to_disable=to_disable)
+        print(f"  [√] 闭合自旋 INCAR 调整完毕 (ISPIN=1, 磁矩与 LDAU 标签已彻底移除)")
+        
+    print("=" * 86)
+    print(f"[√] 🎉 过渡态续算环境完美搭建完毕！请切换至新目录执行提交：")
+    print(f"    👉 cd {restart_base.resolve()}")
+    print(f"    👉 sbatch vasp_slurm.sh")
+    print("======================================================================================")
