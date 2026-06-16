@@ -7,7 +7,7 @@ import subprocess
 from pathlib import Path
 
 # 从核心工具库中引入基础配置数据库与底层流式编辑引擎
-from core import parse_poscar, setup_magmom_and_u, get_fft_grid_from_outcar, smart_modify_incar, TM_DATA
+from core import parse_poscar, setup_magmom_and_u, get_fft_grid_from_outcar, TM_DATA, smart_modify_incar
 
 def run_cell_workflow(args=None):
     """🚀 VASPFLOW CELL: Automated variable cell relaxation environment setup (ISIF=3)"""
@@ -22,7 +22,7 @@ def run_cell_workflow(args=None):
         print("[-] VASPFLOW Error: Master POSCAR file missing from current execution directory!")
         return
         
-    # 🔍 核心新增：解析传入的指令参数，判断是否开启原地无文件级（non_file）就地熔炼模式
+    # 🔍 解析传入的指令参数，判断是否开启原地无文件级就地熔炼模式
     is_non_file = args and "non_file" in [a.lower() for a in args]
     
     # 🔒 安全防线：如果是原地熔炼模式，必须在 vaspkit 覆盖前把当前路径下的原装输入资产加载快照备份
@@ -81,9 +81,9 @@ def run_cell_workflow(args=None):
     print(f"  [*] Invoking vaspkit (102->2) for KPOINTS generation (K-Spacing: {k_input_val})...")
     subprocess.run(['vaspkit'], cwd=target_dir, input=f"102\n2\n{k_input_val}\n", text=True, capture_output=True)
     
-    # 4. 全面接管高阶计算收敛参数与对称性控制的交互向导
+    # 4. 🎛️ 全面接管高阶计算收敛参数与对称性控制的交互向导
     print("-" * 80)
-    print(" 🕹️  VASPFLOW CONVERGENCE PARAMETER INTERACTIVE MESH (Press Enter for Default)")
+    print(" 🕹️  VASPFLOW CELL CONVERGENCE PARAMETER INTERACTIVE MESH (Press Enter for Default)")
     print("-" * 80)
     
     user_algo  = input("  -> Enter ALGO electronic optimizer (Normal/Fast/VeryFast, default Normal): ").strip() or "Normal"
@@ -92,6 +92,8 @@ def run_cell_workflow(args=None):
     user_ediff = input("  -> Enter electronic convergence threshold EDIFF (default 1E-05): ").strip() or "1E-05"
     user_ediffg = input("  -> Enter ionic force convergence threshold EDIFFG (default -3E-02): ").strip() or "-3E-02"
     user_isym  = input("  -> Enter symmetry control ISYM (0=none, 2=GGA, 3=hybrids, default 0): ").strip() or "0"
+    # 👑 核心改动：LREAL 交互向导挂载，默认值死锁为 Auto
+    user_lreal = input("  -> Enter LREAL projection operators (Auto/.FALSE./.TRUE., default Auto): ").strip() or "Auto"
     print("-" * 80)
 
     # 5. 解析目标拓扑结构并量身定制 INCAR 覆写配置字典
@@ -105,7 +107,8 @@ def run_cell_workflow(args=None):
         'NSW': int(user_nsw),
         'EDIFF': user_ediff,
         'EDIFFG': user_ediffg,
-        'ISYM': int(user_isym)
+        'ISYM': int(user_isym),
+        'LREAL': user_lreal  # 完美的注入覆盖
     }
     to_disable = []
     
@@ -131,7 +134,6 @@ def run_cell_workflow(args=None):
             to_disable.extend(['MAGMOM', 'LDAU', 'LDAUTYPE', 'LDAUL', 'LDAUU', 'LDAUJ'])
         else:
             shared_u_dict = {el: data['u_default'] for el, data in TM_DATA.items()}
-            # 采用前面常驻内存提前抓取好的旧大表数据，避免原地覆写导致的资产丢失
             if parent_ldauu_vals and len(parent_ldauu_vals) == len(p_elements):
                 for el, u_val_str in zip(p_elements, parent_ldauu_vals):
                     try: shared_u_dict[el] = float(u_val_str)
@@ -186,9 +188,34 @@ def run_geo_workflow():
         if (base_dir / f).exists():
             shutil.copy2(base_dir / f, target_dir / f)
             
+    # 👑 核心改动：全面将 GEO 固定单胞结构弛豫的收敛控制台升级为手动交互矩阵，完全看齐 cell
+    print("-" * 80)
+    print(" 🕹️  VASPFLOW GEO CONVERGENCE PARAMETER INTERACTIVE MESH (Press Enter for Default)")
+    print("-" * 80)
+    
+    user_algo  = input("  -> Enter ALGO electronic optimizer (Normal/Fast/VeryFast, default Normal): ").strip() or "Normal"
+    user_nelm  = input("  -> Enter max electronic SCF steps NELM (default 200): ").strip() or "200"
+    user_nsw   = input("  -> Enter max ionic steps NSW (default 500): ").strip() or "500"  # GEO默认步数通常略高
+    user_ediff = input("  -> Enter electronic convergence threshold EDIFF (default 1E-05): ").strip() or "1E-05"
+    user_ediffg = input("  -> Enter ionic force convergence threshold EDIFFG (default -3E-02): ").strip() or "-3E-02"
+    user_isym  = input("  -> Enter symmetry control ISYM (0=none, 2=GGA, 3=hybrids, default 2): ").strip() or "2"  # GEO默认保留高对称加速
+    user_lreal = input("  -> Enter LREAL projection operators (Auto/.FALSE./.TRUE., default Auto): ").strip() or "Auto"
+    print("-" * 80)
+            
     grid = get_fft_grid_from_outcar(".")
     
-    overrides = {'IBRION': 2, 'NSW': 500, 'ISIF': 2, 'EDIFF': "1E-05", 'EDIFFG': "-3E-02"}
+    overrides = {
+        'IBRION': 2,
+        'ISIF': 2,
+        'ALGO': user_algo,
+        'NELM': int(user_nelm),
+        'NSW': int(user_nsw),
+        'EDIFF': user_ediff,
+        'EDIFFG': user_ediffg,
+        'ISYM': int(user_isym),
+        'LREAL': user_lreal
+    }
+    
     if grid:
         overrides.update(grid)
         print(f"  [√] [FFT Mesh Stitching] Successfully locked parent FFT grid dimensions: {grid}")
