@@ -9,7 +9,7 @@ from pathlib import Path
 # 从核心工具库中引入基础配置数据库与底层流式编辑引擎
 from core import parse_poscar, setup_magmom_and_u, get_fft_grid_from_outcar, smart_modify_incar, TM_DATA
 
-def run_cell_workflow():
+def run_cell_workflow(args=None):
     """🚀 VASPFLOW CELL: Automated variable cell relaxation environment setup (ISIF=3)"""
     base_dir = Path(".")
     
@@ -22,27 +22,25 @@ def run_cell_workflow():
         print("[-] VASPFLOW Error: Master POSCAR file missing from current execution directory!")
         return
         
-    print("-" * 80)
-    # 🛰️ 核心交互点：动态感应并截断自旋开关
-    spin_choice = input("[?] Enable spin polarization for cell relaxation? (y/n, default y): ").strip().lower() or 'y'
+    # 🔍 核心新增：解析传入的指令参数，判断是否开启原地无文件级（non_file）就地熔炼模式
+    is_non_file = args and "non_file" in [a.lower() for a in args]
     
-    if spin_choice == 'y':
-        target_folder = "cell"
-    else:
-        target_folder = "non_spin"
-        
-    target_dir = base_dir / target_folder
-    print(f"[*] Deploying clean variable-cell workspace into: ./{target_folder}/")
-    target_dir.mkdir(exist_ok=True)
-    
-    # 1. 流式分发基础输入资产
-    shutil.copy2(base_dir / "POSCAR", target_dir / "POSCAR")
+    # 🔒 安全防线：如果是原地熔炼模式，必须在 vaspkit 覆盖前把当前路径下的原装输入资产加载快照备份
+    parent_ldauu_vals = None
     if (base_dir / "INCAR").exists():
-        shutil.copy2(base_dir / "INCAR", target_dir / "INCAR")
-    if (base_dir / "vasp_slurm.sh").exists():
-        shutil.copy2(base_dir / "vasp_slurm.sh", target_dir / "vasp_slurm.sh")
-        
-    # 2. 智能提取或回显标准 K-Spacing 步长并一键唤醒 vaspkit 资产组装
+        try:
+            with open(base_dir / "INCAR", 'r', encoding='utf-8', errors='ignore') as inf:
+                ilines = inf.readlines()
+            for iline in ilines:
+                iline_clean = iline.split('#')[0].split('!')[0].strip()
+                if '=' in iline_clean:
+                    k, v = map(str.strip, iline_clean.split('=', 1))
+                    if k.upper() == 'LDAUU':
+                        parent_ldauu_vals = v.split()
+                        break
+        except Exception:
+            pass
+
     k_input_val = "0.04"
     if (base_dir / "KPOINTS").exists():
         try:
@@ -54,18 +52,64 @@ def run_cell_workflow():
         except Exception:
             pass
 
-    print(f"  [*] Invoking vaspkit (103) for automated POTCAR generation inside ./{target_folder}/...")
+    print("-" * 80)
+    # 1. 动态感应并截断自旋开关
+    spin_choice = input("[?] Enable spin polarization for cell relaxation? (y/n, default y): ").strip().lower() or 'y'
+    
+    # 2. 分支控制：确定具体的执行目标靶向路径
+    if is_non_file:
+        target_dir = base_dir
+        print(f"[*] 🚀 [NON_FILE 模式激活] 将直接在当前路径下原位生成并覆盖相关计算输入文件。")
+    else:
+        if spin_choice == 'y':
+            target_folder = "cell"
+        else:
+            target_folder = "non_spin"
+        target_dir = base_dir / target_folder
+        print(f"[*] Deploying clean variable-cell workspace into: ./{target_folder}/")
+        target_dir.mkdir(exist_ok=True)
+        shutil.copy2(base_dir / "POSCAR", target_dir / "POSCAR")
+        if (base_dir / "vasp_slurm.sh").exists():
+            shutil.copy2(base_dir / "vasp_slurm.sh", target_dir / "vasp_slurm.sh")
+        
+    # 3. 唤醒 vaspkit 管道流 (01 -> 101 -> MGPUSR) 原位熔炼高度结构化的初始 INCAR 骨架
+    print(f"  [*] Invoking vaspkit pipeline (01->101->MGPUSR) to forge structured base INCAR...")
+    subprocess.run(['vaspkit'], cwd=target_dir, input="01\n101\nMGPUSR\n", text=True, capture_output=True)
+    
+    print(f"  [*] Invoking vaspkit (103) for automated POTCAR generation...")
     subprocess.run(['vaspkit'], cwd=target_dir, input="103\n", text=True, capture_output=True)
     print(f"  [*] Invoking vaspkit (102->2) for KPOINTS generation (K-Spacing: {k_input_val})...")
     subprocess.run(['vaspkit'], cwd=target_dir, input=f"102\n2\n{k_input_val}\n", text=True, capture_output=True)
     
-    # 3. 解析当前拓扑结构并量身定制 INCAR 覆写配置
+    # 4. 全面接管高阶计算收敛参数与对称性控制的交互向导
+    print("-" * 80)
+    print(" 🕹️  VASPFLOW CONVERGENCE PARAMETER INTERACTIVE MESH (Press Enter for Default)")
+    print("-" * 80)
+    
+    user_algo  = input("  -> Enter ALGO electronic optimizer (Normal/Fast/VeryFast, default Normal): ").strip() or "Normal"
+    user_nelm  = input("  -> Enter max electronic SCF steps NELM (default 200): ").strip() or "200"
+    user_nsw   = input("  -> Enter max ionic steps NSW (default 200): ").strip() or "200"
+    user_ediff = input("  -> Enter electronic convergence threshold EDIFF (default 1E-05): ").strip() or "1E-05"
+    user_ediffg = input("  -> Enter ionic force convergence threshold EDIFFG (default -3E-02): ").strip() or "-3E-02"
+    user_isym  = input("  -> Enter symmetry control ISYM (0=none, 2=GGA, 3=hybrids, default 0): ").strip() or "0"
+    print("-" * 80)
+
+    # 5. 解析目标拓扑结构并量身定制 INCAR 覆写配置字典
     p_elements, p_counts, p_has_tm, _, p_only_metals = parse_poscar(target_dir / "POSCAR")
     
-    overrides = {'IBRION': 2, 'NSW': 500, 'ISIF': 3, 'EDIFF': "1E-05", 'EDIFFG': "-3E-02"}
+    overrides = {
+        'IBRION': 2,
+        'ISIF': 3,
+        'ALGO': user_algo,
+        'NELM': int(user_nelm),
+        'NSW': int(user_nsw),
+        'EDIFF': user_ediff,
+        'EDIFFG': user_ediffg,
+        'ISYM': int(user_isym)
+    }
     to_disable = []
     
-    # 🔥 自适应 1.3 倍 ENCUT 动能截断防线，从根本上杜绝变胞过程中的 Pulay Stress 伪合力
+    # 自适应 1.3 倍 ENCUT 动能截断防线
     potcar_path = target_dir / "POTCAR"
     if potcar_path.exists():
         enmax_vals = []
@@ -80,48 +124,38 @@ def run_cell_workflow():
             overrides['ENCUT'] = int(max_enmax * 1.3)
             print(f"  [√] [ENCUT Adaptive] Max ENMAX = {max_enmax} eV. Set ENCUT to {overrides['ENCUT']} eV (1.3x).")
 
-    # 4. 根据自旋极化决策，重组或无损剥离输入控制块
+    # 6. 根据自旋极化决断，对生成的 INCAR 实施分支多写或彻底清空
     if spin_choice == 'y':
         if p_only_metals:
             overrides['ISPIN'] = 1
-            to_disable = ['MAGMOM', 'LDAU', 'LDAUTYPE', 'LDAUL', 'LDAUU', 'LDAUJ']
+            to_disable.extend(['MAGMOM', 'LDAU', 'LDAUTYPE', 'LDAUL', 'LDAUU', 'LDAUJ'])
         else:
             shared_u_dict = {el: data['u_default'] for el, data in TM_DATA.items()}
-            if (base_dir / "INCAR").exists():
-                try:
-                    parent_ldauu = None
-                    with open(base_dir / "INCAR", 'r', encoding='utf-8', errors='ignore') as inf:
-                        ilines = inf.readlines()
-                    for iline in ilines:
-                        iline_clean = iline.split('#')[0].split('!')[0].strip()
-                        if '=' in iline_clean:
-                            k, v = map(str.strip, iline_clean.split('=', 1))
-                            if k.upper() == 'LDAUU':
-                                parent_ldauu = v.split()
-                                break
-                    if parent_ldauu and len(parent_ldauu) == len(p_elements):
-                        for el, u_val_str in zip(p_elements, parent_ldauu):
-                            try: shared_u_dict[el] = float(u_val_str)
-                            except ValueError: pass
-                except Exception:
-                    pass
+            # 采用前面常驻内存提前抓取好的旧大表数据，避免原地覆写导致的资产丢失
+            if parent_ldauu_vals and len(parent_ldauu_vals) == len(p_elements):
+                for el, u_val_str in zip(p_elements, parent_ldauu_vals):
+                    try: shared_u_dict[el] = float(u_val_str)
+                    except ValueError: pass
+                    
             mag_str, ldaul, ldauu, ldauj = setup_magmom_and_u(p_elements, p_counts, p_has_tm, context_name="CELL-Optimization", u_dict=shared_u_dict)
             overrides['ISPIN'] = 2
             overrides['MAGMOM'] = mag_str
             if p_has_tm:
                 overrides.update({'LDAU': ".TRUE.", 'LDAUTYPE': 2, 'LDAUL': ldaul, 'LDAUU': ldauu, 'LDAUJ': ldauj})
-        print(f"  [√] Spin-polarized fully active under ./{target_folder}/INCAR")
+        print(f"  [√] Spin-polarized fully active under INCAR.")
     else:
-        # 👑 用户绝对控制点：锁定非自旋模式，强力剥离所有磁性及关联 Hubbard 轨道修正
         overrides['ISPIN'] = 1
-        to_disable = ['MAGMOM', 'LDAU', 'LDAUTYPE', 'LDAUL', 'LDAUU', 'LDAUJ']
+        to_disable.extend(['MAGMOM', 'LDAU', 'LDAUTYPE', 'LDAUL', 'LDAUU', 'LDAUJ'])
         print(f"  [√] Non-spin polarized constraints enforced. Stripping all magnetic/Hubbard U tags.")
         
     smart_modify_incar(target_dir / "INCAR", overrides, to_disable=to_disable)
     
     print("=" * 80)
     print(f"[√] 🎉 Variable cell relaxation environment successfully deployed!")
-    print(f"    👉 Workspace Target Location: ./{target_folder}/")
+    if is_non_file:
+        print(f"    👉 Workspace Target Location: Current Directory (In-place)")
+    else:
+        print(f"    👉 Workspace Target Location: ./{target_folder}/")
     print("=" * 80 + "\n")
 
 
@@ -152,7 +186,6 @@ def run_geo_workflow():
         if (base_dir / f).exists():
             shutil.copy2(base_dir / f, target_dir / f)
             
-    # 高精三维 FFT 空间网格完美缝合防线
     grid = get_fft_grid_from_outcar(".")
     
     overrides = {'IBRION': 2, 'NSW': 500, 'ISIF': 2, 'EDIFF': "1E-05", 'EDIFFG': "-3E-02"}

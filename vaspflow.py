@@ -28,7 +28,8 @@ def main():
         help_mod.show_help()
         
     elif cmd in ['cell', 'i']:
-        opt.run_cell_workflow()
+        # 👑 升级：支持向下游函数透传控制参数矩阵（如 non_file）
+        opt.run_cell_workflow(args)
         
     elif cmd == 'geo':
         opt.run_geo_workflow()
@@ -44,7 +45,6 @@ def main():
         neb.run_neb2_workflow(args)
         
     elif cmd == 'neb3':
-        # 👑 闪亮登场：注册 NEB 续算控制中央闸门
         neb.run_neb3_workflow(args)
         
     elif cmd in ['conv', 'conv_neb']:    
