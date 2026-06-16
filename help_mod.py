@@ -3,7 +3,7 @@
 def show_help():
     help_text = """
 ********************************************************************************************************
-██╗   ██╗ █████╗ ███████╗██████╗ ███████╗██╗      ██████╗ ██╗    ██╗   v.2026.06.07
+██╗   ██╗ █████╗ ███████╗██████╗ ███████╗██╗      ██████╗ ██╗    ██╗   v.2026.06.16
 ██║   ██║██╔══██╗██╔════╝██╔══██╗██╔════╝██║     ██╔═══██╗██║    ██║   Copyright (c) 2026 University of
 ██║   ██║███████║███████╗██████╔╝█████╗  ██║     ██║   ██║██║ █╗ ██║   VASPFLOW Developer Team
 ╚██╗ ██╔╝██╔══██║╚════██║██╔═══╝ ██╔══╝  ██║     ██╔═══██║██║███╗██║
@@ -13,11 +13,11 @@ def show_help():
 使用主入口命令: python ~/vasp/vaspflow/vaspflow.py <提示词/命令> [可选参数]
 
 【⚙ OPT 模块 - 结构优化工作流】
- - python vaspflow.py cell                     : 全胞变胞晶格优化初始化 (自适应 ENCUT 动能截断、过渡金属 Hubbard U 矩阵自适应绑定与自旋极化锁死)
+ - python vaspflow.py cell [non_file]          : 全胞变胞晶格优化 (联动 vaspkit 灌注骨架，交互式控制 ALGO/NELM/NSW/EDIFF/EDIFFG/ISYM，自适应 1.3x ENCUT。带 non_file 则就地原位生成)
  - python vaspflow.py geo                      : 固定单胞几何优化校准 (1对1精准提取 CONTCAR 完美缝合母版高精三维 FFT 空间网格与原子弛豫设置)
 
 【🧭 NEB 模块 - 过渡态橡皮筋能带寻径】
- - python vaspflow.py neb1                     : 智能缺陷初末态切片衍生 (缺陷位点交互式剥离筛选、初末两端 Hubbard U 轨道拓扑完全互锁绑定防线)
+ - python vaspflow.py neb1                     : 智能缺陷初末态切片衍生 (缺陷位点交互式剥离筛选，自动原位流式解析同级母版 INCAR 以绝对继承/剥离自旋与 U 轨道状态)
  - python vaspflow.py neb2 [文件夹名]           : 跨周期智能路径插值与算力对齐 (支持 IDPP/Linear 插值、MIC 跨周期边界纠偏、超算核心数整除平齐对齐)
  - python vaspflow.py neb3                     : 过渡态链式无损续算空间构建 (全量自适应转化 CONTCAR 为新 POSCAR，支持交互式选择重组/剥离自旋、磁矩与 U 参数)
 
@@ -26,7 +26,7 @@ def show_help():
  - python vaspflow.py conv neb_traj            : 真实优化路径轨迹无损熔炼 (一键抽取全路径演化资产叠盘，引入 3D 坐标 Unwrapping 机制修复周期性跳转)
  - python vaspflow.py conv_neb                 : 传统能带多维度矩阵数据透视 (阶梯流式扫描各子目录 OSZICAR，横向平齐提取排布 F/E0/dE/mag 特性大表)
 
-【🔬 ESC 模块 - 电子结构特性分析】
+【🔬 ESC 模块 - 电子结构特性分析】(全子模块自动原位反演并无损继承母版 INCAR 的 ALGO 设置，彻底封杀电荷震荡与发散风险)
  - python vaspflow.py elf [文件夹名]           : 建立电子定位函数静态分析子目录 (LELF=.TRUE. 静态计算环境一键切换与原始精细网格互锁注入)
  - python vaspflow.py dos [文件夹名]           : 态密度高密网格分析执行环境 (LORBIT=11 高阶投影、NEDOS 采样对齐与 KPATH 自动重构映射)
  - python vaspflow.py cohp [文件夹名]          : 联动 LOBSTER 生成化学键晶体轨道布居分析 (智能化交互式自动构建基础对齐参数与匹配基组的 lobsterin)
