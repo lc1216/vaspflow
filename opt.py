@@ -22,10 +22,10 @@ def run_cell_workflow(args=None):
         print("[-] VASPFLOW Error: Master POSCAR file missing from current execution directory!")
         return
         
-    # 🔍 解析传入的指令参数，判断是否开启原地无文件级就地熔炼模式
+    # 🔍 解析传入的指令参数，判断是否开启原地无文件级就地熔炼模式 (vaspflow.py cell non_file)
     is_non_file = args and "non_file" in [a.lower() for a in args]
     
-    # 🔒 安全防线：如果是原地熔炼模式，必须在 vaspkit 覆盖前把当前路径下的原装输入资产加载快照备份
+    # 🔒 安全防线：如果是原地熔炼模式，必须在 vaspkit 覆盖前把当前路径下的原装输入资产加载快照备份，防止 Hubbard U 丢失
     parent_ldauu_vals = None
     if (base_dir / "INCAR").exists():
         try:
@@ -38,17 +38,6 @@ def run_cell_workflow(args=None):
                     if k.upper() == 'LDAUU':
                         parent_ldauu_vals = v.split()
                         break
-        except Exception:
-            pass
-
-    k_input_val = "0.04"
-    if (base_dir / "KPOINTS").exists():
-        try:
-            with open(base_dir / "KPOINTS", 'r', encoding='utf-8', errors='ignore') as kf:
-                first_line = kf.readline()
-            match = re.search(r"K-Spacing\s+Value\s+to\s+Generate\s+K-Mesh:\s*([\d\.]+)", first_line, re.IGNORECASE)
-            if match:
-                k_input_val = match.group(1).strip()
         except Exception:
             pass
 
@@ -72,16 +61,7 @@ def run_cell_workflow(args=None):
         if (base_dir / "vasp_slurm.sh").exists():
             shutil.copy2(base_dir / "vasp_slurm.sh", target_dir / "vasp_slurm.sh")
         
-    # 3. 唤醒 vaspkit 管道流 (01 -> 101 -> MGPUSR) 原位熔炼高度结构化的初始 INCAR 骨架
-    print(f"  [*] Invoking vaspkit pipeline (01->101->MGPUSR) to forge structured base INCAR...")
-    subprocess.run(['vaspkit'], cwd=target_dir, input="01\n101\nMGPUSR\n", text=True, capture_output=True)
-    
-    print(f"  [*] Invoking vaspkit (103) for automated POTCAR generation...")
-    subprocess.run(['vaspkit'], cwd=target_dir, input="103\n", text=True, capture_output=True)
-    print(f"  [*] Invoking vaspkit (102->2) for KPOINTS generation (K-Spacing: {k_input_val})...")
-    subprocess.run(['vaspkit'], cwd=target_dir, input=f"102\n2\n{k_input_val}\n", text=True, capture_output=True)
-    
-    # 4. 🎛️ 全面接管高阶计算收敛参数与对称性控制的交互向导
+    # 3. 🎛️ 全面接管高阶计算收敛参数、对称性、投影算符及 KPOINTS 密度的交互向导
     print("-" * 80)
     print(" 🕹️  VASPFLOW CELL CONVERGENCE PARAMETER INTERACTIVE MESH (Press Enter for Default)")
     print("-" * 80)
@@ -92,10 +72,19 @@ def run_cell_workflow(args=None):
     user_ediff = input("  -> Enter electronic convergence threshold EDIFF (default 1E-05): ").strip() or "1E-05"
     user_ediffg = input("  -> Enter ionic force convergence threshold EDIFFG (default -3E-02): ").strip() or "-3E-02"
     user_isym  = input("  -> Enter symmetry control ISYM (0=none, 2=GGA, 3=hybrids, default 0): ").strip() or "0"
-    # 👑 核心改动：LREAL 交互向导挂载，默认值死锁为 Auto
     user_lreal = input("  -> Enter LREAL projection operators (Auto/.FALSE./.TRUE., default Auto): ").strip() or "Auto"
+    user_kspace = input("  -> Enter K-Spacing value for Gamma-Centered mesh (0 for Gamma-Only 1x1x1, default 0): ").strip() or "0"
     print("-" * 80)
 
+    # 4. 唤醒 vaspkit 管道流 (01 -> 101 -> MGPUSR) 原位熔炼高度结构化的初始 INCAR 骨架
+    print(f"  [*] Invoking vaspkit pipeline (01->101->MGPUSR) to forge structured base INCAR...")
+    subprocess.run(['vaspkit'], cwd=target_dir, input="01\n101\nMGPUSR\n", text=True, capture_output=True)
+    
+    print(f"  [*] Invoking vaspkit (103) for automated POTCAR generation...")
+    subprocess.run(['vaspkit'], cwd=target_dir, input="103\n", text=True, capture_output=True)
+    print(f"  [*] Invoking vaspkit (102->2) for KPOINTS generation (K-Spacing input sent: {user_kspace})...")
+    subprocess.run(['vaspkit'], cwd=target_dir, input=f"102\n2\n{user_kspace}\n", text=True, capture_output=True)
+    
     # 5. 解析目标拓扑结构并量身定制 INCAR 覆写配置字典
     p_elements, p_counts, p_has_tm, _, p_only_metals = parse_poscar(target_dir / "POSCAR")
     
@@ -108,11 +97,11 @@ def run_cell_workflow(args=None):
         'EDIFF': user_ediff,
         'EDIFFG': user_ediffg,
         'ISYM': int(user_isym),
-        'LREAL': user_lreal  # 完美的注入覆盖
+        'LREAL': user_lreal
     }
     to_disable = []
     
-    # 自适应 1.3 倍 ENCUT 动能截断防线
+    # 🔥 自适应 1.3 倍 ENCUT 动能截断防线，从根本上杜绝变胞过程中的 Pulay Stress 伪合力
     potcar_path = target_dir / "POTCAR"
     if potcar_path.exists():
         enmax_vals = []
@@ -180,28 +169,31 @@ def run_geo_workflow():
         print("[-] VASPFLOW Error: No valid POSCAR or CONTCAR found in the current directory!")
         return
         
-    target_dir.mkdir(exist_ok=True)
-    shutil.copy2(src_structure, target_dir / "POSCAR")
-    print(f"  [√] Structure deployment completed: ./{target_dir.name}/POSCAR")
-    
-    for f in ["POTCAR", "KPOINTS", "INCAR", "vasp_slurm.sh"]:
-        if (base_dir / f).exists():
-            shutil.copy2(base_dir / f, target_dir / f)
-            
-    # 👑 核心改动：全面将 GEO 固定单胞结构弛豫的收敛控制台升级为手动交互矩阵，完全看齐 cell
     print("-" * 80)
     print(" 🕹️  VASPFLOW GEO CONVERGENCE PARAMETER INTERACTIVE MESH (Press Enter for Default)")
     print("-" * 80)
     
     user_algo  = input("  -> Enter ALGO electronic optimizer (Normal/Fast/VeryFast, default Normal): ").strip() or "Normal"
     user_nelm  = input("  -> Enter max electronic SCF steps NELM (default 200): ").strip() or "200"
-    user_nsw   = input("  -> Enter max ionic steps NSW (default 500): ").strip() or "500"  # GEO默认步数通常略高
+    user_nsw   = input("  -> Enter max ionic steps NSW (default 500): ").strip() or "500"
     user_ediff = input("  -> Enter electronic convergence threshold EDIFF (default 1E-05): ").strip() or "1E-05"
     user_ediffg = input("  -> Enter ionic force convergence threshold EDIFFG (default -3E-02): ").strip() or "-3E-02"
-    user_isym  = input("  -> Enter symmetry control ISYM (0=none, 2=GGA, 3=hybrids, default 2): ").strip() or "2"  # GEO默认保留高对称加速
+    user_isym  = input("  -> Enter symmetry control ISYM (0=none, 2=GGA, 3=hybrids, default 2): ").strip() or "2"
     user_lreal = input("  -> Enter LREAL projection operators (Auto/.FALSE./.TRUE., default Auto): ").strip() or "Auto"
+    user_kspace = input("  -> Enter K-Spacing value for Gamma-Centered mesh (0 for Gamma-Only 1x1x1, default 0): ").strip() or "0"
     print("-" * 80)
             
+    target_dir.mkdir(exist_ok=True)
+    shutil.copy2(src_structure, target_dir / "POSCAR")
+    print(f"  [√] Structure deployment completed: ./{target_dir.name}/POSCAR")
+    
+    for f in ["POTCAR", "INCAR", "vasp_slurm.sh"]:
+        if (base_dir / f).exists():
+            shutil.copy2(base_dir / f, target_dir / f)
+            
+    print(f"  [*] Invoking vaspkit (102->2) for GEO KPOINTS generation (K-Spacing input sent: {user_kspace})...")
+    subprocess.run(['vaspkit'], cwd=target_dir, input=f"102\n2\n{user_kspace}\n", text=True, capture_output=True)
+
     grid = get_fft_grid_from_outcar(".")
     
     overrides = {
