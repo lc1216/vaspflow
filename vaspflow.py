@@ -28,11 +28,14 @@ def main():
         help_mod.show_help()
         
     elif cmd in ['cell', 'i']:
-        # 👑 升级：支持向下游函数透传控制参数矩阵（如 non_file）
         opt.run_cell_workflow(args)
         
     elif cmd == 'geo':
         opt.run_geo_workflow()
+        
+    elif cmd == 'defect':
+        # 正式更名为高通量点缺陷/掺杂空间拓扑寻址总闸门
+        opt.run_defect_workflow(args)
         
     elif cmd == 'sym':
         import sym
