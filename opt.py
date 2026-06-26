@@ -22,10 +22,17 @@ def run_cell_workflow(args=None):
         print("[-] VASPFLOW Error: Master POSCAR file missing from current execution directory!")
         return
         
-    # 🔍 解析传入的指令参数，判断是否开启原地无文件级就地熔炼模式 (vaspflow.py cell non_file)
-    is_non_file = args and "non_file" in [a.lower() for a in args]
-    
-    # 🔒 安全防线：如果是原地熔炼模式，必须在 vaspkit 覆盖前把当前路径下的原装输入资产加载快照备份，防止 Hubbard U 丢失
+    # 🔍 核心修改：智能判定路径路由模式
+    # 如果 args 缺省或为空，默认开启原位就地生成模式；如果指定了参数，则该参数即为自定义文件夹名
+    if args and len(args) > 0:
+        target_folder = args[0]
+        target_dir = base_dir / target_folder
+        is_folder_mode = True
+    else:
+        target_dir = base_dir
+        is_folder_mode = False
+        
+    # 🔒 安全防线：常驻内存备份当前路径下的原装输入资产快照，防止 vaspkit 管道流覆盖导致 Hubbard U 丢失
     parent_ldauu_vals = None
     if (base_dir / "INCAR").exists():
         try:
@@ -45,21 +52,15 @@ def run_cell_workflow(args=None):
     # 1. 动态感应并截断自旋开关
     spin_choice = input("[?] Enable spin polarization for cell relaxation? (y/n, default y): ").strip().lower() or 'y'
     
-    # 2. 分支控制：确定具体的执行目标靶向路径
-    if is_non_file:
-        target_dir = base_dir
-        print(f"[*] 🚀 [NON_FILE 模式激活] 将直接在当前路径下原位生成并覆盖相关计算输入文件。")
-    else:
-        if spin_choice == 'y':
-            target_folder = "cell"
-        else:
-            target_folder = "non_spin"
-        target_dir = base_dir / target_folder
-        print(f"[*] Deploying clean variable-cell workspace into: ./{target_folder}/")
+    # 2. 分支控制：根据路由模式实施按需资产派遣
+    if is_folder_mode:
+        print(f"[*] 📂 [文件夹模式激活] 正在为您创建并部署专属隔离工作区: ./{target_folder}/")
         target_dir.mkdir(exist_ok=True)
         shutil.copy2(base_dir / "POSCAR", target_dir / "POSCAR")
         if (base_dir / "vasp_slurm.sh").exists():
             shutil.copy2(base_dir / "vasp_slurm.sh", target_dir / "vasp_slurm.sh")
+    else:
+        print(f"[*] 🚀 [原位熔炼模式激活] 将直接在当前 POSCAR 同级目录下原位生成/覆写计算输入文件。")
         
     # 3. 🎛️ 全面接管高阶计算收敛参数、对称性、投影算符及 KPOINTS 密度的交互向导
     print("-" * 80)
@@ -143,10 +144,10 @@ def run_cell_workflow(args=None):
     
     print("=" * 80)
     print(f"[√] 🎉 Variable cell relaxation environment successfully deployed!")
-    if is_non_file:
-        print(f"    👉 Workspace Target Location: Current Directory (In-place)")
-    else:
+    if is_folder_mode:
         print(f"    👉 Workspace Target Location: ./{target_folder}/")
+    else:
+        print(f"    👉 Workspace Target Location: Current Directory (In-place)")
     print("=" * 80 + "\n")
 
 
