@@ -3,12 +3,12 @@ import os
 import sys
 import re
 import shutil
-import subprocess
+import subprocess  # 👑 核心修复点：无损补齐子进程管道调用总线，彻底封杀 NameError
+import numpy as np
 from pathlib import Path
 
 try:
     import spglib
-    import numpy as np
     from ase.io import read as ase_read
     from ase.io import write as ase_write
     SPGLIB_AVAILABLE = True
@@ -27,7 +27,7 @@ def get_crystal_system(num):
     return "未知晶系"
 
 def run_sym_workflow(args):
-    """🚀 VASPFLOW SYM 核心：空间群反演 + 多元素群不等价点位极简纯编号造样流"""
+    """🚀 VASPFLOW SYM 核心：空间群反演报告中心（动态偏差总控版）"""
     print("\n======================================================================================")
     print(" 🔮 VASPFLOW SYM 模块: 晶体空间群拓扑与原子占位对称性深度解析")
     print("======================================================================================")
@@ -49,14 +49,21 @@ def run_sym_workflow(args):
         atoms = ase_read(str(poscar_path))
         cell = (atoms.get_cell(), atoms.get_scaled_positions(), atoms.get_atomic_numbers())
         
-        # 唤醒 spglib 核心引擎进行高精度对称性矩阵反演
-        dataset = spglib.get_symmetry_dataset(cell, symprec=1e-5)
+        # 动态注入偏差拦截器
+        print("-" * 102)
+        symprec_input = input("[?] 请输入晶格对称性检索容忍度偏差 symprec (支持 0.02, 0.001 等, 回车默认 0.01): ").strip()
+        symprec_val = float(symprec_input) if symprec_input else 0.01
+        print(f"[*] 正在以精度 【{symprec_val}】 唤醒 spglib 核心群分析引擎...")
+        print("-" * 102)
+        
+        # 唤醒 spglib 核心引擎进行高精度对称性矩阵反演 (属性点号调用，规避警告)
+        dataset = spglib.get_symmetry_dataset(cell, symprec=symprec_val)
         if not dataset:
             print("[-] 错误: spglib 对称性矩阵变换反演失败，请检查 POSCAR 晶格几何是否规整。")
             sys.exit(1)
             
-        sg_num = dataset['number']
-        sg_symbol = dataset['international']
+        sg_num = dataset.number
+        sg_symbol = dataset.international
         crystal_system = get_crystal_system(sg_num)
         
         print(f"\n🏛  【整体晶体群拓扑指标】")
@@ -77,8 +84,8 @@ def run_sym_workflow(args):
             print("-" * 102)
             for idx, atom in enumerate(atoms):
                 if atom.symbol == el:
-                    wyckoff_letter = dataset['wyckoffs'][idx]
-                    site_sym = dataset['site_symmetry_symbols'][idx]
+                    wyckoff_letter = dataset.wyckoffs[idx]
+                    site_sym = dataset.site_symmetry_symbols[idx]
                     coord = atoms.get_scaled_positions()[idx]
                     coord_str = f"{coord[0]:12.6f} {coord[1]:12.6f} {coord[2]:12.6f}"
                     print(f" {idx+1:^9d} | {wyckoff_letter:^9} | {site_sym:^15} | {coord_str:^45}")
@@ -102,9 +109,9 @@ def run_sym_workflow(args):
                 break
             print(f"[-] 错误: 元素 {invalid_elements} 并不存在于当前晶格结构中，请重新输入。")
 
-        eq_atoms = dataset['equivalent_atoms']
-        wyckoffs = dataset['wyckoffs']
-        site_symmetries = dataset['site_symmetry_symbols']
+        eq_atoms = dataset.equivalent_atoms
+        wyckoffs = dataset.wyckoffs
+        site_symmetries = dataset.site_symmetry_symbols
         
         all_ineq_sites = {}
         total_folder_count = 0
@@ -148,7 +155,6 @@ def run_sym_workflow(args):
             print("[-] 输入无效，智能化造样流终止。")
             return
 
-        # 创建统一的父级收纳文件夹 'sym'
         parent_dir = Path("sym")
         parent_dir.mkdir(exist_ok=True)
 
@@ -161,7 +167,6 @@ def run_sym_workflow(args):
             for eq_id, info in ineq_sites.items():
                 rep_idx = info['rep_idx']
                 
-                # 🔍 终极进化命名：替换时完全剥离 _to_xx，直接精简为 Fe1、Fe2、Na1
                 if action_type == 'vacancy':
                     sub_folder_name = f"{target_el}{site_counter}_vacancy"
                 else:
@@ -170,21 +175,17 @@ def run_sym_workflow(args):
                 tp = parent_dir / sub_folder_name
                 tp.mkdir(exist_ok=True)
                 
-                # 拷贝原子矩阵原位篡改
                 atoms_mod = atoms.copy()
                 if action_type == 'vacancy':
                     del atoms_mod[rep_idx]
                 else:
                     atoms_mod[rep_idx].symbol = new_el
                     
-                # 写出 POSCAR
                 ase_write(str(tp / "POSCAR"), atoms_mod, format="vasp", direct=True)
                 
-                # 智能继承配置
                 for f in ["INCAR", "KPOINTS", "vasp_slurm.sh"]:
                     if Path(f).exists(): shutil.copy2(f, tp / f)
                         
-                # 🔩 自动唤醒 vaspkit 103 精准洗牌新 POTCAR
                 if (tp / "POSCAR").exists():
                     subprocess.run(['vaspkit'], cwd=tp, input="103\n", text=True, capture_output=True)
                     
