@@ -49,6 +49,11 @@ def main():
         
     elif cmd == 'neb3':
         neb.run_neb3_workflow(args)
+    
+    # 在 vaspflow.py 的 main() 控制总线中路由分支部分：
+    elif cmd == 'aimd':
+        import aimd  # 👑 精准导入你刚建立的 clean 新文件
+        aimd.run_aimd_workflow(args)
         
     elif cmd in ['conv', 'conv_neb']:    
         conv.run_conv_neb_workflow(args)

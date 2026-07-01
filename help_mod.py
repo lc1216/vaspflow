@@ -13,7 +13,7 @@ def show_help():
 使用主入口命令: python ~/vasp/vaspflow/vaspflow.py <提示词/命令> [可选参数]
 
 【⚙ OPT 模块 - 结构优化与拓扑缺陷工作流】
- - python vaspflow.py cell [文件夹名]          : 全胞变胞晶格优化 (默认不带参数直接在当前 POSCAR 同级目录下原位熔炼生成；若指定文件夹名，则创建该隔离专属区执行。)
+ - python vaspflow.py cell [文件夹名]          : 全胞变胞晶格优化 (默认直接在当前 POSCAR 同级目录下原位熔炼生成；若指定文件夹名，则创建该隔离专属区执行。)
  - python vaspflow.py geo                      : 固定单胞几何优化校准 
  - python vaspflow.py defect [文件夹名]        : 空间群引导高通量点缺陷/掺杂矩阵引擎 (支持 Spglib 空间群反演、单/多元素等效点位自动分拆。)
  - python vaspflow.py sym [POSCAR名]           : 晶体对称性与 Wyckoff 位点深度解析 (流式加载点阵质心，跨元素群拆解输出高精点群占位对称性大表。)
