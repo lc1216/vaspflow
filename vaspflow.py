@@ -58,6 +58,10 @@ def main():
         
     elif cmd == 'mag':
         esc.run_mag_workflow(args)
+
+    # 👑 核心重构路由：将 bader 快捷命令精准接引派发给 esc 模块对应的业务总线
+    elif cmd == 'bader':
+        esc.run_bader_workflow(args)
         
     elif cmd == 'cdd':
         esc.run_cdd_workflow(args)

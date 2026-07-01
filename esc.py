@@ -3,6 +3,7 @@ import os
 import sys
 import re
 import shutil
+import subprocess  # 🔒 VASPFLOW Core Helper: 确保子进程管道调用无损流转
 import numpy as np
 from pathlib import Path
 from core import parse_poscar, setup_magmom_and_u, get_fft_grid_from_outcar, get_kspacing_from_kpoints, smart_modify_incar
@@ -124,7 +125,7 @@ def extract_outcar_mag(filename="OUTCAR", num_atoms=0):
     
     for line in lines:
         line_lower = line.lower()
-        if re.search(r'magnetization\s*\(\s*x\s*,\s*y\s*,\s*z\s*\)', line_lower):
+        if re.search(r'magnetization\s*\(\s*x\s*\,\s*y\s*\,\s*z\s*\)', line_lower):
             if has_data and current_axis is not None: history.append(current_step_mag.copy())
             current_axis = "xyz"; in_mag_block = True; dash_count = 0; current_step_mag = np.zeros((num_atoms, 3)); has_data = False; continue
         elif re.search(r'magnetization\s*\(\s*x\s*\)', line_lower):
@@ -233,7 +234,7 @@ def run_mag_workflow(args):
     if not Path("OUTCAR").exists():
         print("  [-] 错误: 当前目录缺失 OUTCAR 文件！"); print(f"\n[√] 🎉 磁性矢量造样结束。"); return
 
-    print("[*] 正在流式追踪 OUTCAR 实际收敛原子磁矩分量...")
+    print("[*] 正在流式追踪 OUTCAR 实际收敛原子磁矩分分量...")
     outcar_history = extract_outcar_mag("OUTCAR", num_atoms)
     if outcar_history is not None:
         write_mag_steps(mag_steps_file, outcar_history)
@@ -361,3 +362,127 @@ def run_cdd_workflow(args):
     if grid: overrides.update(grid)
     smart_modify_incar(tp / "INCAR", overrides, to_disable=["ISIF", "EDIFFG"])
     print(f"[√] CDD 执行空间准备就绪（已同步继承母版 ALGO = {inherited_algo}）。")
+
+# 👑 👑 👑 新增核心：一键网格 Bader 电荷拓扑空间拆解矩阵（多维无损对齐高端重构版）
+def run_bader_workflow(args):
+    """🚀 VASPFLOW BADER: 建立隔离计算区并动态解析别名，自动将 ACF.dat 与 CONTCAR/POTCAR 多维深度对齐熔炼"""
+    target_dir = args[0] if len(args) > 0 else 'bader'
+    print(f"=== [VASPFLOW MODE: BADER] 建立 Bader 电荷分析子目录: {target_dir} ===")
+    base_dir = Path(".")
+    tp = base_dir / target_dir
+    tp.mkdir(exist_ok=True)
+    
+    # 建立严格的安全拦截线
+    src_chgcar = base_dir / "CHGCAR"
+    if not src_chgcar.exists():
+        print("[-] VASPFLOW 错误: 当前执行目录下未检测到关键的电荷密度资产 CHGCAR！")
+        sys.exit(1)
+        
+    print(f"[*] 正在复制电荷密度资产至隔离执行空间...")
+    shutil.copy2(src_chgcar, tp / "CHGCAR")
+    
+    # 动态环境解耦：原位逆向解析用户 ~/.bashrc 中的别名，拒绝硬编码任何绝对路径
+    bader_cmd = 'bader'
+    bashrc_path = Path.home() / ".bashrc"
+    if bashrc_path.exists():
+        try:
+            with open(bashrc_path, 'r', encoding='utf-8', errors='ignore') as f:
+                for line in f:
+                    line_clean = line.strip()
+                    if line_clean.startswith("alias bader="):
+                        match = re.search(r"alias bader=['\"](.*?)['\"]", line_clean)
+                        if match:
+                            bader_cmd = match.group(1)
+                            print(f"  [+] 成功动态检索并对齐 ~/.bashrc 中的 Bader 运行别名。")
+                            break
+        except Exception:
+            pass
+
+    print(f"[*] 正在子计算域 [./{target_dir}] 中唤醒 Bader 核心计算引擎...")
+    try:
+        # 调用动态解析出的命令，接管终端打印流
+        subprocess.run([bader_cmd, 'CHGCAR'], cwd=tp, check=True)
+        print(f"\n[√] 🎉 Bader 基础网格拓扑计算完成，正在执行 CONTCAR/POTCAR 精密对齐流...")
+        
+        # 👑 1. 结构反演：优先解析高精 CONTCAR 资产，无 CONTCAR 则降级沿用 POSCAR
+        src_structure = base_dir / "CONTCAR" if (base_dir / "CONTCAR").exists() and (base_dir / "CONTCAR").stat().st_size > 0 else base_dir / "POSCAR"
+        atom_element_list = []
+        if src_structure.exists():
+            try:
+                p_elements, p_counts, _, _, _ = parse_poscar(src_structure)
+                for el, count in zip(p_elements, p_counts):
+                    atom_element_list.extend([el] * count)
+            except Exception as e:
+                print(f"  [-] 提示: 结构骨架解析失败 ({e})，取消多维大表对齐。")
+        else:
+            print("  [-] 提示: 当前执行路径下未检测到 CONTCAR/POSCAR 资产，取消对齐。")
+            
+        # 👑 2. 轨道价电子反演：流式扫描 POTCAR 中的 ZVAL 核心常数项
+        zval_dict = {}
+        potcar_path = base_dir / "POTCAR"
+        if potcar_path.exists() and atom_element_list:
+            try:
+                with open(potcar_path, 'r', encoding='utf-8', errors='ignore') as f:
+                    pot_lines = f.readlines()
+                zval_vals = []
+                for pline in pot_lines:
+                    if "ZVAL" in pline:
+                        match_zval = re.search(r"ZVAL\s*=\s*([\d\.]+)", pline)
+                        if match_zval:
+                            zval_vals.append(float(match_zval.group(1)))
+                # 完美依照 POTCAR 的物理元素排布次序进行 1对1 映射对齐
+                for el, zv in zip(p_elements, zval_vals):
+                    zval_dict[el] = zv
+            except Exception as e:
+                print(f"  [-] 提示: POTCAR 价电子反演解析中断 ({e})。")
+
+        # 👑 3. 多维重组：将 ACF.dat 与反演资产融合，熔炼写出高宽对齐的 bader.out
+        acf_path = tp / "ACF.dat"
+        if acf_path.exists() and atom_element_list:
+            try:
+                with open(acf_path, 'r', encoding='utf-8') as f:
+                    acf_lines = f.readlines()
+                
+                bader_out_path = tp / "bader.out"
+                with open(bader_out_path, 'w', encoding='utf-8') as out_f:
+                    # 严格依照指定的 9 列技术标准进行格式化对齐打印
+                    out_f.write(f"{'ELEMENT':<8s} {'X':^12s} {'Y':^12s} {'Z':^12s} {'CHARGE':^12s} {'ZVAL':^10s} {'ZVAL-CHARGE':^13s} {'MIN DIST':^11s} {'ATOMIC VOL':^12s}\n")
+                    out_f.write("-" * 110 + "\n")
+                    
+                    atom_idx = 0
+                    for aline in acf_lines:
+                        line_s = aline.strip().split()
+                        # 拦截并剥离 ACF.dat 的非数据空行与尾端汇总尾行
+                        if not line_s or len(line_s) < 7:
+                            continue
+                        if not line_s[0].isdigit():
+                            continue
+                        
+                        x = float(line_s[1])
+                        y = float(line_s[2])
+                        z = float(line_s[3])
+                        charge = float(line_s[4])
+                        min_dist = float(line_s[5])
+                        atom_vol = float(line_s[6])
+                        
+                        # 确保不发生索引越界破防
+                        if atom_idx < len(atom_element_list):
+                            el = atom_element_list[atom_idx]
+                            zval = zval_dict.get(el, 0.0)
+                            net_charge = zval - charge  # 氧化态变动净电荷量：正代表失去电子，负代表得到电子
+                            
+                            # 写出兼具可读性与等宽对齐度的原子级分析行
+                            out_f.write(f"{el:<8s} {x:12.6f} {y:12.6f} {z:12.6f} {charge:12.6f} {zval:10.3f} {net_charge:13.6f} {min_dist:11.6f} {atom_vol:12.6f}\n")
+                            atom_idx += 1
+                    out_f.write("-" * 110 + "\n")
+                print(f"  [√] 成功熔炼并衍生出多维交叉透视表: ./{target_dir}/bader.out")
+            except Exception as e:
+                print(f"  [-] 错误: 组装写入 bader.out 期间触发异常 ({e})")
+                
+        print(f"\n[√] 🎉 Bader 电荷空间拓扑拆解与多维资产对齐圆满完成！")
+        print(f"    👉 全量计算资产与精细对齐大表已完备导出至 ./{target_dir}/ 目录下。")
+    except subprocess.CalledProcessError as e:
+        print(f"[-] 核心错误: Bader 计算引擎在执行过程中发生异常崩溃 ({e})。")
+    except FileNotFoundError:
+        print("[-] 核心错误: 未能在系统环境或 ~/.bashrc 中解析到可用的 'bader' 命令！")
+        print("    👉 请确保您的 ~/.bashrc 中存在正确的 bader 别名设定。")

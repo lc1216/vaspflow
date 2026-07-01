@@ -3,7 +3,7 @@
 def show_help():
     help_text = """
 ********************************************************************************************************
-██╗   ██╗ █████╗ ███████╗██████╗ ███████╗██╗      ██████╗ ██╗    ██╗   v.2026.06.30
+██╗   ██╗ █████╗ ███████╗██████╗ ███████╗██╗      ██████╗ ██╗    ██╗   v.2026.07.01
 ██║   ██║██╔══██╗██╔════╝██╔══██╗██╔════╝██║     ██╔═══██╗██║    ██║   Copyright (c) 2026 University of
 ██║   ██║███████║███████╗██████╔╝█████╗  ██║     ██║   ██║██║ █╗ ██║   VASPFLOW Developer Team
 ╚██╗ ██╔╝██╔══██║╚════██║██╔═══╝ ██╔══╝  ██║     ██╔═══██║██║███╗██║
@@ -13,10 +13,10 @@ def show_help():
 使用主入口命令: python ~/vasp/vaspflow/vaspflow.py <提示词/命令> [可选参数]
 
 【⚙ OPT 模块 - 结构优化与拓扑缺陷工作流】
- - python vaspflow.py cell [文件夹名]          : 全胞变胞晶格优化 (默认不带参数直接在当前 POSCAR 同级目录下原位熔炼生成；若指定文件夹名，则创建该隔离专属区执行。全自动控制 ALGO/NELM/NSW/EDIFF/EDIFFG/ISYM，内置 LREAL=Auto 缺省与 KPOINTS 穿透向导)
- - python vaspflow.py geo                      : 固定单胞几何优化校准 (1对1精准提取 CONTCAR 完美缝合母版高精三维 FFT 空间网格、LREAL与原子弛豫设置)
- - python vaspflow.py defect [文件夹名]        : 空间群引导高通量点缺陷/掺杂矩阵引擎 (支持 Spglib 空间群反演、单/多元素等效点位自动分拆。支持 [1] 极简位点空位(vac)/掺杂矩阵，或 [2] 指定元素链式次序继承性累加删除。默认释放至 defect/ 目录)
- - python vaspflow.py sym [POSCAR名]           : 晶体对称性与 Wyckoff 位点深度解析 (流式加载点阵质心，跨元素群拆解输出高精点群占位对称性大表，内置智能化缺陷/替换测试分发阀门)
+ - python vaspflow.py cell [文件夹名]          : 全胞变胞晶格优化 (默认不带参数直接在当前 POSCAR 同级目录下原位熔炼生成；若指定文件夹名，则创建该隔离专属区执行。)
+ - python vaspflow.py geo                      : 固定单胞几何优化校准 
+ - python vaspflow.py defect [文件夹名]        : 空间群引导高通量点缺陷/掺杂矩阵引擎 (支持 Spglib 空间群反演、单/多元素等效点位自动分拆。)
+ - python vaspflow.py sym [POSCAR名]           : 晶体对称性与 Wyckoff 位点深度解析 (流式加载点阵质心，跨元素群拆解输出高精点群占位对称性大表。)
 
 【🧭 NEB 模块 - 过渡态橡皮筋能带寻径】
  - python vaspflow.py neb1                     : 智能缺陷初末态切片衍生 (缺陷位点交互式剥离筛选，自动原位流式解析同级母版 INCAR 以绝对继承/剥离自旋与 U 轨道状态)
@@ -29,6 +29,7 @@ def show_help():
  - python vaspflow.py conv_neb                 : 传统能带多维度矩阵数据透视 (阶梯流式扫描各子目录 OSZICAR，横向平齐提取排布 F/E0/dE/mag 特性大表)
 
 【🔬 ESC 模块 - 电子结构特性分析】(全子模块自动原位反演并无损继承母版 INCAR 的 ALGO 设置，彻底封杀电荷震荡与发散风险)
+ - python vaspflow.py bader [文件夹名]         : 自动化网格 Bader 电荷布居拓扑空间拆解 (自动创建隔离执行环境，移入 CHGCAR 熔炼电荷并原位衍生导出 ACF.dat/BCF.dat)
  - python vaspflow.py elf [文件夹名]           : 建立电子定位函数静态分析子目录 (LELF=.TRUE. 静态计算环境一键切换与原始精细网格互锁注入)
  - python vaspflow.py dos [文件夹名]           : 态密度高密网格分析执行环境 (LORBIT=11 高阶投影、NEDOS 采样对齐与 KPATH 自动重构映射)
  - python vaspflow.py cohp [文件夹名]          : 联动 LOBSTER 生成化学键晶体轨道布居分析 (智能化交互式自动构建基础对齐参数与匹配基组的 lobsterin)
