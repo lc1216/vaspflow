@@ -176,6 +176,25 @@ def run_sym_workflow(args):
             else:
                 print(f"      [!] 输入非预期或越界，自动回退操作组内的第 1 个代表原子。")
 
+        # 👇 新增核心控件：电荷与磁矩混合参数设置
+        print("\n3. 请设置电荷与磁矩线性混合参数 (用于抑制SCF电荷震荡):")
+        print("   -> 💡 提示: 一般 AMIX_MAG 是 AMIX 的 2 到 4 倍。")
+        mix_input = input("   -> 请输入 AMIX 和 AMIX_MAG (以空格或逗号分隔, 例如 '0.1 0.4', 回车默认 '0.2 0.8'): ").strip()
+        amix_val = "0.2"
+        amix_mag_val = "0.8"
+        if mix_input:
+            mix_parts = [p.strip() for p in re.split(r'[,\s]+', mix_input) if p.strip()]
+            if len(mix_parts) >= 2:
+                amix_val = mix_parts[0]
+                amix_mag_val = mix_parts[1]
+            elif len(mix_parts) == 1:
+                amix_val = mix_parts[0]
+                try:
+                    amix_mag_val = str(float(amix_val) * 4)  # 如果只输入一个值，自动推算4倍
+                except:
+                    pass
+        print(f"      [√] 注入混合矩阵: AMIX={amix_val}, AMIX_MAG={amix_mag_val}, (BMIX/BMIX_MAG 将锁定为 0.0001以强行抑制长波震荡)")
+
         parent_dir = Path("sym")
         parent_dir.mkdir(exist_ok=True)
 
@@ -221,7 +240,7 @@ def run_sym_workflow(args):
                 else:
                     atoms_mod[op_idx].symbol = new_el
                 
-                # 👇 核心修复逻辑：基于母版历史轨迹的无损拓扑重排矩阵
+                # 基于母版历史轨迹的无损拓扑重排矩阵
                 orig_unique_elements = []
                 for a in atoms:
                     if a.symbol not in orig_unique_elements:
@@ -231,12 +250,10 @@ def run_sym_workflow(args):
                 for el in orig_unique_elements:
                     if el not in desired_order:
                         desired_order.append(el)
-                    # 当遍历到被替换元素的节点时，紧接着无缝插入掺杂的客体新元素
                     if action_type == 'replace' and el == target_el and new_el not in orig_unique_elements:
                         if new_el not in desired_order:
                             desired_order.append(new_el)
                             
-                # 基于历史轨迹蓝图，重建坐标数组映射关系
                 new_indices = []
                 for el in desired_order:
                     new_indices.extend([i for i, a in enumerate(atoms_mod) if a.symbol == el])
@@ -249,7 +266,7 @@ def run_sym_workflow(args):
                 for f in ["KPOINTS", "vasp_slurm.sh"]:
                     if Path(f).exists(): shutil.copy2(f, tp / f)
                         
-                # 动态自适应调整 INCAR 中的 MAGMOM 与 Hubbard U
+                # 动态自适应调整 INCAR 中的 MAGMOM、Hubbard U 与混合参数
                 if Path("INCAR").exists():
                     shutil.copy2("INCAR", tp / "INCAR")
                     p_elements, p_counts, p_has_tm, _, _ = parse_poscar(tp / "POSCAR")
@@ -273,6 +290,13 @@ def run_sym_workflow(args):
                         )
                         overrides['ISPIN'] = 2
                         overrides['MAGMOM'] = mag_str
+                        
+                        # 👇 强力覆写混合参数并自动取消注释
+                        overrides['AMIX'] = amix_val
+                        overrides['BMIX'] = "0.0001"
+                        overrides['AMIX_MAG'] = amix_mag_val
+                        overrides['BMIX_MAG'] = "0.0001"
+                        
                         if p_has_tm:
                             overrides.update({
                                 'LDAU': ".TRUE.", 'LDAUTYPE': 2, 
@@ -280,7 +304,9 @@ def run_sym_workflow(args):
                             })
                     else:
                         overrides['ISPIN'] = 1
-                        to_disable.extend(['MAGMOM', 'LDAU', 'LDAUTYPE', 'LDAUL', 'LDAUU', 'LDAUJ'])
+                        overrides['AMIX'] = amix_val
+                        overrides['BMIX'] = "0.0001"
+                        to_disable.extend(['MAGMOM', 'LDAU', 'LDAUTYPE', 'LDAUL', 'LDAUU', 'LDAUJ', 'AMIX_MAG', 'BMIX_MAG'])
                         
                     smart_modify_incar(tp / "INCAR", overrides, to_disable=to_disable)
                         
