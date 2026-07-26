@@ -3,9 +3,16 @@ import os
 import sys
 import re
 import shutil
-import subprocess  # 👑 核心修复点：无损补齐子进程管道调用总线，彻底封杀 NameError
+import subprocess
 import numpy as np
 from pathlib import Path
+
+# 导入 core.py 的核心函数与过渡金属参数字典
+try:
+    from core import parse_poscar, setup_magmom_and_u, smart_modify_incar, TM_DATA
+except ImportError:
+    print("[-] 严重错误: 未能导入 core.py 核心解析模块！")
+    sys.exit(1)
 
 try:
     import spglib
@@ -14,6 +21,7 @@ try:
     SPGLIB_AVAILABLE = True
 except ImportError:
     SPGLIB_AVAILABLE = False
+
 
 def get_crystal_system(num):
     """根据空间群编号反演所属晶系"""
@@ -25,6 +33,7 @@ def get_crystal_system(num):
     if 168 <= num <= 194: return "六方晶系 (Hexagonal)"
     if 195 <= num <= 230: return "立方晶系 (Cubic)"
     return "未知晶系"
+
 
 def run_sym_workflow(args):
     """🚀 VASPFLOW SYM 核心：空间群反演报告中心（动态偏差总控版）"""
@@ -56,7 +65,7 @@ def run_sym_workflow(args):
         print(f"[*] 正在以精度 【{symprec_val}】 唤醒 spglib 核心群分析引擎...")
         print("-" * 102)
         
-        # 唤醒 spglib 核心引擎进行高精度对称性矩阵反演 (属性点号调用，规避警告)
+        # 唤醒 spglib 核心引擎进行高精度对称性矩阵反演
         dataset = spglib.get_symmetry_dataset(cell, symprec=symprec_val)
         if not dataset:
             print("[-] 错误: spglib 对称性矩阵变换反演失败，请检查 POSCAR 晶格几何是否规整。")
@@ -127,7 +136,7 @@ def run_sym_workflow(args):
                             'rep_idx': idx,
                             'wyckoff': wyckoffs[idx],
                             'site_sym': site_symmetries[idx],
-                            'all_indices': []
+                            'all_indices': []  
                         }
                     ineq_sites[eq_id]['all_indices'].append(idx)
             all_ineq_sites[target_el] = ineq_sites
@@ -136,12 +145,12 @@ def run_sym_workflow(args):
             print(f"  -> 元素 【{target_el:2s}】: 包含 {len(ineq_sites)} 组不等价对称性点位")
             site_counter = 1
             for eq_id, info in ineq_sites.items():
-                print(f"     └─ 点位 [{target_el}{site_counter}]: 代表原子 ID={info['rep_idx']+1:<3d} | Wyckoff位置={info['wyckoff']} | 点群对称性={info['site_sym']:<6s}")
+                print(f"     └─ 点位 [{target_el}{site_counter}]: 组内等价原子数={len(info['all_indices'])} | 代表原子 ID={info['rep_idx']+1:<3d} | Wyckoff位置={info['wyckoff']} | 点群对称性={info['site_sym']:<6s}")
                 site_counter += 1
 
         print("\n2. 请选择造样操作类型:")
-        print("  [1] 删除 (Vacancy 缺陷造样 - 移除对应点位的代表原子，构造单空位)")
-        print("  [2] 替换 (Doping  掺杂造样 - 将对应点位的代表原子替换为目标新元素)")
+        print("  [1] 删除 (Vacancy 缺陷造样 - 移除对应点位的目标原子，构造单空位)")
+        print("  [2] 替换 (Doping  掺杂造样 - 将对应点位的目标原子替换为新元素)")
         action_choice = input("  请输入选项序号 (1/2): ").strip()
         
         action_type = None
@@ -150,13 +159,40 @@ def run_sym_workflow(args):
             action_type = 'vacancy'
         elif action_choice == '2':
             action_type = 'replace'
-            new_el = input("   -> 请输入要替换引入的新元素种类 (如 Sb): ").strip()
+            new_el = input("   -> 请输入要替换引入的新元素种类 (如 Sc): ").strip()
         else:
             print("[-] 输入无效，智能化造样流终止。")
             return
 
+        # 等价位点次序选择控件
+        max_eq_len = max(len(info['all_indices']) for target_el in target_elements for info in all_ineq_sites[target_el].values())
+        target_eq_idx = 0
+        if max_eq_len > 1:
+            print(f"\n   -> [等价位点控件] 检测到所选元素组内存在多个等价原子 (最大组内原子数: {max_eq_len})。")
+            eq_idx_input = input(f"   -> 请指定操作每个不等价组内的第几个原子 (1-{max_eq_len}, 回车默认 1): ").strip()
+            if eq_idx_input.isdigit() and 1 <= int(eq_idx_input) <= max_eq_len:
+                target_eq_idx = int(eq_idx_input) - 1
+                print(f"      [√] 已锁定: 将操作各个等价组内的第 {target_eq_idx + 1} 个原子。")
+            else:
+                print(f"      [!] 输入非预期或越界，自动回退操作组内的第 1 个代表原子。")
+
         parent_dir = Path("sym")
         parent_dir.mkdir(exist_ok=True)
+
+        # 提取并继承母版 INCAR 的自旋极化与 U 值参数
+        parent_ispin = "1"
+        parent_ldauu_vals = None
+        if Path("INCAR").exists():
+            try:
+                with open("INCAR", 'r', encoding='utf-8', errors='ignore') as inf:
+                    for line in inf:
+                        line_clean = line.replace('\xa0', ' ').split('#')[0].split('!')[0].split('(')[0].strip()
+                        if '=' in line_clean:
+                            k, v = map(str.strip, line_clean.split('=', 1))
+                            if k.upper() == 'ISPIN': parent_ispin = v.split()[0]
+                            if k.upper() == 'LDAUU': parent_ldauu_vals = v.split()
+            except Exception: 
+                pass
 
         print(f"\n>>> 正在向 ./{parent_dir}/ 统一收纳域中并行派发 {total_folder_count} 个独立计算子目录...")
         
@@ -165,7 +201,10 @@ def run_sym_workflow(args):
             site_counter = 1
             
             for eq_id, info in ineq_sites.items():
-                rep_idx = info['rep_idx']
+                eq_list = info['all_indices']
+                
+                safe_idx = target_eq_idx if target_eq_idx < len(eq_list) else len(eq_list) - 1
+                op_idx = eq_list[safe_idx]
                 
                 if action_type == 'vacancy':
                     sub_folder_name = f"{target_el}{site_counter}_vacancy"
@@ -175,21 +214,80 @@ def run_sym_workflow(args):
                 tp = parent_dir / sub_folder_name
                 tp.mkdir(exist_ok=True)
                 
+                # 构建突变后的 POSCAR 资产
                 atoms_mod = atoms.copy()
                 if action_type == 'vacancy':
-                    del atoms_mod[rep_idx]
+                    del atoms_mod[op_idx]
                 else:
-                    atoms_mod[rep_idx].symbol = new_el
+                    atoms_mod[op_idx].symbol = new_el
+                
+                # 👇 核心修复逻辑：基于母版历史轨迹的无损拓扑重排矩阵
+                orig_unique_elements = []
+                for a in atoms:
+                    if a.symbol not in orig_unique_elements:
+                        orig_unique_elements.append(a.symbol)
+                        
+                desired_order = []
+                for el in orig_unique_elements:
+                    if el not in desired_order:
+                        desired_order.append(el)
+                    # 当遍历到被替换元素的节点时，紧接着无缝插入掺杂的客体新元素
+                    if action_type == 'replace' and el == target_el and new_el not in orig_unique_elements:
+                        if new_el not in desired_order:
+                            desired_order.append(new_el)
+                            
+                # 基于历史轨迹蓝图，重建坐标数组映射关系
+                new_indices = []
+                for el in desired_order:
+                    new_indices.extend([i for i, a in enumerate(atoms_mod) if a.symbol == el])
+                    
+                atoms_mod = atoms_mod[new_indices]
                     
                 ase_write(str(tp / "POSCAR"), atoms_mod, format="vasp", direct=True)
                 
-                for f in ["INCAR", "KPOINTS", "vasp_slurm.sh"]:
+                # 复制 KPOINTS 和 slurm 脚本
+                for f in ["KPOINTS", "vasp_slurm.sh"]:
                     if Path(f).exists(): shutil.copy2(f, tp / f)
+                        
+                # 动态自适应调整 INCAR 中的 MAGMOM 与 Hubbard U
+                if Path("INCAR").exists():
+                    shutil.copy2("INCAR", tp / "INCAR")
+                    p_elements, p_counts, p_has_tm, _, _ = parse_poscar(tp / "POSCAR")
+                    
+                    overrides = {}
+                    to_disable = []
+                    
+                    if parent_ispin == "2":
+                        # 映射母版 U 值到基础元素
+                        shared_u_dict = {el: data['u_default'] for el, data in TM_DATA.items()}
+                        orig_el, _, _, _, _ = parse_poscar(poscar_name)
+                        if parent_ldauu_vals and len(parent_ldauu_vals) == len(orig_el):
+                            for el, u_val_str in zip(orig_el, parent_ldauu_vals):
+                                try: shared_u_dict[el] = float(u_val_str)
+                                except ValueError: pass
+                                
+                        mag_str, ldaul, ldauu, ldauj = setup_magmom_and_u(
+                            p_elements, p_counts, p_has_tm, 
+                            context_name=f"缺陷/掺杂体系-{sub_folder_name}", 
+                            u_dict=shared_u_dict
+                        )
+                        overrides['ISPIN'] = 2
+                        overrides['MAGMOM'] = mag_str
+                        if p_has_tm:
+                            overrides.update({
+                                'LDAU': ".TRUE.", 'LDAUTYPE': 2, 
+                                'LDAUL': ldaul, 'LDAUU': ldauu, 'LDAUJ': ldauj
+                            })
+                    else:
+                        overrides['ISPIN'] = 1
+                        to_disable.extend(['MAGMOM', 'LDAU', 'LDAUTYPE', 'LDAUL', 'LDAUU', 'LDAUJ'])
+                        
+                    smart_modify_incar(tp / "INCAR", overrides, to_disable=to_disable)
                         
                 if (tp / "POSCAR").exists():
                     subprocess.run(['vaspkit'], cwd=tp, input="103\n", text=True, capture_output=True)
                     
-                print(f"  [√] 子计算域构建完成: ./{parent_dir}/{sub_folder_name}/")
+                print(f"  [√] 子计算域构建完成: ./{parent_dir}/{sub_folder_name}/ (操作全局第 {op_idx+1} 号原子)")
                 site_counter += 1
             
         print(f"\n[√] 🎉 所有不等价占位文件夹已成功收纳至 `./{parent_dir}/` 目录下！")
