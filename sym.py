@@ -7,7 +7,6 @@ import subprocess
 import numpy as np
 from pathlib import Path
 
-# 导入 core.py 的核心函数与过渡金属参数字典
 try:
     from core import parse_poscar, setup_magmom_and_u, smart_modify_incar, TM_DATA
 except ImportError:
@@ -22,9 +21,7 @@ try:
 except ImportError:
     SPGLIB_AVAILABLE = False
 
-
 def get_crystal_system(num):
-    """根据空间群编号反演所属晶系"""
     if 1 <= num <= 2: return "三斜晶系 (Triclinic)"
     if 3 <= num <= 15: return "单斜晶系 (Monoclinic)"
     if 16 <= num <= 74: return "正交晶系 (Orthorhombic)"
@@ -34,9 +31,7 @@ def get_crystal_system(num):
     if 195 <= num <= 230: return "立方晶系 (Cubic)"
     return "未知晶系"
 
-
 def run_sym_workflow(args):
-    """🚀 VASPFLOW SYM 核心：空间群反演报告中心（动态偏差总控版）"""
     print("\n======================================================================================")
     print(" 🔮 VASPFLOW SYM 模块: 晶体空间群拓扑与原子占位对称性深度解析")
     print("======================================================================================")
@@ -49,8 +44,8 @@ def run_sym_workflow(args):
     poscar_name = args[0] if len(args) > 0 else "POSCAR"
     poscar_path = Path(poscar_name)
     
-    if not poscar_path.exists():
-        print(f"[-] VASPFLOW 错误: 未能在当前目录下定位到目标结构文件 '{poscar_name}'！")
+    if not poscar_path.exists() or poscar_path.stat().st_size == 0:
+        print(f"[-] VASPFLOW 错误: 未能在当前目录下定位到有效的目标结构文件 '{poscar_name}'！")
         sys.exit(1)
         
     try:
@@ -58,14 +53,12 @@ def run_sym_workflow(args):
         atoms = ase_read(str(poscar_path))
         cell = (atoms.get_cell(), atoms.get_scaled_positions(), atoms.get_atomic_numbers())
         
-        # 动态注入偏差拦截器
         print("-" * 102)
         symprec_input = input("[?] 请输入晶格对称性检索容忍度偏差 symprec (支持 0.02, 0.001 等, 回车默认 0.01): ").strip()
         symprec_val = float(symprec_input) if symprec_input else 0.01
         print(f"[*] 正在以精度 【{symprec_val}】 唤醒 spglib 核心群分析引擎...")
         print("-" * 102)
         
-        # 唤醒 spglib 核心引擎进行高精度对称性矩阵反演
         dataset = spglib.get_symmetry_dataset(cell, symprec=symprec_val)
         if not dataset:
             print("[-] 错误: spglib 对称性矩阵变换反演失败，请检查 POSCAR 晶格几何是否规整。")
@@ -100,9 +93,6 @@ def run_sym_workflow(args):
                     print(f" {idx+1:^9d} | {wyckoff_letter:^9} | {site_sym:^15} | {coord_str:^45}")
             print("-" * 102)
             
-        # =====================================================================
-        # 🧪 多元素群组自动化高阶造样流
-        # =====================================================================
         print("\n" + "="*102)
         modify_choice = input("[?] 是否开启不等价原子智能化缺陷/替换造样流? (y/n, 回车默认 n): ").strip().lower()
         if modify_choice != 'y':
@@ -153,10 +143,9 @@ def run_sym_workflow(args):
         print("  [2] 替换 (Doping  掺杂造样 - 将对应点位的目标原子替换为新元素)")
         action_choice = input("  请输入选项序号 (1/2): ").strip()
         
-        action_type = None
-        new_el = None
         if action_choice == '1':
             action_type = 'vacancy'
+            new_el = None
         elif action_choice == '2':
             action_type = 'replace'
             new_el = input("   -> 请输入要替换引入的新元素种类 (如 Sc): ").strip()
@@ -164,7 +153,6 @@ def run_sym_workflow(args):
             print("[-] 输入无效，智能化造样流终止。")
             return
 
-        # 等价位点次序选择控件
         max_eq_len = max(len(info['all_indices']) for target_el in target_elements for info in all_ineq_sites[target_el].values())
         target_eq_idx = 0
         if max_eq_len > 1:
@@ -176,7 +164,6 @@ def run_sym_workflow(args):
             else:
                 print(f"      [!] 输入非预期或越界，自动回退操作组内的第 1 个代表原子。")
 
-        # 👇 新增核心控件：电荷与磁矩混合参数设置
         print("\n3. 请设置电荷与磁矩线性混合参数 (用于抑制SCF电荷震荡):")
         print("   -> 💡 提示: 一般 AMIX_MAG 是 AMIX 的 2 到 4 倍。")
         mix_input = input("   -> 请输入 AMIX 和 AMIX_MAG (以空格或逗号分隔, 例如 '0.1 0.4', 回车默认 '0.2 0.8'): ").strip()
@@ -190,15 +177,14 @@ def run_sym_workflow(args):
             elif len(mix_parts) == 1:
                 amix_val = mix_parts[0]
                 try:
-                    amix_mag_val = str(float(amix_val) * 4)  # 如果只输入一个值，自动推算4倍
-                except:
+                    amix_mag_val = str(float(amix_val) * 4)
+                except ValueError:
                     pass
         print(f"      [√] 注入混合矩阵: AMIX={amix_val}, AMIX_MAG={amix_mag_val}, (BMIX/BMIX_MAG 将锁定为 0.0001以强行抑制长波震荡)")
 
         parent_dir = Path("sym")
         parent_dir.mkdir(exist_ok=True)
 
-        # 提取并继承母版 INCAR 的自旋极化与 U 值参数
         parent_ispin = "1"
         parent_ldauu_vals = None
         if Path("INCAR").exists():
@@ -221,26 +207,19 @@ def run_sym_workflow(args):
             
             for eq_id, info in ineq_sites.items():
                 eq_list = info['all_indices']
-                
                 safe_idx = target_eq_idx if target_eq_idx < len(eq_list) else len(eq_list) - 1
                 op_idx = eq_list[safe_idx]
                 
-                if action_type == 'vacancy':
-                    sub_folder_name = f"{target_el}{site_counter}_vacancy"
-                else:
-                    sub_folder_name = f"{target_el}{site_counter}"
-                    
+                sub_folder_name = f"{target_el}{site_counter}_vacancy" if action_type == 'vacancy' else f"{target_el}{site_counter}"
                 tp = parent_dir / sub_folder_name
                 tp.mkdir(exist_ok=True)
                 
-                # 构建突变后的 POSCAR 资产
                 atoms_mod = atoms.copy()
                 if action_type == 'vacancy':
                     del atoms_mod[op_idx]
                 else:
                     atoms_mod[op_idx].symbol = new_el
                 
-                # 基于母版历史轨迹的无损拓扑重排矩阵
                 orig_unique_elements = []
                 for a in atoms:
                     if a.symbol not in orig_unique_elements:
@@ -259,14 +238,11 @@ def run_sym_workflow(args):
                     new_indices.extend([i for i, a in enumerate(atoms_mod) if a.symbol == el])
                     
                 atoms_mod = atoms_mod[new_indices]
-                    
                 ase_write(str(tp / "POSCAR"), atoms_mod, format="vasp", direct=True)
                 
-                # 复制 KPOINTS 和 slurm 脚本
                 for f in ["KPOINTS", "vasp_slurm.sh"]:
                     if Path(f).exists(): shutil.copy2(f, tp / f)
                         
-                # 动态自适应调整 INCAR 中的 MAGMOM、Hubbard U 与混合参数
                 if Path("INCAR").exists():
                     shutil.copy2("INCAR", tp / "INCAR")
                     p_elements, p_counts, p_has_tm, _, _ = parse_poscar(tp / "POSCAR")
@@ -275,7 +251,6 @@ def run_sym_workflow(args):
                     to_disable = []
                     
                     if parent_ispin == "2":
-                        # 映射母版 U 值到基础元素
                         shared_u_dict = {el: data['u_default'] for el, data in TM_DATA.items()}
                         orig_el, _, _, _, _ = parse_poscar(poscar_name)
                         if parent_ldauu_vals and len(parent_ldauu_vals) == len(orig_el):
@@ -290,8 +265,6 @@ def run_sym_workflow(args):
                         )
                         overrides['ISPIN'] = 2
                         overrides['MAGMOM'] = mag_str
-                        
-                        # 👇 强力覆写混合参数并自动取消注释
                         overrides['AMIX'] = amix_val
                         overrides['BMIX'] = "0.0001"
                         overrides['AMIX_MAG'] = amix_mag_val

@@ -2,21 +2,16 @@
 import os
 import sys
 import re
+import shlex
 import shutil
-import subprocess  # 🔒 VASPFLOW Core Helper: 确保子进程管道调用无损流转
+import subprocess
 import numpy as np
 from pathlib import Path
 from core import parse_poscar, setup_magmom_and_u, get_fft_grid_from_outcar, get_kspacing_from_kpoints, smart_modify_incar
 
-# =====================================================================
-# 🧲 磁矩空间矢量造样专属配置
-# =====================================================================
-MAG_THRESHOLD = 0.05  # 磁矩阈值
+MAG_THRESHOLD = 0.05
 
 def get_inherited_algo():
-    """🔍 核心引擎：深度反演捕获母版 INCAR 中的真实 ALGO 设置
-    确保后期电子结构分析任务与主自洽步长方案绝对对齐，防范发散风险
-    """
     algo_val = "Normal"
     incar_path = Path("INCAR")
     if incar_path.exists():
@@ -60,7 +55,6 @@ class LobsterinGenerator:
         with open(os.path.join(directory, "lobsterin"), "w", encoding="utf-8") as f: f.write("\n".join(self.lines))
 
 def get_cell_params(cell):
-    """晶胞向量转换为晶格常数和角度"""
     a = np.linalg.norm(cell[0])
     b = np.linalg.norm(cell[1])
     c = np.linalg.norm(cell[2])
@@ -73,7 +67,7 @@ def get_cell_params(cell):
 def read_poscar_geom(filename="POSCAR"):
     if not Path(filename).exists():
         print(f"[-] 错误: 未找到 {filename} 文件！"); sys.exit(1)
-    with open(filename, 'r') as f: lines = f.readlines()
+    with open(filename, 'r', encoding='utf-8', errors='ignore') as f: lines = f.readlines()
     scale = float(lines[1].strip())
     cell = np.array([[float(x) for x in line.split()] for line in lines[2:5]]) * scale
     line5 = lines[5].split()
@@ -93,7 +87,7 @@ def read_poscar_geom(filename="POSCAR"):
 
 def read_incar_mag(filename="INCAR", num_atoms=0):
     if not os.path.exists(filename): return None
-    with open(filename, 'r') as f: lines = f.readlines()
+    with open(filename, 'r', encoding='utf-8', errors='ignore') as f: lines = f.readlines()
     clean_lines = [line.split('#')[0].split('!')[0].strip() for line in lines]
     text = " ".join(clean_lines).upper()
     match = re.search(r'MAGMOM\s*=\s*([0-9\.\-\*\s]+)', text)
@@ -104,10 +98,10 @@ def read_incar_mag(filename="INCAR", num_atoms=0):
             try:
                 count, val = token.split('*')
                 magmoms.extend([float(val)] * int(count))
-            except: pass
+            except Exception: pass
         else:
             try: magmoms.append(float(token))
-            except: pass
+            except Exception: pass
     if not magmoms: return None
     mag_array = np.zeros((num_atoms, 3))
     if len(magmoms) >= 3 * num_atoms:
@@ -210,7 +204,6 @@ def write_mag_steps(filename, history):
             f.write("-" * 40 + "\n")
 
 def run_mag_workflow(args):
-    """🚀 复合业务：解析当前工作区磁性矢量并全量重定向派发至专属子目录"""
     target_dir = args[0] if len(args) > 0 else 'mag'
     print(f"=== [VASPFLOW MODE: MAG] 建立磁矩三维空间矢量分析子目录: {target_dir} ===")
     tp = Path(target_dir); tp.mkdir(exist_ok=True)
@@ -245,10 +238,6 @@ def run_mag_workflow(args):
         print("  [-] 提示: OUTCAR 存在但未能提取到分原子磁矩大表。\n      👉 请检查当前计算是否已完成，且 INCAR 内已同时开启 ISPIN=2 与 LORBIT=11。")
     print(f"\n[√] 🎉 磁性三维矢量造样域执行完毕！全量数据已妥善存留至 ./{target_dir} 目录下。")
 
-
-# =====================================================================
-# 🔬 原始 ESC 基础电子结构分析流模块
-# =====================================================================
 def run_cohp_workflow(args):
     target_dir = args[0] if len(args) > 0 else 'cohp'
     print(f"=== [VASPFLOW MODE: COHP] 建立分析目录: {target_dir} ===")
@@ -258,7 +247,6 @@ def run_cohp_workflow(args):
     if Path("CONTCAR").exists() and Path("CONTCAR").stat().st_size > 0: shutil.copy2("CONTCAR", tp / "POSCAR")
     elif Path("POSCAR").exists(): shutil.copy2("POSCAR", tp / "POSCAR")
     
-    # 👑 动态拉取母版 ALGO 设置并无损继承
     inherited_algo = get_inherited_algo()
     overrides = {'ISYM': -1, 'LWAVE': ".TRUE.", 'ALGO': inherited_algo, 'NSW': 0, 'IBRION': -1}
     
@@ -320,16 +308,18 @@ def run_post_workflow(task, args):
     tp = Path(target_dir); tp.mkdir(exist_ok=True)
     for f in ["KPOINTS", "WAVECAR", "CHGCAR", "INCAR", "vasp_slurm.sh", "POTCAR"]:
         if Path(f).exists(): shutil.copy2(f, tp / f)
-    if Path("CONTCAR").exists(): shutil.copy2("CONTCAR", tp / "POSCAR")
+    if Path("CONTCAR").exists() and Path("CONTCAR").stat().st_size > 0:
+        shutil.copy2("CONTCAR", tp / "POSCAR")
+    elif Path("POSCAR").exists():
+        shutil.copy2("POSCAR", tp / "POSCAR")
+        
     grid = get_fft_grid_from_outcar(".")
-    
-    # 👑 动态拉取母版 ALGO 设置并无损继承
     inherited_algo = get_inherited_algo()
     targets = {"LWAVE": ".FALSE.", "LCHARG": ".FALSE.", "ALGO": inherited_algo}
     
     if grid: targets.update(grid)
     if task == 'dos':
-        import subprocess; subprocess.run(['vaspkit'], cwd=target_dir, input="03\n302\n", text=True, capture_output=True)
+        subprocess.run(['vaspkit'], cwd=tp, input="03\n302\n", text=True, capture_output=True)
         if (tp / "KPATH.in").exists(): shutil.move(tp / "KPATH.in", tp / "KPOINTS")
     if task == 'elf': targets.update({"ICHARG": "11", "LELF": ".TRUE."})
     elif task == 'dos': targets.update({"ICHARG": "11", 'LORBIT': 11, 'NEDOS': 2001})
@@ -348,13 +338,14 @@ def run_cdd_workflow(args):
         if Path(f).exists(): shutil.copy2(f, tp / f)
     if Path("CONTCAR").exists() and Path("CONTCAR").stat().st_size > 0: shutil.copy2("CONTCAR", tp / "POSCAR")
     elif Path("POSCAR").exists(): shutil.copy2("POSCAR", tp / "POSCAR")
-    import subprocess
     subprocess.run(['vaspkit'], cwd=tp, input="103\n", text=True, capture_output=True)
     orig_ks = get_kspacing_from_kpoints("KPOINTS"); default_ks = orig_ks if orig_ks else "0.04"
     ks_input = input(f"  [?] 请输入自定义 K-Spacing (默认 {default_ks}): ").strip() or default_ks
-    subprocess.run(['vaspkit'], cwd=tp, input=f"102\n2\n{ks_input}\n", text=True, capture_output=True)
+    if ks_input in ["0", "0.0"]:
+        subprocess.run(['vaspkit'], cwd=tp, input="102\n1\n1 1 1\n", text=True, capture_output=True)
+    else:
+        subprocess.run(['vaspkit'], cwd=tp, input=f"102\n2\n{ks_input}\n", text=True, capture_output=True)
     
-    # 👑 动态拉取母版 ALGO 设置并无损继承
     inherited_algo = get_inherited_algo()
     overrides = {'LWAVE': ".TRUE.", 'LCHARG': ".TRUE.", 'NSW': 0, 'IBRION': -1, 'ALGO': inherited_algo}
     
@@ -363,16 +354,13 @@ def run_cdd_workflow(args):
     smart_modify_incar(tp / "INCAR", overrides, to_disable=["ISIF", "EDIFFG"])
     print(f"[√] CDD 执行空间准备就绪（已同步继承母版 ALGO = {inherited_algo}）。")
 
-# 👑 👑 👑 新增核心：一键网格 Bader 电荷拓扑空间拆解矩阵（多维无损对齐高端重构版）
 def run_bader_workflow(args):
-    """🚀 VASPFLOW BADER: 建立隔离计算区并动态解析别名，自动将 ACF.dat 与 CONTCAR/POTCAR 多维深度对齐熔炼"""
     target_dir = args[0] if len(args) > 0 else 'bader'
     print(f"=== [VASPFLOW MODE: BADER] 建立 Bader 电荷分析子目录: {target_dir} ===")
     base_dir = Path(".")
     tp = base_dir / target_dir
     tp.mkdir(exist_ok=True)
     
-    # 建立严格的安全拦截线
     src_chgcar = base_dir / "CHGCAR"
     if not src_chgcar.exists():
         print("[-] VASPFLOW 错误: 当前执行目录下未检测到关键的电荷密度资产 CHGCAR！")
@@ -380,8 +368,10 @@ def run_bader_workflow(args):
         
     print(f"[*] 正在复制电荷密度资产至隔离执行空间...")
     shutil.copy2(src_chgcar, tp / "CHGCAR")
+    for extra_f in ["AECCAR0", "AECCAR2"]:
+        if (base_dir / extra_f).exists():
+            shutil.copy2(base_dir / extra_f, tp / extra_f)
     
-    # 动态环境解耦：原位逆向解析用户 ~/.bashrc 中的别名，拒绝硬编码任何绝对路径
     bader_cmd = 'bader'
     bashrc_path = Path.home() / ".bashrc"
     if bashrc_path.exists():
@@ -400,14 +390,14 @@ def run_bader_workflow(args):
 
     print(f"[*] 正在子计算域 [./{target_dir}] 中唤醒 Bader 核心计算引擎...")
     try:
-        # 调用动态解析出的命令，接管终端打印流
-        subprocess.run([bader_cmd, 'CHGCAR'], cwd=tp, check=True)
+        cmd_tokens = shlex.split(bader_cmd) + ['CHGCAR']
+        subprocess.run(cmd_tokens, cwd=tp, check=True)
         print(f"\n[√] 🎉 Bader 基础网格拓扑计算完成，正在执行 CONTCAR/POTCAR 精密对齐流...")
         
-        # 👑 1. 结构反演：优先解析高精 CONTCAR 资产，无 CONTCAR 则降级沿用 POSCAR
         src_structure = base_dir / "CONTCAR" if (base_dir / "CONTCAR").exists() and (base_dir / "CONTCAR").stat().st_size > 0 else base_dir / "POSCAR"
         atom_element_list = []
-        if src_structure.exists():
+        p_elements = []
+        if src_structure.exists() and src_structure.stat().st_size > 0:
             try:
                 p_elements, p_counts, _, _, _ = parse_poscar(src_structure)
                 for el, count in zip(p_elements, p_counts):
@@ -417,7 +407,6 @@ def run_bader_workflow(args):
         else:
             print("  [-] 提示: 当前执行路径下未检测到 CONTCAR/POSCAR 资产，取消对齐。")
             
-        # 👑 2. 轨道价电子反演：流式扫描 POTCAR 中的 ZVAL 核心常数项
         zval_dict = {}
         potcar_path = base_dir / "POTCAR"
         if potcar_path.exists() and atom_element_list:
@@ -430,13 +419,11 @@ def run_bader_workflow(args):
                         match_zval = re.search(r"ZVAL\s*=\s*([\d\.]+)", pline)
                         if match_zval:
                             zval_vals.append(float(match_zval.group(1)))
-                # 完美依照 POTCAR 的物理元素排布次序进行 1对1 映射对齐
                 for el, zv in zip(p_elements, zval_vals):
                     zval_dict[el] = zv
             except Exception as e:
                 print(f"  [-] 提示: POTCAR 价电子反演解析中断 ({e})。")
 
-        # 👑 3. 多维重组：将 ACF.dat 与反演资产融合，熔炼写出高宽对齐的 bader.out
         acf_path = tp / "ACF.dat"
         if acf_path.exists() and atom_element_list:
             try:
@@ -445,14 +432,12 @@ def run_bader_workflow(args):
                 
                 bader_out_path = tp / "bader.out"
                 with open(bader_out_path, 'w', encoding='utf-8') as out_f:
-                    # 严格依照指定的 9 列技术标准进行格式化对齐打印
                     out_f.write(f"{'ELEMENT':<8s} {'X':^12s} {'Y':^12s} {'Z':^12s} {'CHARGE':^12s} {'ZVAL':^10s} {'ZVAL-CHARGE':^13s} {'MIN DIST':^11s} {'ATOMIC VOL':^12s}\n")
                     out_f.write("-" * 110 + "\n")
                     
                     atom_idx = 0
                     for aline in acf_lines:
                         line_s = aline.strip().split()
-                        # 拦截并剥离 ACF.dat 的非数据空行与尾端汇总尾行
                         if not line_s or len(line_s) < 7:
                             continue
                         if not line_s[0].isdigit():
@@ -465,13 +450,10 @@ def run_bader_workflow(args):
                         min_dist = float(line_s[5])
                         atom_vol = float(line_s[6])
                         
-                        # 确保不发生索引越界破防
                         if atom_idx < len(atom_element_list):
                             el = atom_element_list[atom_idx]
                             zval = zval_dict.get(el, 0.0)
-                            net_charge = zval - charge  # 氧化态变动净电荷量：正代表失去电子，负代表得到电子
-                            
-                            # 写出兼具可读性与等宽对齐度的原子级分析行
+                            net_charge = zval - charge
                             out_f.write(f"{el:<8s} {x:12.6f} {y:12.6f} {z:12.6f} {charge:12.6f} {zval:10.3f} {net_charge:13.6f} {min_dist:11.6f} {atom_vol:12.6f}\n")
                             atom_idx += 1
                     out_f.write("-" * 110 + "\n")

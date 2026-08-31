@@ -21,11 +21,9 @@ try:
 except ImportError:
     ASE_AVAILABLE = False
 
-# 从核心工具库中引入基础配置数据库
 from core import parse_poscar, setup_magmom_and_u, get_fft_grid_from_outcar, smart_modify_incar, TM_DATA
 
 def run_neb1_workflow(args):
-    """🚀 VASPFLOW NEB-1 : 原地智能衍生缺陷初末态并联动 vaspkit 自动洗牌"""
     target_neb_name = args[0] if len(args) > 0 else "neb"
     neb_base = Path(target_neb_name)
     
@@ -40,7 +38,7 @@ def run_neb1_workflow(args):
     if Path("CONTCAR").exists() and Path("CONTCAR").stat().st_size > 0:
         src_structure = Path("CONTCAR")
         print(f"  [+] 成功提取当前目录下的高级基态弛豫资产: ./CONTCAR")
-    elif Path("POSCAR").exists():
+    elif Path("POSCAR").exists() and Path("POSCAR").stat().st_size > 0:
         src_structure = Path("POSCAR")
         print(f"  [-] 警告: 未找到 CONTCAR，降级采用当前目录下的初始结构: ./POSCAR")
     else:
@@ -96,7 +94,6 @@ def run_neb1_workflow(args):
     ase_write(str(neb_base / "FS" / "POSCAR"), fs_atoms, format="vasp", direct=True)
     print(f"\n[√] 两端缺陷结构解耦映射成功！\n  -> 初始态结构: ./{target_neb_name}/IS/POSCAR\n  -> 末尾态结构: ./{target_neb_name}/FS/POSCAR")
     
-    # 👑 核心重构点：全量流式反演解析同级母版 INCAR 资产，精准识别自旋极化与 Hubbard U 状态
     parent_has_spin = False
     shared_u_dict = {el: data['u_default'] for el, data in TM_DATA.items()}
     
@@ -138,9 +135,12 @@ def run_neb1_workflow(args):
     if Path("KPOINTS").exists():
         try:
             with open("KPOINTS", 'r', encoding='utf-8', errors='ignore') as kf: first_line = kf.readline()
-            match = re.search(r"K-Spacing\s+Value\s+to\s+Generate\s+K-Mesh:\s*([\d\.]+)", first_line, re.IGNORECASE)
-            if match: k_input_val = match.group(1).strip(); print(f"  [√] [网格检测] 成功自动对齐母版 K-Spacing 步长数值: {k_input_val}")
-        except Exception as e: print(f"  [-] 提示: 解析母版 KPOINTS grid 特征时跳过 ({e})")
+            match = re.search(r"K-Spacing(?:.*?):\s*([\d\.]+)", first_line, re.IGNORECASE)
+            if match: 
+                k_input_val = match.group(1).strip()
+                print(f"  [√] [网格检测] 成功自动对齐母版 K-Spacing 步长数值: {k_input_val}")
+        except Exception as e: 
+            print(f"  [-] 提示: 解析母版 KPOINTS grid 特征时跳过 ({e})")
 
     grid = get_fft_grid_from_outcar(".")
 
@@ -151,15 +151,17 @@ def run_neb1_workflow(args):
         
         print(f"  [*] 正在 [./{target_dir}] 子目录下唤醒 vaspkit (103) 自动组装缺陷态 POTCAR...")
         subprocess.run(['vaspkit'], cwd=target_dir, input="103\n", text=True, capture_output=True)
-        print(f"  [*] 正在 [./{target_dir}] 子目录下唤醒 vaspkit (102->2) 自动重构 KPOINTS (重构注入参数: {k_input_val})...")
-        subprocess.run(['vaspkit'], cwd=target_dir, input=f"102\n2\n{k_input_val}\n", text=True, capture_output=True)
+        print(f"  [*] 正在 [./{target_dir}] 子目录下唤醒 vaspkit 自动重构 KPOINTS (重构注入参数: {k_input_val})...")
+        if str(k_input_val).strip() in ["0", "0.0"]:
+            subprocess.run(['vaspkit'], cwd=target_dir, input="102\n1\n1 1 1\n", text=True, capture_output=True)
+        else:
+            subprocess.run(['vaspkit'], cwd=target_dir, input=f"102\n2\n{k_input_val}\n", text=True, capture_output=True)
         
         p_elements, p_counts, p_has_tm, _, p_only_metals = parse_poscar(target_dir / "POSCAR")
         
         overrides = {'IBRION': 2, 'NSW': 500, 'ISIF': 2, 'EDIFF': "1E-05", 'EDIFFG': "-3E-02"}
         to_disable = ["IMAGES", "SPRING", "LCLIMB", "IOPT", "ICHAIN", "POTIM"]
         
-        # 👑 核心控制总线：根据同级母版的自旋极化决断，实施分支覆盖或强力剥离
         if parent_has_spin:
             if p_only_metals:
                 overrides['ISPIN'] = 1
@@ -180,9 +182,7 @@ def run_neb1_workflow(args):
     print(f"[√] 🎉 缺陷两端端点子环境 [./{target_neb_name}/IS] 与 [./{target_neb_name}/FS] 全量构建完毕！")
     print("======================================================================================")
 
-
 def run_neb2_workflow(args):
-    """🚀 VASPFLOW NEB-2 : 跨周期路径智能插值与 VASP 原生标准 NEB 控制块注入"""
     if len(args) > 0:
         neb_dir = Path(args[0])
     elif Path("IS").exists() and Path("FS").exists():
@@ -226,10 +226,8 @@ def run_neb2_workflow(args):
         
     skeleton_indices = np.array([i for i in range(len(is_atoms)) if i not in moving_indices])
     
-    current_positions = fs_atoms.get_positions()
-    for idx in skeleton_indices:
-        current_positions[idx] = is_atoms.get_positions()[idx] + diff_mic[idx]
-    fs_atoms.set_positions(current_positions)
+    # 👑 核心修复：对全量原子执行 PBC 最小镜像位移展开，彻底解决迁移原子跨周期撕裂问题
+    fs_atoms.set_positions(is_atoms.get_positions() + diff_mic)
     
     choice = input("\n[算法选择] 请选择全自动路径切割插值算法方案:\n  [1] IDPP (增强势能插值 - 强烈推荐)\n  [2] Linear (标准笛卡尔直线插值)\n  请输入选项序号 (默认 1): ").strip() or "1"
     interp_method = 'idpp' if choice == '1' else 'linear'
@@ -334,9 +332,7 @@ LCLIMB = .FALSE.      # .FALSE. -> Standard NEB (Regular Elastic Band Mode) [DEF
     print("=" * 80)
     os.chdir(current_origin)
 
-
 def run_neb3_workflow(args=None):
-    """🚀 VASPFLOW NEB-3 : 过渡态链式无损续算空间构建引擎"""
     cwd = Path.cwd()
     print("\n======================================================================================")
     print(" 🧭 VASPFLOW NEB 工作流 (三): 过渡态收敛资产链式续算空间组装面板")
@@ -350,11 +346,7 @@ def run_neb3_workflow(args=None):
         return
         
     end_folder = img_dirs[-1].name
-    
-    if cwd.name == "path":
-        restart_base = cwd.parent / "path_restart"
-    else:
-        restart_base = cwd / "path_restart"
+    restart_base = cwd.parent / "path_restart" if cwd.name == "path" else cwd / "path_restart"
         
     print(f"[*] 智能判定成功！全新的过渡态续算环境将部署至: ./{restart_base.name}/")
     restart_base.mkdir(exist_ok=True)

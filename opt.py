@@ -18,12 +18,17 @@ except ImportError:
 
 from core import parse_poscar, setup_magmom_and_u, get_fft_grid_from_outcar, TM_DATA, smart_modify_incar, get_kspacing_from_kpoints
 
+def apply_vaspkit_kpoints(target_dir, kspace_val):
+    """安全生成 KPOINTS，若为 0 则写入单 Gamma 1x1x1"""
+    if str(kspace_val).strip() in ["0", "0.0", ""]:
+        subprocess.run(['vaspkit'], cwd=target_dir, input="102\n1\n1 1 1\n", text=True, capture_output=True)
+    else:
+        subprocess.run(['vaspkit'], cwd=target_dir, input=f"102\n2\n{kspace_val}\n", text=True, capture_output=True)
 
 def deploy_single_cell_calc(target_dir, base_dir, spin_choice, user_inputs, parent_ldauu_vals=None):
-    """🔒 VASPFLOW 核心辅助函数：分发基础计算资产并强行锁定所有子弛豫任务的参数齐次性"""
     subprocess.run(['vaspkit'], cwd=target_dir, input="01\n101\nMGPUSR\n", text=True, capture_output=True)
     subprocess.run(['vaspkit'], cwd=target_dir, input="103\n", text=True, capture_output=True)
-    subprocess.run(['vaspkit'], cwd=target_dir, input=f"102\n2\n{user_inputs['kspace']}\n", text=True, capture_output=True)
+    apply_vaspkit_kpoints(target_dir, user_inputs['kspace'])
     
     if (base_dir / "vasp_slurm.sh").exists() and base_dir.resolve() != target_dir.resolve():
         shutil.copy2(base_dir / "vasp_slurm.sh", target_dir / "vasp_slurm.sh")
@@ -76,9 +81,7 @@ def deploy_single_cell_calc(target_dir, base_dir, spin_choice, user_inputs, pare
         
     smart_modify_incar(target_dir / "INCAR", overrides, to_disable=to_disable)
 
-
 def run_cell_workflow(args=None):
-    """🚀 VASPFLOW CELL：全自动变胞晶格弛豫环境构筑工作流（ISIF=3）"""
     base_dir = Path(".")
     print("\n" + "="*80)
     print(" ⚙️  VASPFLOW 变胞晶格体积弛豫控制台 (ISIF=3)")
@@ -88,12 +91,8 @@ def run_cell_workflow(args=None):
         print("[-] VASPFLOW Error: 当前执行目录下缺失核心母版 POSCAR 文件！")
         return
         
-    is_folder_mode = args and len(args) > 0
-    if is_folder_mode:
-        target_folder = args[0]
-        target_dir = base_dir / target_folder
-    else:
-        target_dir = base_dir
+    is_folder_mode = bool(args and len(args) > 0)
+    target_dir = base_dir / args[0] if is_folder_mode else base_dir
         
     parent_ldauu_vals = None
     if (base_dir / "INCAR").exists():
@@ -104,7 +103,9 @@ def run_cell_workflow(args=None):
                 iline_clean = iline.replace('\xa0', ' ').split('#')[0].split('!')[0].split('(')[0].strip()
                 if '=' in iline_clean:
                     k, v = map(str.strip, iline_clean.split('=', 1))
-                    if k.upper() == 'LDAUU': parent_ldauu_vals = v.split(); break
+                    if k.upper() == 'LDAUU': 
+                        parent_ldauu_vals = v.split()
+                        break
         except Exception: pass
 
     print("-" * 80)
@@ -126,7 +127,7 @@ def run_cell_workflow(args=None):
     print("-" * 80)
 
     if is_folder_mode:
-        print(f"[*] 📂 [文件夹模式激活] 正在为您部署专属隔离工作区: ./{target_folder}/")
+        print(f"[*] 📂 [文件夹模式激活] 正在为您部署专属隔离工作区: ./{args[0]}/")
         target_dir.mkdir(exist_ok=True)
         shutil.copy2(base_dir / "POSCAR", target_dir / "POSCAR")
     else:
@@ -135,9 +136,7 @@ def run_cell_workflow(args=None):
     deploy_single_cell_calc(target_dir, base_dir, spin_choice, user_inputs, parent_ldauu_vals)
     print("=" * 80 + f"\n[√] 🎉 变胞晶格体积弛豫环境部署就绪！\n")
 
-
 def run_geo_workflow():
-    """🚀 VASPFLOW GEO：固定单胞几何结构离子弛豫环境构筑工作流（ISIF=2）"""
     base_dir = Path(".")
     target_dir = base_dir / "geo"
     
@@ -146,7 +145,7 @@ def run_geo_workflow():
     print("="*80)
     
     src_structure = base_dir / "CONTCAR" if (base_dir / "CONTCAR").exists() and (base_dir / "CONTCAR").stat().st_size > 0 else base_dir / "POSCAR"
-    if not src_structure.exists():
+    if not src_structure.exists() or src_structure.stat().st_size == 0:
         print("[-] VASPFLOW Error: 当前目录下未检测到任何有效的 POSCAR 或 CONTCAR 引导结构！")
         return
         
@@ -170,7 +169,7 @@ def run_geo_workflow():
     for f in ["POTCAR", "INCAR", "vasp_slurm.sh"]:
         if (base_dir / f).exists(): shutil.copy2(base_dir / f, target_dir / f)
             
-    subprocess.run(['vaspkit'], cwd=target_dir, input=f"102\n2\n{user_kspace}\n", text=True, capture_output=True)
+    apply_vaspkit_kpoints(target_dir, user_kspace)
     grid = get_fft_grid_from_outcar(".")
     
     overrides = {
@@ -191,20 +190,18 @@ def run_geo_workflow():
     smart_modify_incar(target_dir / "INCAR", overrides, to_disable=[])
     print("=" * 80 + "\n[√] 🎉 固定单胞几何结构弛豫环境组装大功告成！\n")
 
-
 def run_defect_workflow(args=None):
-    """🚀 VASPFLOW DEFECT：空间群点阵拓扑引导的高通量点缺陷与置换掺杂矩阵生成引擎"""
     base_dir = Path(".")
     print("\n" + "="*90)
     print(" 🧭 VASPFLOW DEFECT: 空间群引导型高通量缺陷与置换掺杂筛选控制台")
     print("="*90)
     
     if not ASE_SPGLIB_AVAILABLE:
-        print("[-] 核心缺陷: 对称性缺陷拓扑分拆强依赖 spglib 与 ase 模块！\n    请在您的超算 Python 环境中执行: pip install spglib ase")
+        print("[-] 核心缺陷: 对称性缺陷拓扑分拆强依赖 spglib 与 ase 模块！\n    请在超算 Python 环境中执行: pip install spglib ase")
         return
         
     src_structure = base_dir / "CONTCAR" if (base_dir / "CONTCAR").exists() and (base_dir / "CONTCAR").stat().st_size > 0 else base_dir / "POSCAR"
-    if not src_structure.exists():
+    if not src_structure.exists() or src_structure.stat().st_size == 0:
         print("[-] VASPFLOW Error: 当前目录下未检测到任何有效的 CONTCAR 或 POSCAR 缺陷母版结构！")
         return
         
@@ -221,10 +218,12 @@ def run_defect_workflow(args=None):
                 iline_clean = iline.replace('\xa0', ' ').split('#')[0].split('!')[0].split('(')[0].strip()
                 if '=' in iline_clean:
                     k, v = map(str.strip, iline_clean.split('=', 1))
-                    if k.upper() == 'LDAUU': parent_ldauu_vals = v.split(); break
+                    if k.upper() == 'LDAUU': 
+                        parent_ldauu_vals = v.split()
+                        break
         except Exception: pass
 
-    print("[*] 正在从母版文件【{src_structure.name}】中解耦点阵拓扑结构...")
+    print(f"[*] 正在从母版文件【{src_structure.name}】中解耦点阵拓扑结构...")
     atoms = ase_read(str(src_structure))
     
     print("-" * 90)
@@ -331,7 +330,6 @@ def run_defect_workflow(args=None):
         print("="*90 + "\n")
         return
 
-    # 👑 核心亮点：高通量大流水线引入动态精度拦截器
     symprec_input = input("[?] 请输入空间群几何寻址容忍度偏差 symprec (支持 0.02, 0.001 等, 回车默认 0.01): ").strip()
     symprec_val = float(symprec_input) if symprec_input else 0.01
     print(f"[*] 正在以精度 【{symprec_val}】 激活 spglib 对称性群反演...")
@@ -402,7 +400,6 @@ def run_defect_workflow(args=None):
         for site_idx, s_data in enumerate(site_matrix[elem], 1):
             rep_global_idx = s_data['rep_idx']
             mutated_atoms = atoms.copy()
-            
             site_str = str(site_idx) if has_multiple_sites else ""
             
             if mode_choice == "1":

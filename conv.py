@@ -15,9 +15,6 @@ except ImportError:
     ASE_AVAILABLE = False
 
 def get_outcar_energies(outcar_path):
-    """🔒 State-Machine High-Precision Filter Engine:
-    Strictly filters out intermediate SCF electronic step energies by locking onto the ionic block header.
-    """
     energies = []
     if not outcar_path.exists():
         return energies
@@ -35,12 +32,11 @@ def get_outcar_energies(outcar_path):
                 match = toten_pattern.search(line)
                 if match:
                     energies.append(float(match.group(1)))
-                    in_ionic_block = False  # Lock gate immediately until next block header
+                    in_ionic_block = False
                     
     return energies
 
 def run_neb_trajectory_stack(path_dir, is_dir, fs_dir, inter_dirs):
-    """🚀 VASPFLOW Core: Extracts fully optimized CONTCARs along the path and fuses them into POSCAR_traj"""
     print("\n" + "="*80)
     print(" 🧭 VASPFLOW Real Convergence Trajectory Stacking Engine (Command: conv neb_traj)")
     print("="*80)
@@ -113,12 +109,13 @@ def run_neb_trajectory_stack(path_dir, is_dir, fs_dir, inter_dirs):
     print(f"    👉 Output target filed to: ./{output_filename}")
     print("=" * 80 + "\n")
 
-
 def run_neb_energy_matrix(path_dir, is_dir, fs_dir, inter_dirs, win_size):
-    """📊 Extracts TOTEN arrays from OUTCARs, auto-detects MEP topology shape, and maps rolling statistics"""
     print("[*] Extracting fixed endpoint ground state data...")
-    is_energies = get_outcar_energies(is_dir / "OUTCAR")
-    fs_energies = get_outcar_energies(fs_dir / "OUTCAR")
+    is_outcar = is_dir / "OUTCAR" if (is_dir / "OUTCAR").exists() else path_dir / "00" / "OUTCAR"
+    fs_outcar = fs_dir / "OUTCAR" if (fs_dir / "OUTCAR").exists() else path_dir / f"{len(inter_dirs)+1:02d}" / "OUTCAR"
+    
+    is_energies = get_outcar_energies(is_outcar)
+    fs_energies = get_outcar_energies(fs_outcar)
     
     if not is_energies or not fs_energies:
         print("[-] Error: Missing valid 'free energy TOTEN' in IS or FS OUTCAR!")
@@ -139,7 +136,6 @@ def run_neb_energy_matrix(path_dir, is_dir, fs_dir, inter_dirs, win_size):
     if max_steps == 0:
         max_steps = 1
 
-    # Main Convergence Table Absolute Column Layout
     header = f" {'Step':^6} | {'IS (eV)':^12} |"
     for d in inter_dirs:
         header += f" {d.name + ' (eV)':^12} |"
@@ -173,26 +169,20 @@ def run_neb_energy_matrix(path_dir, is_dir, fs_dir, inter_dirs, win_size):
                 row_str += f" {f'{v:.4f}*':^12} |"
                 
         row_vals.append(fs_fixed_val)
-        
         delta_energy = max(row_vals) - min(row_vals)
         all_deltas.append(delta_energy)
         
-        # 👑 🔍 High-Precision Discrete Derivative Topology Engine (Local Extrema Counter)
         num_peaks = 0
         num_valleys = 0
-        
-        # Scan through intermediate images to detect signs of direction changes
         for i in range(1, len(row_vals) - 1):
             left_v = row_vals[i - 1]
             mid_v = row_vals[i]
             right_v = row_vals[i + 1]
-            
             if mid_v > left_v and mid_v > right_v:
                 num_peaks += 1
             elif mid_v < left_v and mid_v < right_v:
                 num_valleys += 1
                 
-        # Structural Topology Classification Decision Matrix
         if num_peaks == 1 and num_valleys == 0:
             shape_str = "Hump"
         elif num_peaks == 0 and num_valleys == 1:
@@ -200,7 +190,6 @@ def run_neb_energy_matrix(path_dir, is_dir, fs_dir, inter_dirs, win_size):
         elif num_peaks > 1 or num_valleys > 0:
             shape_str = "Mixed"
         else:
-            # Monotonic or absolute flat band
             shape_str = "Flat"
             
         all_shapes.append(shape_str)
@@ -209,18 +198,15 @@ def run_neb_energy_matrix(path_dir, is_dir, fs_dir, inter_dirs, win_size):
         
     print("-" * sep_len_main)
     
-    # Rolling Sliding Window Statistical Panel Console
     total_steps = len(all_deltas)
     if total_steps < win_size:
         print(f"[-] Info: Total ionic steps ({total_steps}) less than specified window size ({win_size}), skipping rolling analysis.")
     else:
-        # Mode A: Last N steps tracking metrics
         last_window = all_deltas[-win_size:]
         mean_last = np.mean(last_window)
         std_last = np.std(last_window)
         amp_last = max(last_window) - min(last_window)
         
-        # Mode B: Best N consecutive steps convergence window slice
         best_std = float('inf')
         best_window = None
         best_start_idx = 0
@@ -254,12 +240,10 @@ def run_neb_energy_matrix(path_dir, is_dir, fs_dir, inter_dirs, win_size):
         print(f" {lbl_best:<{w_type}} | {range_best:^{w_steps}} | {f'{mean_best:.4f}':^{w_mean}} | {f'{best_std:.6f}':^{w_std}} | {f'{amp_best:.4f}':^{w_amp}} |")
         print("=" * sep_len_summary)
 
-    # SYSTEM RECOMMENDATION FOR TRANSITION STATE ANALYSIS
     rec_step = total_steps
     rec_barrier = all_deltas[-1]
     rec_shape = all_shapes[-1]
     
-    # Secure clean fallback layout length
     w_box = max(sep_len_main, 72)
     print(f"\n🎯 SYSTEM RECOMMENDATION FOR TRANSITION STATE ANALYSIS")
     print("=" * w_box)
@@ -272,17 +256,13 @@ def run_neb_energy_matrix(path_dir, is_dir, fs_dir, inter_dirs, win_size):
         print(f"  Scientific Note: Healthy single-peak profile verified. Ready for activation energy plotting.")
     elif rec_shape == "Valley":
         print(f"  🚨 WARNING: Deep thermodynamic sink detected! Ion is trapped in an intermediate stable phase.")
-        print(f"              Extract the structure from path/04/CONTCAR and perform split-path NEB segmentation.")
     elif rec_shape == "Mixed":
         print(f"  ⚠️ WARNING: Fluctuating multi-peak profile detected. Local traps/valleys found inside the path.")
-        print(f"              Run 'conv neb_traj' immediately to check for coordinate cross-over or multi-step phases.")
     else:
         print(f"  ⚠️ WARNING: Flat potential energy surface. Verify your initial magnetic moments or ionic constraints.")
     print("=" * w_box + "\n")
 
-
 def run_conv_neb_workflow(args=None):
-    """📊 Comprehensive Control Entry: Environment-Aware Automated Routing Switchboard"""
     base_dir = Path(".")
     is_dir, fs_dir, path_dir = None, None, None
     
@@ -311,14 +291,12 @@ def run_conv_neb_workflow(args=None):
         win_size = 15
         if len(args) > 1 and args[1].isdigit():
             win_size = int(args[1])
-            
         run_neb_energy_matrix(path_dir, is_dir, fs_dir, inter_dirs, win_size)
         return
     elif args and args[0] == 'neb_traj':
         run_neb_trajectory_stack(path_dir, is_dir, fs_dir, inter_dirs)
         return
 
-    # --- Legacy OSZICAR Cross-Image Quantities Extractor Block (Preserved) ---
     dirs = [d.name for d in img_dirs]
     end_folder = dirs[-1]
     print("\n[Data Pivot] Select OSZICAR parameter to compare across images:\n  [1] F (Total Free Energy)\n  [2] E0 (Energy sigma->0)\n  [3] d E (Energy Step Delta)\n  [4] mag (Total Magnetic Moment)")
@@ -335,50 +313,51 @@ def run_conv_neb_workflow(args=None):
     
     data_matrix = {}
     max_steps = 0
-    
     current_origin = Path.cwd()
-    os.chdir(path_dir)
     
-    for d in dirs:
-        oszicar = Path(d) / "OSZICAR"
-        if not oszicar.exists(): continue
-        values = []
-        with open(oszicar, 'r', encoding='utf-8', errors='ignore') as f:
-            for line in f:
-                if "F=" in line:
-                    match = pattern.search(line)
-                    if match: values.append(match.group(1))
-        if not values: continue
-        if d == dirs[0] or d == end_folder:
-            data_matrix[d] = [values[-1]]
-        else:
-            data_matrix[d] = values
-            if len(values) > max_steps: max_steps = len(values)
-                
-    if max_steps == 0: max_steps = 1
-    header_str = f"{'Step':^6} |"
-    for d in dirs:
-        if d in data_matrix: header_str += f"{d + ' (' + suffix + ')':^15} |"
-    print("\n" + "="*len(header_str) + f"\n 📊 VASPFLOW Convergence Pivot: [{target_name}]\n" + "="*len(header_str))
-    print(header_str + "\n" + "-" * len(header_str))
-    
-    for step_idx in range(max_steps):
-        row_str = f"{step_idx + 1:^6} |"
+    try:
+        os.chdir(path_dir)
         for d in dirs:
-            if d not in data_matrix: continue
+            oszicar = Path(d) / "OSZICAR"
+            if not oszicar.exists(): continue
+            values = []
+            with open(oszicar, 'r', encoding='utf-8', errors='ignore') as f:
+                for line in f:
+                    if "F=" in line:
+                        match = pattern.search(line)
+                        if match: values.append(match.group(1))
+            if not values: continue
             if d == dirs[0] or d == end_folder:
-                val_str = data_matrix[d][0]
-                try: row_str += f"{float(val_str):>13.4f}  |"
-                except ValueError: row_str += f"{val_str:>13}  |"
+                data_matrix[d] = [values[-1]]
             else:
-                if step_idx < len(data_matrix[d]):
-                    val_str = data_matrix[d][step_idx]
+                data_matrix[d] = values
+                if len(values) > max_steps: max_steps = len(values)
+                    
+        if max_steps == 0: max_steps = 1
+        header_str = f"{'Step':^6} |"
+        for d in dirs:
+            if d in data_matrix: header_str += f"{d + ' (' + suffix + ')':^15} |"
+        print("\n" + "="*len(header_str) + f"\n 📊 VASPFLOW Convergence Pivot: [{target_name}]\n" + "="*len(header_str))
+        print(header_str + "\n" + "-" * len(header_str))
+        
+        for step_idx in range(max_steps):
+            row_str = f"{step_idx + 1:^6} |"
+            for d in dirs:
+                if d not in data_matrix: continue
+                if d == dirs[0] or d == end_folder:
+                    val_str = data_matrix[d][0]
                     try: row_str += f"{float(val_str):>13.4f}  |"
                     except ValueError: row_str += f"{val_str:>13}  |"
                 else:
-                    val_str = data_matrix[d][-1]
-                    try: row_str += f"{float(val_str):>12.4f}* |"
-                    except ValueError: row_str += f"{val_str:>12}* |"
-        print(row_str)
-    print("-" * len(header_str))
-    os.chdir(current_origin)
+                    if step_idx < len(data_matrix[d]):
+                        val_str = data_matrix[d][step_idx]
+                        try: row_str += f"{float(val_str):>13.4f}  |"
+                        except ValueError: row_str += f"{val_str:>13}  |"
+                    else:
+                        val_str = data_matrix[d][-1]
+                        try: row_str += f"{float(val_str):>12.4f}* |"
+                        except ValueError: row_str += f"{val_str:>12}* |"
+            print(row_str)
+        print("-" * len(header_str))
+    finally:
+        os.chdir(current_origin)

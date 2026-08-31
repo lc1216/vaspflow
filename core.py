@@ -1,10 +1,10 @@
+# -*- coding: utf-8 -*-
 import os
 import sys
 import re
 import math
 from pathlib import Path
 
-# 动态注入 ASE 核心架构
 try:
     from ase.io import read as ase_read
     from ase.io import write as ase_write
@@ -18,7 +18,6 @@ except ImportError:
     ase_read = ase_write = find_mic = NEB = None
     ASE_AVAILABLE = False
 
-# V-MATE 全周期过渡金属数据库
 TM_DATA = {
     'Sc': {'mag': 1.0, 'u_default': 0.0, 'u_range': '0.0 - 3.0'},
     'Ti': {'mag': 2.0, 'u_default': 3.0, 'u_range': '2.5 - 4.0'},
@@ -53,13 +52,21 @@ TM_DATA = {
 TRANSITION_METALS = set(TM_DATA.keys())
 
 def parse_poscar(poscar_path="POSCAR"):
-    if not Path(poscar_path).exists():
-        print(f"[-] V-MATE 错误: 未找到 {poscar_path} 文件！")
+    path = Path(poscar_path)
+    if not path.exists() or path.stat().st_size == 0:
+        print(f"[-] V-MATE 错误: 未找到有效结构文件 {poscar_path}！")
         sys.exit(1)
-    with open(poscar_path, 'r') as f:
-        lines = f.readlines()
-    elements = lines[5].strip().split()
-    counts = [int(x) for x in lines[6].strip().split()]
+    with open(path, 'r', encoding='utf-8', errors='ignore') as f:
+        lines = [line.strip() for line in f if line.strip()]
+    
+    line5 = lines[5].split()
+    if line5[0].isalpha():
+        elements = line5
+        counts = [int(x) for x in lines[6].split()]
+    else:
+        counts = [int(x) for x in line5]
+        elements = [f"X{i+1}" for i in range(len(counts))]
+        
     total_atoms = sum(counts)
     has_tm = any(el in TRANSITION_METALS for el in elements)
     NON_METALS = {'H', 'He', 'B', 'C', 'N', 'O', 'F', 'Ne', 'Si', 'P', 'S', 'Cl', 'Ar', 'As', 'Se', 'Br', 'Kr', 'Te', 'I', 'Xe', 'At', 'Rn'}
@@ -80,7 +87,10 @@ def setup_magmom_and_u(elements, counts, has_tm, context_name="体系", u_dict=N
                 print(f"\n[*] V-MATE 检测到 [{context_name}] 存在过渡金属，准备配置磁矩与 DFT+U...")
                 prompt = f"  [?] 请输入 {context_name} 中 {el} 的 U值 (范围: {data['u_range']}, 回车默认: {data['u_default']}): "
                 u_input = input(prompt).strip()
-                u_val = float(u_input) if u_input else data['u_default']
+                try:
+                    u_val = float(u_input) if u_input else data['u_default']
+                except ValueError:
+                    u_val = data['u_default']
                 if u_dict is not None:
                     u_dict[el] = u_val
             ldaul.append("-1" if abs(u_val) < 0.01 else "2")
@@ -108,10 +118,11 @@ def get_fft_grid_from_outcar(source_dir="."):
     return None
 
 def get_kspacing_from_kpoints(kpoints_path="KPOINTS"):
-    if Path(kpoints_path).exists():
-        with open(kpoints_path, 'r', encoding='utf-8', errors='ignore') as f:
+    p = Path(kpoints_path)
+    if p.exists():
+        with open(p, 'r', encoding='utf-8', errors='ignore') as f:
             first_line = f.readline()
-            match = re.search(r"K-Spacing:\s*([\d\.]+)", first_line, re.IGNORECASE)
+            match = re.search(r"K-Spacing(?:.*?):\s*([\d\.]+)", first_line, re.IGNORECASE)
             if match:
                 return match.group(1).strip()
     return None
@@ -143,7 +154,7 @@ def smart_modify_incar(filepath, overrides, to_disable=None):
                 desc = best_occ[key]['desc']
                 if key in to_disable:
                     val_str = match.group(2).strip() if match.group(2) else ""
-                    intermediate_lines.append(f"#{key:10} = {val_str:<15} {desc} # Disabled by V-MATE\n")
+                    intermediate_lines.append(f"#{key:10} = {val_str:<15} {desc} # Disabled by VASPFLOW\n")
                 elif key in overrides:
                     new_val = overrides.pop(key)
                     intermediate_lines.append(f"{key:10} = {str(new_val):<15} {desc}\n")
@@ -155,7 +166,7 @@ def smart_modify_incar(filepath, overrides, to_disable=None):
         intermediate_lines.append(f"{key:10} = {val}\n")
     intermediate_lines = [l for l in intermediate_lines if not re.match(r"^\s*#?\s*ALGO\s*=", l.strip(), re.IGNORECASE)]
     if algo_override:
-        algo_line = f"{'ALGO':10} = {str(algo_override):<15} # Set by V-MATE\n"
+        algo_line = f"{'ALGO':10} = {str(algo_override):<15} # Set by VASPFLOW\n"
     else:
         algo_line = f"{'ALGO':10} = Fast            # (Normal | Fast | VeryFast)\n"
     lines_with_algo = []
