@@ -8,9 +8,9 @@ try:
     import esc
     import help_mod
     import cont
+    import voltage
 except ImportError as e:
     print(f"[-] VASPFLOW 核心初始化失败: 缺失必要的子模块变体 ({e})")
-    print("    👉 请检查 ~/vasp/vaspflow/ 路径下的脚本是否完整。")
     sys.exit(1)
 
 def main():
@@ -34,6 +34,14 @@ def main():
     elif cmd == 'sym':
         import sym
         sym.run_sym_workflow(args)
+
+    elif cmd in ['voltage', 'volt']:
+        if len(args) > 0 and args[0].lower() == 'calc':
+            voltage.run_voltage_calc(args[1:])
+        else:
+            prep_args = args[1:] if (len(args) > 0 and args[0].lower() == 'prep') else args
+            voltage.run_voltage_prep(prep_args)
+
     elif cmd == 'neb1':
         neb.run_neb1_workflow(args)
     elif cmd == 'neb2':
@@ -43,7 +51,7 @@ def main():
     elif cmd == 'aimd':
         import aimd
         aimd.run_aimd_workflow(args)
-    elif cmd in ['conv', 'conv_neb']:    
+    elif cmd in ['conv', 'conv_neb']:
         conv.run_conv_neb_workflow(args)
     elif cmd == 'chgspin':
         esc.run_chgspin()
@@ -51,7 +59,7 @@ def main():
         esc.run_mag_workflow(args)
     elif cmd == 'bader':
         esc.run_bader_workflow(args)
-    elif cmd == 'bader_vtst':  # 👑 注册全电子 VTST-Bader 专用入口
+    elif cmd == 'bader_vtst':
         esc.run_bader_vtst_workflow(args)
     elif cmd == 'cdd':
         esc.run_cdd_workflow(args)

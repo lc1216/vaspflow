@@ -14,12 +14,16 @@ def show_help():
 
 【⚙ OPT 模块 - 结构优化与拓扑缺陷工作流】
  - python vaspflow.py cell [文件夹名]          : 全胞变胞晶格优化 (在当前 POSCAR 同级目录下生成；若指定文件夹名，则创建该隔离专属区执行。)
- - python vaspflow.py geo                      : 固定单胞几何优化校准 
+ - python vaspflow.py geo                      : 固定单胞几何优化校准 (ISIF=2)
  - python vaspflow.py cont [文件夹名]          : 无损接续计算 (提取 CONTCAR 转化为 POSCAR，继承 WAVECAR/CHGCAR 并配置 ISTART/ICHARG)
  - python vaspflow.py defect [文件夹名]        : 空间群引导高通量点缺陷/掺杂矩阵引擎 (支持 Spglib 空间群反演、单/多元素等效点位自动分拆。)
  - python vaspflow.py sym [POSCAR名]           : 晶体对称性与 Wyckoff 位点深度解析 (流式加载点阵质心，跨元素群拆解输出高精点群占位对称性大表。)
  - python vaspflow.py aimd [文件夹名]          : 动力学前置特定原子精准剥离与高级运行矩阵控制台 
- 
+
+【🔋 VOLT 模块 - 开路电压与脱嵌平台分析】
+ - python vaspflow.py voltage [文件夹名]       : 自动化生成脱嵌中间相矩阵 (支持 ISIF=2 固定单胞内部弛豫与 ISIF=3 变胞优化)
+ - python vaspflow.py voltage calc [文件夹名]  : 自动流式提取各中间态 TOTEN 能量，求解相邻台阶与全脱嵌理论开路电压大表
+
 【🧭 NEB 模块 - 过渡态橡皮筋能带寻径】
  - python vaspflow.py neb1                     : 智能缺陷初末态切片衍生 (缺陷位点交互式剥离筛选)
  - python vaspflow.py neb2 [文件夹名]           : 跨周期智能路径插值与算力对齐 
@@ -32,14 +36,14 @@ def show_help():
 
 【🔬 ESC 模块 - 电子结构特性分析】(全子模块自动原位反演并无损继承母版 INCAR 的 ALGO 设置，彻底封杀电荷震荡与发散风险)
  - python vaspflow.py bader [文件夹名]         : 自动化网格常规 Bader 电荷布居拓扑空间拆解
- - python vaspflow.py bader_vtst [文件夹名]    : 全电子 VTST-Bader 高精电荷拆解 (自动识别/部署 LAECHG 环境，chgsum.pl 网格合成与 -ref 求解)
- - python vaspflow.py elf [文件夹名]           : 建立电子定位函数静态分析子目录 (LELF=.TRUE. 静态计算环境一键切换与原始精细网格互锁注入)
- - python vaspflow.py dos [文件夹名]           : 态密度高密网格分析执行环境 (LORBIT=11 高阶投影、NEDOS 采样对齐与 KPATH 自动重构映射)
+ - python vaspflow.py bader_vtst [文件夹名]    : 全电子 VTST-Bader 高精电荷拆解 (自动识别/部署/提交 LAECHG 静态作业，实时监听并联动 chgsum.pl 与 -ref 求解)
+ - python vaspflow.py elf [文件夹名]           : 建立电子定位函数静态分析子目录 (LELF=.TRUE. 静态计算环境一键切换并自动提交 sbatch)
+ - python vaspflow.py dos [文件夹名]           : 态密度高密网格分析执行环境 (LORBIT=11 高阶投影、NEDOS 采样对齐、KPATH 自动重构并自动提交 sbatch)
  - python vaspflow.py cohp [文件夹名]          : 联动 LOBSTER 生成化学键晶体轨道布居分析 (智能化交互式自动构建基础对齐参数与匹配基组的 lobsterin)
  - python vaspflow.py chgspin                 : 流式扫描精细剥离 CHGCAR (无损快速提取三维自旋密度区块并自动导出纯自旋分区 CHGCARspin 文件)
  - python vaspflow.py mag [文件夹名]           : 磁矩三维空间矢量造样与演化追踪 (全量捕获自洽前后磁矩分量，自动封装并重定向至独立输出子目录)
- - python vaspflow.py parchg <t|u|d> <vbm|cbm> : 解析 EIGENVAL 局部波函数精细造样 (智能能级切分，提取 VBM/CBM 轨道并精确生成部分电荷密度)
- - python vaspflow.py cdd [文件夹名]           : 差分电荷密度高精度静态分析区构筑 (VASPKIT 自动重构匹配 POTCAR/KPOINTS，三维 FFT 格点完全锁定防线)
+ - python vaspflow.py parchg <t|u|d> <vbm|cbm> : 解析 EIGENVAL 局部波函数精细造样 (智能能级切分，提取 VBM/CBM 轨道并自动提交 sbatch)
+ - python vaspflow.py cdd [文件夹名]           : 差分电荷密度高精度静态分析区构筑 (VASPKIT 自动重构匹配 POTCAR/KPOINTS，锁定格点并自动提交 sbatch)
 
 【帮助系统】
  - python vaspflow.py help / -h                : 唤醒此说明菜单

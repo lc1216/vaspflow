@@ -301,15 +301,19 @@ def parse_parchg_bands(st, bt):
     return {'bounds': ((te + le) / 2, (te + ue) / 2)}
 
 def run_post_workflow(task, args):
+    """🚀 VASPFLOW 电子结构分析环境组装并全自动派发 sbatch 计算"""
     target_dir = args[0] if len(args) > 0 and task in ['elf','dos'] else (args[2] if len(args) > 2 else f"parchg_{args[0]}_{args[1]}" if task=='parchg' else task)
     ex_data = parse_parchg_bands(args[0].lower(), args[1].lower()) if task == 'parchg' else None
     if task == 'parchg' and not ex_data: print("[-] 错误：无法解析能带区间。"); sys.exit(1)
     tp = Path(target_dir); tp.mkdir(exist_ok=True)
+    
     for f in ["KPOINTS", "WAVECAR", "CHGCAR", "INCAR", "vasp_slurm.sh", "POTCAR"]:
-        if Path(f).exists(): shutil.copy2(f, tp / f)
+        if Path(f).exists() and Path(f).stat().st_size > 0:
+            shutil.copy2(f, tp / f)
+            
     if Path("CONTCAR").exists() and Path("CONTCAR").stat().st_size > 0:
         shutil.copy2("CONTCAR", tp / "POSCAR")
-    elif Path("POSCAR").exists():
+    elif Path("POSCAR").exists() and Path("POSCAR").stat().st_size > 0:
         shutil.copy2("POSCAR", tp / "POSCAR")
         
     grid = get_fft_grid_from_outcar(".")
@@ -326,15 +330,31 @@ def run_post_workflow(task, args):
     smart_modify_incar(tp / "INCAR", targets, ["NSW", "ISIF", "IBRION", "EDIFFG"])
     if task == 'parchg':
         eb = ex_data['bounds']
-        with open(tp / "INCAR", 'a') as f: f.write(f"\nLPARD = .TRUE.\nNBMOD = -2\nEINT = {eb[0]:.6f} {eb[1]:.6f}\n")
-    print(f"[√] {task.upper()} 环境配置就绪（已同步继承母版 ALGO = {inherited_algo}）。")
+        with open(tp / "INCAR", 'a', encoding='utf-8') as f:
+            f.write(f"\nLPARD = .TRUE.\nNBMOD = -2\nEINT = {eb[0]:.6f} {eb[1]:.6f}\n")
+            
+    print(f"[√] {task.upper()} 静态计算环境配置就绪（已同步继承母版 ALGO = {inherited_algo}）。")
+
+    # 👑 全自动派发 Slurm 调度计算
+    slurm_script = tp / "vasp_slurm.sh"
+    if slurm_script.exists():
+        print(f"  🚀 正在向 Slurm 调度器自动派发作业: cd ./{target_dir} && sbatch vasp_slurm.sh ...")
+        submit_res = subprocess.run(["sbatch", "vasp_slurm.sh"], cwd=tp, capture_output=True, text=True)
+        if submit_res.returncode == 0:
+            submit_out = submit_res.stdout.strip()
+            print(f"  [√] 提交成功！调度器反馈: {submit_out}")
+        else:
+            print(f"  [-] 自动提交失败，请进入目录手动检查: {submit_res.stderr.strip()}")
+    else:
+        print(f"  [-] 提示: 未检测到 vasp_slurm.sh 脚本，跳过自动提交。")
 
 def run_cdd_workflow(args):
     target_dir = args[0] if len(args) > 0 else 'cdd'
     print(f"=== [VASPFLOW MODE: CDD] 建立差分电荷密度子目录 ===")
     tp = Path(target_dir); tp.mkdir(exist_ok=True)
     for f in ["INCAR", "vasp_slurm.sh", "WAVECAR", "CHGCAR"]:
-        if Path(f).exists(): shutil.copy2(f, tp / f)
+        if Path(f).exists() and Path(f).stat().st_size > 0:
+            shutil.copy2(f, tp / f)
     if Path("CONTCAR").exists() and Path("CONTCAR").stat().st_size > 0: shutil.copy2("CONTCAR", tp / "POSCAR")
     elif Path("POSCAR").exists(): shutil.copy2("POSCAR", tp / "POSCAR")
     subprocess.run(['vaspkit'], cwd=tp, input="103\n", text=True, capture_output=True)
@@ -352,3 +372,13 @@ def run_cdd_workflow(args):
     if grid: overrides.update(grid)
     smart_modify_incar(tp / "INCAR", overrides, to_disable=["ISIF", "EDIFFG"])
     print(f"[√] CDD 执行空间准备就绪（已同步继承母版 ALGO = {inherited_algo}）。")
+
+    # 自动提交 CDD 任务
+    slurm_script = tp / "vasp_slurm.sh"
+    if slurm_script.exists():
+        print(f"  🚀 正在向 Slurm 调度器自动派发作业: cd ./{target_dir} && sbatch vasp_slurm.sh ...")
+        submit_res = subprocess.run(["sbatch", "vasp_slurm.sh"], cwd=tp, capture_output=True, text=True)
+        if submit_res.returncode == 0:
+            print(f"  [√] 提交成功！调度器反馈: {submit_res.stdout.strip()}")
+        else:
+            print(f"  [-] 自动提交失败: {submit_res.stderr.strip()}")
