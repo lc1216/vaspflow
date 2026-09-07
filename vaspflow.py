@@ -7,6 +7,7 @@ try:
     import conv
     import esc
     import help_mod
+    import cont  # 👑 引入新增的接续计算模块
 except ImportError as e:
     print(f"[-] VASPFLOW 核心初始化失败: 缺失必要的子模块变体 ({e})")
     print("    👉 请检查 ~/vasp/vaspflow/ 路径下的脚本是否完整。")
@@ -26,6 +27,8 @@ def main():
         opt.run_cell_workflow(args)
     elif cmd == 'geo':
         opt.run_geo_workflow()
+    elif cmd in ['cont', 'restart']:  # 👑 注册接续计算命令分支
+        cont.run_cont_workflow(args)
     elif cmd == 'defect':
         opt.run_defect_workflow(args)
     elif cmd == 'sym':
