@@ -31,7 +31,8 @@ def show_help():
  - python vaspflow.py conv_neb                 : 传统能带多维度矩阵数据透视 (阶梯流式扫描各子目录 OSZICAR，横向平齐提取排布 F/E0/dE/mag 特性大表)
 
 【🔬 ESC 模块 - 电子结构特性分析】(全子模块自动原位反演并无损继承母版 INCAR 的 ALGO 设置，彻底封杀电荷震荡与发散风险)
- - python vaspflow.py bader [文件夹名]         : 自动化网格 Bader 电荷布居拓扑空间拆解
+ - python vaspflow.py bader [文件夹名]         : 自动化网格常规 Bader 电荷布居拓扑空间拆解
+ - python vaspflow.py bader_vtst [文件夹名]    : 全电子 VTST-Bader 高精电荷拆解 (自动识别/部署 LAECHG 环境，chgsum.pl 网格合成与 -ref 求解)
  - python vaspflow.py elf [文件夹名]           : 建立电子定位函数静态分析子目录 (LELF=.TRUE. 静态计算环境一键切换与原始精细网格互锁注入)
  - python vaspflow.py dos [文件夹名]           : 态密度高密网格分析执行环境 (LORBIT=11 高阶投影、NEDOS 采样对齐与 KPATH 自动重构映射)
  - python vaspflow.py cohp [文件夹名]          : 联动 LOBSTER 生成化学键晶体轨道布居分析 (智能化交互式自动构建基础对齐参数与匹配基组的 lobsterin)
