@@ -18,7 +18,7 @@ def show_help():
  - python vaspflow.py cont [文件夹名]          : 无损接续计算 (提取 CONTCAR 转化为 POSCAR，继承 WAVECAR/CHGCAR 并配置 ISTART/ICHARG)
  - python vaspflow.py defect [文件夹名]        : 空间群引导高通量点缺陷/掺杂矩阵引擎 (支持 Spglib 空间群反演、单/多元素等效点位自动分拆。)
  - python vaspflow.py sym [POSCAR名]           : 晶体对称性与 Wyckoff 位点深度解析 (流式加载点阵质心，跨元素群拆解输出高精点群占位对称性大表。)
- - python vaspflow.py aimd [文件夹名]          : 动力学前置特定原子精准剥离与高级运行矩阵控制台 
+ - python vaspflow.py aimd [文件夹名]          : 动力学前置特定原子精准剥离与高级运行矩阵控制台
 
 【🔋 VOLT 模块 - 开路电压与脱嵌平台分析】
  - python vaspflow.py voltage [文件夹名]       : 自动化生成脱嵌中间相矩阵 (支持 ISIF=2 固定单胞内部弛豫与 ISIF=3 变胞优化)
@@ -26,8 +26,8 @@ def show_help():
 
 【🧭 NEB 模块 - 过渡态橡皮筋能带寻径】
  - python vaspflow.py neb1                     : 智能缺陷初末态切片衍生 (缺陷位点交互式剥离筛选)
- - python vaspflow.py neb2 [文件夹名]           : 跨周期智能路径插值与算力对齐 
- - python vaspflow.py neb3                     : 过渡态链式无损续算空间构建 
+ - python vaspflow.py neb2 [文件夹名]           : 跨周期智能路径插值与算力对齐
+ - python vaspflow.py neb3                     : 过渡态链式无损续算空间构建
 
 【📊 CONV 模块 - 多维数据矩阵监控中心】
  - python vaspflow.py conv neb_energy [n]      : 势垒收敛大表与滚动统计面板 (流式提取真离子步 TOTEN 能量，高精一阶导数拓扑诊断，可选统计步长 n 默认 15)
@@ -43,6 +43,7 @@ def show_help():
  - python vaspflow.py chgspin                 : 流式扫描精细剥离 CHGCAR (无损快速提取三维自旋密度区块并自动导出纯自旋分区 CHGCARspin 文件)
  - python vaspflow.py mag [文件夹名]           : 磁矩三维空间矢量造样与演化追踪 (全量捕获自洽前后磁矩分量，自动封装并重定向至独立输出子目录)
  - python vaspflow.py parchg <t|u|d> <vbm|cbm> : 解析 EIGENVAL 局部波函数精细造样 (智能能级切分，提取 VBM/CBM 轨道并自动提交 sbatch)
+ - python vaspflow.py parchg batch             : 全自动批量并发计算 6 个轨道 (t/u/d x vbm/cbm)，后台静默监控并在完结后自动重命名与打包压缩 PARCHG
  - python vaspflow.py cdd [文件夹名]           : 差分电荷密度高精度静态分析区构筑 (VASPKIT 自动重构匹配 POTCAR/KPOINTS，锁定格点并自动提交 sbatch)
 
 【帮助系统】

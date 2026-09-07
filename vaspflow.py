@@ -68,10 +68,13 @@ def main():
     elif cmd == 'cohp':
         esc.run_cohp_workflow(args)
     elif cmd == 'parchg':
-        if len(args) < 2:
-            print("[-] VASPFLOW 错误: PARCHG 参数不完整！示例: python vaspflow.py parchg t vbm")
+        if len(args) > 0 and args[0].lower() == 'batch':
+            esc.run_batch_parchg_workflow()
+        elif len(args) < 2:
+            print("[-] VASPFLOW 错误: PARCHG 参数不完整！\n    单轨示例: python vaspflow.py parchg t vbm\n    批量示例: python vaspflow.py parchg batch")
             sys.exit(1)
-        esc.run_post_workflow(cmd, args)
+        else:
+            esc.run_post_workflow(cmd, args)
     else: 
         print(f"[-] VASPFLOW 路由错误: 未能识别的计算行为指令 '{cmd}'！")
         help_mod.show_help()
