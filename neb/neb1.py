@@ -17,11 +17,12 @@ except ImportError:
 from core import parse_poscar, setup_magmom_and_u, get_fft_grid_from_outcar, smart_modify_incar, TM_DATA
 
 
-def run_neb1_workflow(args=None):
-    neb_base = Path(".")
+def run_neb1_workflow(args=None, target_base=None):
+    neb_base = Path(target_base) if target_base else Path(args[0] if (args and len(args) > 0) else "neb")
+    neb_base.mkdir(parents=True, exist_ok=True)
     
     print("\n======================================================================================")
-    print(" 🧭 VASPFLOW NEB 工作流 (一): 原地智能衍生缺陷初末态 ➡️ [ 目标输出域: ./IS/ 与 ./FS/ ]")
+    print(f" 🧭 VASPFLOW NEB 工作流 (一): 原地智能衍生缺陷初末态 ➡️ [ 目标输出域: {neb_base}/IS/ 与 {neb_base}/FS/ ]")
     print("======================================================================================")
     
     if not ASE_AVAILABLE:
@@ -30,10 +31,10 @@ def run_neb1_workflow(args=None):
         
     if Path("CONTCAR").exists() and Path("CONTCAR").stat().st_size > 0:
         src_structure = Path("CONTCAR")
-        print("  [+] 成功提取当前目录下的高级基态弛豫资产: ./CONTCAR")
+        print(f"  [+] 成功提取当前目录下的高级基态弛豫资产: ./CONTCAR")
     elif Path("POSCAR").exists() and Path("POSCAR").stat().st_size > 0:
         src_structure = Path("POSCAR")
-        print("  [-] 警告: 未找到 CONTCAR，降级采用当前目录下的初始结构: ./POSCAR")
+        print(f"  [-] 警告: 未找到 CONTCAR，降级采用当前目录下的初始结构: ./POSCAR")
     else:
         print("[-] VASPFLOW 错误: 当前执行目录下未检测到任何有效的 CONTCAR 或 POSCAR 引导结构！")
         sys.exit(1)
@@ -89,7 +90,7 @@ def run_neb1_workflow(args=None):
     
     ase_write(str(neb_base / "IS" / "POSCAR"), is_atoms, format="vasp", direct=True)
     ase_write(str(neb_base / "FS" / "POSCAR"), fs_atoms, format="vasp", direct=True)
-    print(f"\n[√] 两端缺陷结构解耦映射成功！\n  -> 初始态结构: ./IS/POSCAR\n  -> 末尾态结构: ./FS/POSCAR")
+    print(f"\n[√] 两端缺陷结构解耦映射成功！\n  -> 初始态结构: {neb_base}/IS/POSCAR\n  -> 末尾态结构: {neb_base}/FS/POSCAR")
     
     parent_has_spin = False
     shared_u_dict = {el: data['u_default'] for el, data in TM_DATA.items()}
@@ -154,9 +155,9 @@ def run_neb1_workflow(args=None):
         if Path("vasp_slurm.sh").exists():
             shutil.copy2("vasp_slurm.sh", target_dir / "vasp_slurm.sh")
         
-        print(f"  [*] 正在 [./{folder}] 子目录下唤醒 vaspkit (103) 自动组装缺陷态 POTCAR...")
+        print(f"  [*] 正在 [{target_dir}] 子目录下唤醒 vaspkit (103) 自动组装缺陷态 POTCAR...")
         subprocess.run(['vaspkit'], cwd=target_dir, input="103\n", text=True, capture_output=True)
-        print(f"  [*] 正在 [./{folder}] 子目录下唤醒 vaspkit 自动重构 KPOINTS (注入参数: {k_input_val})...")
+        print(f"  [*] 正在 [{target_dir}] 子目录下唤醒 vaspkit 自动重构 KPOINTS (注入参数: {k_input_val})...")
         if str(k_input_val).strip() in ["0", "0.0"]:
             subprocess.run(['vaspkit'], cwd=target_dir, input="102\n1\n1 1 1\n", text=True, capture_output=True)
         else:
@@ -185,5 +186,5 @@ def run_neb1_workflow(args=None):
         smart_modify_incar(target_dir / "INCAR", overrides, to_disable)
         
     print("\n" + "=" * 90)
-    print(f"[√] 🎉 缺陷两端端点子环境 [./IS] 与 [./FS] 全量构建完毕！")
+    print(f"[√] 🎉 缺陷两端端点子环境 [{neb_base}/IS] 与 [{neb_base}/FS] 全量构建完毕！")
     print("======================================================================================")

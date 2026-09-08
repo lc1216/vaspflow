@@ -22,19 +22,24 @@ except ImportError:
 from core import smart_modify_incar
 
 
-def run_neb2_workflow(args=None, auto_mode=False, n_replicas=7, interp_method='idpp', spring_val=-5.0):
-    neb_dir = Path(".")
-    if args and len(args) > 0:
+def run_neb2_workflow(args=None, auto_mode=False, n_replicas=7, interp_method='linear', spring_val=-5.0, nsw_val=500):
+    if len(args or []) > 0:
         neb_dir = Path(args[0])
+    elif Path("IS").exists() and Path("FS").exists():
+        neb_dir = Path(".")
+    elif Path("neb/IS").exists() and Path("neb/FS").exists():
+        neb_dir = Path("neb")
+    else:
+        neb_dir = Path(".")
 
     if not neb_dir.exists() or not neb_dir.is_dir():
-        print("[-] 错误: 未检测到有效的 NEB 计算工作空间！当前目录下缺失 IS/FS 端点。")
+        print("[-] 错误: 未检测到有效的 NEB 工作空间！")
         sys.exit(1)
         
     current_origin = Path.cwd()
     os.chdir(neb_dir)
     print("\n======================================================================================")
-    print(" 🧭 VASPFLOW NEB 工作流 (二): 跨周期智能路径插值与算力核数对齐控制")
+    print(f" 🧭 VASPFLOW NEB 工作流 (二): 跨周期线性插值与算力核数对齐控制 ➡️ [ 工作域: {neb_dir.resolve()} ]")
     print("======================================================================================")
     
     if not Path("IS").exists() or not Path("FS").exists():
@@ -48,14 +53,25 @@ def run_neb2_workflow(args=None, auto_mode=False, n_replicas=7, interp_method='i
     end_folder = f"{n_replicas - 1:02d}"
     images_count = n_replicas - 2
     
-    is_structure = "IS/CONTCAR" if (Path("IS/CONTCAR").exists() and Path("IS/CONTCAR").stat().st_size > 0) else "IS/POSCAR"
-    fs_structure = "FS/CONTCAR" if (Path("FS/CONTCAR").exists() and Path("FS/CONTCAR").stat().st_size > 0) else "FS/POSCAR"
+    is_structure = Path("IS/CONTCAR")
+    fs_structure = Path("FS/CONTCAR")
     
-    print(f"  [+] 捕获初始端点（00）插值源: {is_structure}")
-    print(f"  [+] 捕获末尾端点（{end_folder}）插值源: {fs_structure}")
+    # 👑 严格校验：必须是 CONTCAR，严禁降级
+    if not is_structure.exists() or is_structure.stat().st_size == 0:
+        print(f"[-] 致命错误: 未检测到有效的初态弛豫结构 {is_structure.resolve()}！插值终止。")
+        os.chdir(current_origin)
+        sys.exit(1)
+        
+    if not fs_structure.exists() or fs_structure.stat().st_size == 0:
+        print(f"[-] 致命错误: 未检测到有效的末态弛豫结构 {fs_structure.resolve()}！插值终止。")
+        os.chdir(current_origin)
+        sys.exit(1)
+        
+    print(f"  [+] 捕获初态收敛结构: {is_structure}")
+    print(f"  [+] 捕获末态收敛结构: {fs_structure}")
     
-    is_atoms = ase_read(is_structure)
-    fs_atoms = ase_read(fs_structure)
+    is_atoms = ase_read(str(is_structure))
+    fs_atoms = ase_read(str(fs_structure))
     
     diff_mic, _ = find_mic(fs_atoms.get_positions() - is_atoms.get_positions(), is_atoms.get_cell(), is_atoms.get_pbc())
     pbc_displacements = np.linalg.norm(diff_mic, axis=1)
@@ -66,24 +82,18 @@ def run_neb2_workflow(args=None, auto_mode=False, n_replicas=7, interp_method='i
         
     skeleton_indices = np.array([i for i in range(len(is_atoms)) if i not in moving_indices])
     
-    # 核心修复：对全量原子执行 PBC 最小镜像位移展开，消除跨周期撕裂
+    # 消除跨周期边界撕裂
     fs_atoms.set_positions(is_atoms.get_positions() + diff_mic)
     
     if not auto_mode:
-        choice = input("\n[算法选择] 请选择全自动路径切割插值算法方案:\n  [1] IDPP (增强势能插值 - 强烈推荐)\n  [2] Linear (标准笛卡尔直线插值)\n  请输入选项序号 (默认 1): ").strip() or "1"
-        interp_method = 'idpp' if choice == '1' else 'linear'
+        choice = input("\n[算法选择] 请选择全自动路径切割插值算法方案:\n  [1] Linear (标准笛卡尔直线插值 - 默认)\n  [2] IDPP (增强势能插值)\n  请输入选项序号 (默认 1): ").strip() or "1"
+        interp_method = 'linear' if choice == '1' else 'idpp'
     
     print(f"\n[*] 正在启动 ASE 【{interp_method.upper()}】 路径矩阵插值计算...")
     images = [is_atoms] + [is_atoms.copy() for _ in range(images_count)] + [fs_atoms]
     
     neb_obj = NEB(images, method='improvedtangent')
-    try:
-        neb_obj.interpolate(method=interp_method, mic=False)
-    except Exception as e:
-        print(f"[-] 提示: {interp_method.upper()} 迭代异常 ({e})，降级为 Linear 直线模式...")
-        images = [is_atoms] + [is_atoms.copy() for _ in range(images_count)] + [fs_atoms]
-        neb_obj = NEB(images, method='improvedtangent')
-        neb_obj.interpolate(method='linear', mic=False)
+    neb_obj.interpolate(method=interp_method, mic=False)
 
     path_base = Path("path")
     path_base.mkdir(exist_ok=True)
@@ -131,8 +141,9 @@ def run_neb2_workflow(args=None, auto_mode=False, n_replicas=7, interp_method='i
             
     if not auto_mode:
         spring_val = float(input("\n[?] 请输入 NEB 弹簧力常量 SPRING (默认 -5.0): ").strip() or -5.0)
+        nsw_val = int(input("[?] 请输入 NEB 最大离子弛豫步数 NSW (默认 500): ").strip() or 500)
     
-    tags_to_strip = ["IMAGES", "SPRING", "IBRION", "POTIM", "LCLIMB", "ICHAIN", "IOPT", "LWAVE", "LCHARG", "ISIF"]
+    tags_to_strip = ["IMAGES", "SPRING", "IBRION", "POTIM", "LCLIMB", "ICHAIN", "IOPT", "LWAVE", "LCHARG", "ISIF", "NSW"]
     smart_modify_incar(path_base / "INCAR", {}, to_disable=tags_to_strip)
     
     neb_template = f"""
@@ -141,6 +152,7 @@ def run_neb2_workflow(args=None, auto_mode=False, n_replicas=7, interp_method='i
 # =====================================================================
 IMAGES = {images_count}         # Number of intermediate images between IS and FS
 SPRING = {spring_val:.1f}       # Spring force constant (eV/A^2) connecting replicas
+NSW    = {nsw_val}           # Maximum ion steps for NEB optimization
 IBRION = 3            # Quick-Min optimizer for standard VASP NEB (or VTST main switch)
 POTIM  = 0.05         # Step size for optimization vector scaling
 ISIF   = 2            # Fix cell shape/volume, relax atomic positions only
