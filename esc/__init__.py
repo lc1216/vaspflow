@@ -9,6 +9,7 @@ from .esc_core import (
     get_inherited_algo,
 )
 from .cohp import run_cohp_workflow, LobsterinGenerator
+from .wf import run_wf_workflow
 
 __all__ = [
     'run_bader_workflow',
@@ -21,4 +22,5 @@ __all__ = [
     'run_cdd_workflow',
     'get_inherited_algo',
     'LobsterinGenerator',
+    'run_wf_workflow',
 ]

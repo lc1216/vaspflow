@@ -1,0 +1,142 @@
+# -*- coding: utf-8 -*-
+import os
+import sys
+import shutil
+import subprocess
+import numpy as np
+from pathlib import Path
+
+from core import parse_poscar, get_fft_grid_from_outcar, smart_modify_incar
+from .esc_core import get_inherited_algo
+
+
+def detect_vacuum_axis(cell, coords_cart):
+    """自动扫描 x, y, z 轴，识别最大连续无原子空隙所在的真空层指向轴"""
+    axis_names = ['x', 'y', 'z']
+    max_gaps = []
+
+    for axis_idx in range(3):
+        vals = np.sort(coords_cart[:, axis_idx])
+        cell_len = np.linalg.norm(cell[axis_idx])
+
+        # 内部相邻原子最大间距
+        diffs = np.diff(vals)
+        max_internal_gap = np.max(diffs) if len(diffs) > 0 else 0.0
+
+        # 跨周期边界间隙
+        periodic_gap = (vals[0] + cell_len) - vals[-1]
+        actual_max_gap = max(max_internal_gap, periodic_gap)
+        max_gaps.append(actual_max_gap)
+
+    vac_axis_idx = int(np.argmax(max_gaps))
+    vac_axis_name = axis_names[vac_axis_idx]
+    return vac_axis_idx, vac_axis_name, max_gaps[vac_axis_idx]
+
+
+def run_wf_workflow(args=None):
+    """🚀 VASPFLOW MODE: 表面功函数 (Work Function) 静态计算环境自动化装配"""
+    base_dir = Path(".")
+    target_folder = args[0] if (args and len(args) > 0) else "wf"
+    target_dir = base_dir / target_folder
+
+    print("\n" + "=" * 90)
+    print(f" ⚡ VASPFLOW WF: 表面功函数与静电势分析环境构建 ➡️ [ 目标域: ./{target_folder}/ ]")
+    print("=" * 90)
+
+    # 1. 结构资产交割 (优先 CONTCAR，降级 POSCAR)
+    src_structure = base_dir / "CONTCAR" if (base_dir / "CONTCAR").exists() and (base_dir / "CONTCAR").stat().st_size > 0 else base_dir / "POSCAR"
+    if not src_structure.exists() or src_structure.stat().st_size == 0:
+        print("[-] 错误: 当前目录下未检测到有效的 CONTCAR 或 POSCAR 结构资产！")
+        return
+
+    target_dir.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(src_structure, target_dir / "POSCAR")
+    print(f"[*] 结构模型载入完成: {src_structure.name} ➡️ ./{target_folder}/POSCAR")
+
+    # 2. 读取晶胞与几何，自动检测真空层指向轴
+    with open(src_structure, 'r', encoding='utf-8', errors='ignore') as f:
+        raw_lines = [l.strip() for l in f if l.strip()]
+
+    scale = float(raw_lines[1])
+    cell = np.array([[float(x) for x in raw_lines[i].split()] for i in range(2, 5)]) * scale
+
+    line5 = raw_lines[5].split()
+    if line5[0].isalpha():
+        counts = [int(x) for x in raw_lines[6].split()]
+        start_idx = 7
+    else:
+        counts = [int(x) for x in line5]
+        start_idx = 6
+
+    if raw_lines[start_idx].lower().startswith('s'):
+        start_idx += 1
+    coord_type = raw_lines[start_idx].lower()
+    start_idx += 1
+
+    total_atoms = sum(counts)
+    raw_coords = np.array([[float(x) for x in raw_lines[start_idx + i].split()[:3]] for i in range(total_atoms)])
+
+    if coord_type.startswith('d') or coord_type.startswith('f'):
+        coords_cart = np.dot(raw_coords, cell)
+    else:
+        coords_cart = raw_coords * scale
+
+    vac_axis_idx, vac_axis_name, max_gap = detect_vacuum_axis(cell, coords_cart)
+    print(f"    • 自动检出真空层指向轴: 【{vac_axis_name.upper()} 轴】 (连续真空区域跨度: {max_gap:.3f} Å)")
+
+    # 3. 平移可继承的必要环境资产
+    inherited_files = ["INCAR", "POTCAR", "KPOINTS", "vasp_slurm.sh", "CHGCAR"]
+    for f in inherited_files:
+        src_f = base_dir / f
+        if src_f.exists() and src_f.stat().st_size > 0:
+            shutil.copy2(src_f, target_dir / f)
+            print(f"  [+] 继承关键运行资产: {f}")
+
+    # 若未找到 POTCAR 则调用 vaspkit 生成
+    if not (target_dir / "POTCAR").exists():
+        print(f"  [*] 未检测到 POTCAR，正在调用 vaspkit 103 生成...")
+        subprocess.run(['vaspkit'], cwd=target_dir, input="103\n", text=True, capture_output=True)
+
+    # 4. INCAR 参数覆盖与功函数标签注入
+    inherited_algo = get_inherited_algo()
+    overrides = {
+        'NSW': 0,               # 静态自洽计算
+        'IBRION': -1,
+        'ALGO': inherited_algo, # 继承母版优化器，防止自洽发散
+        'LWAVE': ".FALSE.",
+        'LCHARG': ".TRUE.",     # 保留电荷密度
+        'LVTOT': ".TRUE.",      # 输出总局域静电势 LOCPOT
+        'LVHAR': ".TRUE.",      # 输出 Hartree 静电势 (推荐用于计算真空能级)
+        'LDIPOL': ".TRUE.",     # 开启表面偶极矩修正
+        'IDIPOL': vac_axis_idx + 1  # 对应真空层轴 (1:x, 2:y, 3:z)
+    }
+
+    # 继承精细 FFT 空间网格
+    grid = get_fft_grid_from_outcar(".")
+    if grid:
+        overrides.update(grid)
+        print(f"  [+] 成功继承母版精细 FFT 空间网格: {grid}")
+
+    dest_incar = target_dir / "INCAR"
+    if not dest_incar.exists():
+        dest_incar.touch()
+
+    # 移除结构弛豫标签与动力学标签
+    to_disable = [
+        'ISIF', 'EDIFFG', 'POTIM', 'SPRING', 'IMAGES',
+        'LCLIMB', 'ICHAIN', 'IOPT', 'MDALGO', 'SMASS', 'TEBEG', 'TEEND'
+    ]
+    smart_modify_incar(dest_incar, overrides, to_disable=to_disable)
+    print(f"  [√] 功函数专用 INCAR 配置就绪 (已激活 LVHAR/LVTOT 及 {vac_axis_name.upper()} 轴偶极修正)")
+
+    print("\n" + "=" * 90)
+    print(f"[√] 🎉 功函数静态计算环境装配大功告成！执行目录: {target_dir.resolve()}/")
+    print("=" * 90)
+
+    # 5. 可选自动派发 Slurm 计算
+    slurm_script = target_dir / "vasp_slurm.sh"
+    if slurm_script.exists():
+        sub_choice = input("\n[?] 是否立即调用 sbatch 提交该作业？ (y/n, 回车默认 y): ").strip().lower() or 'y'
+        if sub_choice == 'y':
+            res = subprocess.run(["sbatch", "vasp_slurm.sh"], cwd=target_dir, capture_output=True, text=True)
+            print(f"  🚀 集群提交响应: {res.stdout.strip()}\n")

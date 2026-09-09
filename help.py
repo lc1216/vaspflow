@@ -48,12 +48,13 @@ def show_help():
  - python vaspflow.py elf [文件夹名]           : 建立电子定位函数静态分析子目录 (LELF=.TRUE. 静态计算环境一键切换并自动提交 sbatch)
  - python vaspflow.py dos [文件夹名]           : 态密度高密网格分析执行环境 (LORBIT=11 高阶投影、NEDOS 采样对齐、KPATH 自动重构并自动提交 sbatch)
  - python vaspflow.py cohp [文件夹名]          : 🚀 晶体轨道哈密顿布居分析 (支持点对点成键、单中心配体及类中心全配体搜索，生成 Fe1-O1 归属清单与 lobsterin)
+ - python vaspflow.py wf [文件夹名]            : 🚀 表面静电势与功函数计算 (自动锁定真空层轴并开启 LVHAR/LVTOT 与 IDIPOL 偶极修正，默认目录 wf)
  - python vaspflow.py chgspin                 : 流式扫描精细剥离 CHGCAR (无损快速提取三维自旋密度区块并自动导出纯自旋分区 CHGCARspin 文件)
  - python vaspflow.py mag [文件夹名]           : 磁矩三维空间矢量造样与演化追踪 (全量捕获自洽前后磁矩分量，自动导出 VESTA/MCIF 矢量图件)
  - python vaspflow.py parchg <t|u|d> <vbm|cbm> : 解析 EIGENVAL 局部波函数精细造样 (智能能级切分，提取 VBM/CBM 轨道并自动提交 sbatch)
  - python vaspflow.py parchg batch             : 全自动批量并发计算 6 个轨道 (t/u/d x vbm/cbm)，后台独立静默守护，极速归档 PARCHG_all_orbitals.tar.gz
  - python vaspflow.py cdd [文件夹名]           : 差分电荷密度高精度静态分析区构筑 (VASPKIT 自动重构匹配 POTCAR/KPOINTS，锁定格点并自动提交 sbatch)
-
+ 
 【帮助系统】
  - python vaspflow.py help / -h                : 唤醒此说明菜单
 ********************************************************************************************************

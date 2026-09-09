@@ -118,6 +118,9 @@ def main():
     elif cmd == 'cohp':
         esc.run_cohp_workflow(args)
 
+    elif cmd in ['wf', 'workfunction']:
+        esc.run_wf_workflow(args)
+
     elif cmd == 'parchg':
         if len(args) > 0 and args[0].lower() == 'batch':
             esc.run_batch_parchg_workflow()
