@@ -31,8 +31,9 @@ def show_help():
 
 【🧭 NEB 模块 - 过渡态橡皮筋能带寻径】
  - python vaspflow.py neb                      : NEB 全自动一键流水线 (串联 neb1 与 neb2，后台静默守护，收敛后自动在同级生成 NEB_REPORT.txt 及 POSCAR_traj)
+ - python vaspflow.py neb multi                : 🚀 多段长程连续跃迁 NEB 流水线 (输入 A B C... 位点，自动解耦优化各端点，链式串联多段计算，支持连续 10 步能垒 < 0.002 eV 自动早停，合成全景轨迹 POSCAR_traj_all 与 MULTI_NEB_REPORT.txt)
  - python vaspflow.py neb1                     : 智能缺陷初末态切片衍生 (单步交互缺陷位点剥离)
- - python vaspflow.py neb2 [文件夹名]           : 跨周期智能路径插值与算力对齐 (单步路径生成)
+ - python vaspflow.py neb2 [文件夹名]           : 跨周期智能路径插值与算力对齐 (单步路径生成，支持 diff 位点诊断与 linear/idpp 方案自选)
  - python vaspflow.py neb3                     : 过渡态链式无损续算空间构建
 
 【📊 CONV 模块 - 多维数据矩阵监控中心】

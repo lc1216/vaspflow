@@ -68,7 +68,10 @@ def main():
  
     # --- NEB 过渡态寻径模块 ---
     elif cmd == 'neb':
-        neb.run_auto_neb_workflow(args)
+        if len(args) > 0 and args[0].lower() in ['multi', 'chain']:
+            neb.run_multi_neb_workflow(args[1:])
+        else:
+            neb.run_auto_neb_workflow(args)
 
     elif cmd == 'neb1':
         neb.run_neb1_workflow(args)

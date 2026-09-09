@@ -18,7 +18,6 @@ def parse_job_id(text):
 
 
 def check_vasp_convergence(calc_dir):
-    """物理级真收敛校验: 检查 OUTCAR 是否收敛且 CONTCAR 是否非空有效"""
     contcar = calc_dir / "CONTCAR"
     outcar = calc_dir / "OUTCAR"
     
@@ -36,10 +35,6 @@ def check_vasp_convergence(calc_dir):
 
 
 def wait_slurm_jobs(job_records, log, interval=20):
-    """
-    监听队列并做物理收敛状态记录
-    job_records: [(job_id, folder_path, job_name), ...]
-    """
     remaining = list(job_records)
     while remaining:
         time.sleep(interval)
@@ -60,19 +55,17 @@ def wait_slurm_jobs(job_records, log, interval=20):
         remaining = active
 
 
-def _daemon_neb_supervision_loop(neb_dir, is_jid, fs_jid, log_file, spring_val, nsw_val):
-    """后台独立守护进程：强制只提取 CONTCAR，否则立即安全终止退出"""
+def _daemon_neb_supervision_loop(neb_dir, is_jid, fs_jid, log_file, spring_val, nsw_val, interp_method):
     with open(log_file, "a", encoding="utf-8") as log:
         log.write(f"\n{'=' * 80}\n")
         log.write(f"⏱️  [VASPFLOW NEB 守护监听已激活] PID: {os.getpid()}\n")
         log.write(f"    工作根目录: {neb_dir.resolve()}\n")
-        log.write(f"    插值方案: Linear (标准线性插值)\n")
+        log.write(f"    插值方案: {interp_method.upper()}\n")
         log.write(f"    控制参数: SPRING = {spring_val}, NSW = {nsw_val}\n")
         log.write(f"    阶段 1: 正在监听 IS (Job {is_jid}) 与 FS (Job {fs_jid}) 计算...\n")
         log.write(f"{'=' * 80}\n")
         log.flush()
 
-        # 1. 监听 IS/FS 任务结束
         jobs_to_watch = [
             (is_jid, neb_dir / "IS", "IS 初态"),
             (fs_jid, neb_dir / "FS", "FS 末态")
@@ -81,7 +74,6 @@ def _daemon_neb_supervision_loop(neb_dir, is_jid, fs_jid, log_file, spring_val, 
         log.write(f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] [√] 两端端点 IS 与 FS 队列状态已结束，开始校验资产...\n")
         log.flush()
 
-        # 2. 严格校验两端的 CONTCAR (坚决不退回 POSCAR)
         is_contcar = neb_dir / "IS" / "CONTCAR"
         fs_contcar = neb_dir / "FS" / "CONTCAR"
 
@@ -100,20 +92,19 @@ def _daemon_neb_supervision_loop(neb_dir, is_jid, fs_jid, log_file, spring_val, 
             sys.exit(1)
 
         log.write(f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] [√] IS 和 FS 的 CONTCAR 校验全部通过！\n")
-        log.write(f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] 阶段 2: 正在提取两端 CONTCAR 执行 Linear 线性路径插值...\n")
+        log.write(f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] 阶段 2: 正在提取两端 CONTCAR 执行 {interp_method.upper()} 路径插值...\n")
         log.flush()
 
-        # 3. 执行插值
         try:
             run_neb2_workflow(
                 args=[str(neb_dir)],
                 auto_mode=True,
                 n_replicas=7,
-                interp_method='linear',
+                interp_method=interp_method,
                 spring_val=spring_val,
                 nsw_val=nsw_val
             )
-            log.write(f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] [√] Linear 线性插值完成，neb/path 目录部署完毕！\n")
+            log.write(f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] [√] {interp_method.upper()} 插值完成，neb/path 目录部署完毕！\n")
         except Exception as e:
             log.write(f"[-] NEB2 自动插值异常中断: {e}\n")
             log.flush()
@@ -126,7 +117,6 @@ def _daemon_neb_supervision_loop(neb_dir, is_jid, fs_jid, log_file, spring_val, 
             log.flush()
             sys.exit(1)
 
-        # 4. 提交 NEB 寻径计算
         log.write(f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] 阶段 3: 正在向集群提交 neb/path 寻径任务...\n")
         res = subprocess.run(["sbatch", "vasp_slurm.sh"], cwd=path_dir, capture_output=True, text=True)
         path_jid = parse_job_id(res.stdout)
@@ -138,12 +128,10 @@ def _daemon_neb_supervision_loop(neb_dir, is_jid, fs_jid, log_file, spring_val, 
         log.write(f"    [+] neb/path 作业提交成功: Job ID {path_jid}，进入静默轮询...\n")
         log.flush()
 
-        # 5. 监听 path 计算结束
         wait_slurm_jobs([(path_jid, path_dir, "NEB path 路径")], log, interval=30)
         log.write(f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] [√] NEB 反应路径寻径计算全部完结！\n")
         log.flush()
 
-        # 6. 生成报告文件 neb/NEB_REPORT.txt
         log.write(f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] 阶段 4: 导出 neb/NEB_REPORT.txt ...\n")
         report_path = neb_dir / "NEB_REPORT.txt"
 
@@ -163,7 +151,6 @@ def _daemon_neb_supervision_loop(neb_dir, is_jid, fs_jid, log_file, spring_val, 
             os.chdir(orig_cwd)
         log.flush()
 
-        # 7. 生成轨迹并移动至 neb/POSCAR_traj
         log.write(f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] 阶段 5: 熔炼 3D 轨迹至 neb/POSCAR_traj ...\n")
         try:
             os.chdir(path_dir)
@@ -188,17 +175,22 @@ def _daemon_neb_supervision_loop(neb_dir, is_jid, fs_jid, log_file, spring_val, 
 
 
 def run_auto_neb_workflow(args=None):
-    """🚀 VASPFLOW NEB 全流程一键串联 (创建独立的 ./neb/ 隔离域)"""
     root_dir = Path(".").resolve()
     neb_dir = root_dir / "neb"
     neb_dir.mkdir(exist_ok=True)
     log_file = neb_dir / "neb_daemon.log"
 
     print("\n" + "=" * 90)
-    print(" 🧭 VASPFLOW NEB 全自动一键工作流 (严格基于 CONTCAR 线性插值)")
+    print(" 🧭 VASPFLOW NEB 全自动一键工作流 (支持插值算法自选与守护进程自动调度)")
     print("=" * 90)
 
-    # 1. 前台交互式构建 IS 与 FS
+    specified_interp = None
+    if args:
+        for a in args:
+            if str(a).lower() in ['idpp', 'linear']:
+                specified_interp = str(a).lower()
+                break
+
     run_neb1_workflow(args, target_base=neb_dir)
 
     is_dir = neb_dir / "IS"
@@ -207,26 +199,36 @@ def run_auto_neb_workflow(args=None):
         print("[-] 错误: 未能在 neb/ 下生成 IS 或 FS 目录，流程终止。")
         return
 
-    # 2. 前台输入 NEB 的 SPRING 和 NSW 控制参数
     print("\n" + "-" * 70)
-    print("  ⚙️  [NEB 动力学参数控制台]")
+    print("  ⚙️  [NEB 插值算法与动力学参数控制台]")
+
+    if specified_interp:
+        interp_method = specified_interp
+        print(f"  [+] 采用指令指定的插值方案: 【{interp_method.upper()}】")
+    else:
+        print("  [插值算法方案选择]")
+        print("   [1] Linear : 标准笛卡尔直线插值 (稳健，默认)")
+        print("   [2] IDPP   : 改进型势能驱动插值 (避免原子碰撞，推荐用于多原子协同扩散)")
+        choice = input("  [?] 请选择插值算法序号 (1/2, 回车默认 1): ").strip() or "1"
+        interp_method = 'idpp' if choice == '2' else 'linear'
+
     try:
-        spring_input = input("  [?] 请输入 NEB 弹簧力常量 SPRING (负浮点数, 默认 -5.0): ").strip()
+        spring_input = input("  [?] 请输入 NEB 弹簧力常量 SPRING (负浮点数, 回车默认 -5.0): ").strip()
         spring_val = float(spring_input) if spring_input else -5.0
     except ValueError:
         spring_val = -5.0
 
     try:
-        nsw_input = input("  [?] 请输入 NEB 最大离子弛豫步数 NSW (默认 500): ").strip()
+        nsw_input = input("  [?] 请输入 NEB 最大离子弛豫步数 NSW (回车默认 500): ").strip()
         nsw_val = int(nsw_input) if nsw_input else 500
     except ValueError:
         nsw_val = 500
 
+    print(f"  [√] 插值算法锁定: 【{interp_method.upper()}】")
     print(f"  [√] 动力学参数锁定: SPRING = {spring_val:.1f} eV/A^2, NSW = {nsw_val}")
-    print(f"  [√] 插值规范: 严格校验 CONTCAR (未收敛直接终止退出) + Linear 线性插值")
+    print(f"  [√] 资产校验标准: 强制只提取两端 CONTCAR (未收敛直接终止退出)")
     print("-" * 70)
 
-    # 3. 自动提交 IS 与 FS 的弛豫作业
     is_jid, fs_jid = None, None
     if (is_dir / "vasp_slurm.sh").exists():
         print("  🚀 正在提交 neb/IS 基态弛豫作业...")
@@ -249,13 +251,13 @@ def run_auto_neb_workflow(args=None):
         log.write(f"工作域: {neb_dir}\n")
         log.write(f"IS 任务 Job ID: {is_jid}\n")
         log.write(f"FS 任务 Job ID: {fs_jid}\n")
-        log.write(f"预置参数: 强制 CONTCAR = True, 插值 = Linear, SPRING = {spring_val}, NSW = {nsw_val}\n")
+        log.write(f"预置参数: 强制 CONTCAR = True, 插值 = {interp_method.upper()}, SPRING = {spring_val}, NSW = {nsw_val}\n")
 
     print("\n" + "-" * 90)
     print("  🚀 任务已派发！守护进程将自动在 ./neb/ 域内执行：")
     print("      1. 监听 IS 和 FS 弛豫；")
     print("      2. 严格校验两端的 CONTCAR (若不存在或为空，则立即熔断退出，杜绝误算)；")
-    print("      3. 提取收敛 CONTCAR 自动执行 Linear 线性插值，派发 neb/path 计算；")
+    print(f"      3. 提取收敛 CONTCAR 自动执行 【{interp_method.upper()}】 插值，派发 neb/path 计算；")
     print("      4. 任务完结后，在 ./neb/ 目录下生成 【NEB_REPORT.txt】 及 【POSCAR_traj】。")
     print(f"  📄 实时守护日志文件: ./{neb_dir.name}/{log_file.name}")
     print("  💡 终端控制权已释放，您可以继续在此窗口进行其他操作。")
@@ -268,7 +270,7 @@ def run_auto_neb_workflow(args=None):
             return
     except OSError as e:
         print(f"[-] Fork 失败，回退至前台执行: {e}")
-        _daemon_neb_supervision_loop(neb_dir, is_jid, fs_jid, log_file, spring_val, nsw_val)
+        _daemon_neb_supervision_loop(neb_dir, is_jid, fs_jid, log_file, spring_val, nsw_val, interp_method)
         return
 
     os.setsid()
@@ -286,5 +288,5 @@ def run_auto_neb_workflow(args=None):
         os.dup2(devnull_w.fileno(), sys.stdout.fileno())
         os.dup2(devnull_w.fileno(), sys.stderr.fileno())
 
-    _daemon_neb_supervision_loop(neb_dir, is_jid, fs_jid, log_file, spring_val, nsw_val)
+    _daemon_neb_supervision_loop(neb_dir, is_jid, fs_jid, log_file, spring_val, nsw_val, interp_method)
     sys.exit(0)
