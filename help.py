@@ -54,7 +54,10 @@ def show_help():
  - python vaspflow.py parchg <t|u|d> <vbm|cbm> : 解析 EIGENVAL 局部波函数精细造样 (智能能级切分，提取 VBM/CBM 轨道并自动提交 sbatch)
  - python vaspflow.py parchg batch             : 全自动批量并发计算 6 个轨道 (t/u/d x vbm/cbm)，后台独立静默守护，极速归档 PARCHG_all_orbitals.tar.gz
  - python vaspflow.py cdd [文件夹名]           : 差分电荷密度高精度静态分析区构筑 (VASPKIT 自动重构匹配 POTCAR/KPOINTS，锁定格点并自动提交 sbatch)
- 
+
+ 【🎵 FREQ 模块 - 振动频率与吉布斯自由能分析】
+ - python vaspflow.py freq [文件夹名]          : 🚀 振动频率计算自动化环境组装 (自适应识别孤立分子 vs 表面吸附；表面模型自动定位吸附质，支持完全固定基底或放开表层成键原子，写入 IBRION=5 与精密 Hessian 标签，默认目录 freq)
+
 【帮助系统】
  - python vaspflow.py help / -h                : 唤醒此说明菜单
 ********************************************************************************************************

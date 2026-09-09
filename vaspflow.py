@@ -11,6 +11,7 @@ try:
     import voltage
     import aimd
     import sym
+    import freq
 except ImportError as e:
     print(f"[-] VASPFLOW 核心初始化失败: 缺失必要的子模块变体 ({e})")
     print("    👉 请检查 ~/vasp/vaspflow/ 路径下的脚本是否完整。")
@@ -50,7 +51,11 @@ def main():
     elif cmd == 'sym':
         sym.run_sym_workflow(args)
 
-    # --- AIMD 常规动力学、退火淬火、梯度脱出与神经网络力场采样 ---
+    # --- FREQ 振动频率与吉布斯自由能分析 ---
+    elif cmd in ['freq', 'frequency']:
+        freq.run_freq_workflow(args)
+
+    # --- AIMD 分子动力学 ---
     elif cmd == 'aimd':
         if len(args) > 0 and args[0].lower() in ['dp', 'nn', 'dp_gen']:
             aimd.run_dp_gen_workflow(args[1:])
@@ -62,7 +67,7 @@ def main():
     elif cmd == 'anneal':
         aimd.run_anneal_workflow(args)
 
-    # --- VOLT 开路电压与脱嵌平台 ---
+    # --- VOLT 开路电压 ---
     elif cmd in ['voltage', 'volt']:
         if len(args) > 0 and args[0].lower() == 'calc':
             voltage.run_voltage_calc(args[1:])
@@ -70,7 +75,7 @@ def main():
             prep_args = args[1:] if (len(args) > 0 and args[0].lower() == 'prep') else args
             voltage.run_voltage_prep(prep_args)
 
-    # --- NEB 过渡态寻径与多段势垒链 ---
+    # --- NEB 过渡态 ---
     elif cmd == 'neb':
         if len(args) > 0 and args[0].lower() in ['multi', 'chain']:
             neb.run_multi_neb_workflow(args[1:])
@@ -86,7 +91,7 @@ def main():
     elif cmd == 'neb3':
         neb.run_neb3_workflow(args)
 
-    # --- CONV 监控模块 ---
+    # --- CONV 监控 ---
     elif cmd in ['neb_energy', 'energy']:
         conv.run_neb_energy_workflow(args)
 
