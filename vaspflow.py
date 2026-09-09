@@ -9,6 +9,7 @@ try:
     import help_mod
     import cont
     import voltage
+    import aimd
 except ImportError as e:
     print(f"[-] VASPFLOW 核心初始化失败: 缺失必要的子模块变体 ({e})")
     print("    👉 请检查 ~/vasp/vaspflow/ 路径下的脚本是否完整。")
@@ -44,10 +45,13 @@ def main():
     elif cmd == 'sym':
         import sym
         sym.run_sym_workflow(args)
-        
+
+    # --- AIMD 常规动力学与升温退火工作流 (完全解耦) ---
     elif cmd == 'aimd':
-        import aimd
         aimd.run_aimd_workflow(args)
+
+    elif cmd == 'anneal':
+        aimd.run_anneal_workflow(args)
 
     # --- VOLT 开路电压与脱嵌平台 ---
     elif cmd in ['voltage', 'volt']:
@@ -76,6 +80,9 @@ def main():
 
     elif cmd in ['neb_traj', 'traj']:
         conv.run_neb_traj_workflow(args)
+
+    elif cmd in ['neb_force', 'force']:
+        conv.run_neb_force_workflow(args)
 
     # --- ESC 电子结构分析 ---
     elif cmd == 'bader':

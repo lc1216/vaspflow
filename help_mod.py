@@ -18,20 +18,24 @@ def show_help():
  - python vaspflow.py cont [文件夹名]          : 无损接续计算 (提取 CONTCAR 转化为 POSCAR，继承 WAVECAR/CHGCAR 并配置 ISTART/ICHARG)
  - python vaspflow.py defect [文件夹名]        : 空间群引导高通量点缺陷/掺杂矩阵引擎 (支持 Spglib 空间群反演、单/多元素等效点位自动分拆。)
  - python vaspflow.py sym [POSCAR名]           : 晶体对称性与 Wyckoff 位点深度解析 (流式加载点阵质心，跨元素群拆解输出高精点群占位对称性大表。)
- - python vaspflow.py aimd [文件夹名]          : 动力学前置特定原子精准剥离与高级运行矩阵控制台 
+
+【🔥 MD 模块 - 分子动力学与热力学退火】
+ - python vaspflow.py aimd [文件夹名]          : 常规定温动力学运行控制台 (支持特定原子交互式剥离、NVT 系综控温与时间步长自动折算)
+ - python vaspflow.py anneal [文件夹名]        : 🚀 AIMD 升温熔融-降温退火全自动控温流水线 (后台静默双阶段自动衔接，生成连续 XDATCAR_anneal 与 AIMD_THERMO.dat)
 
 【🔋 VOLT 模块 - 开路电压与脱嵌平台分析】
  - python vaspflow.py voltage [文件夹名]       : 自动化生成脱嵌中间相矩阵 (支持 ISIF=2 固定单胞内部弛豫与 ISIF=3 变胞优化)
  - python vaspflow.py voltage calc [文件夹名]  : 自动流式提取各中间态 TOTEN 能量，求解相邻台阶与全脱嵌理论开路电压大表
 
 【🧭 NEB 模块 - 过渡态橡皮筋能带寻径】
- - python vaspflow.py neb                      : 🚀 NEB 全自动一键流水线 (串联 neb1 与 neb2，后台独立静默守护监听，收敛后自动在同级生成 NEB_REPORT.txt 及 POSCAR_traj)
+ - python vaspflow.py neb                      : 🚀 NEB 全自动一键流水线 (串联 neb1 与 neb2，后台静默守护，收敛后自动在同级生成 NEB_REPORT.txt 及 POSCAR_traj)
  - python vaspflow.py neb1                     : 智能缺陷初末态切片衍生 (单步交互缺陷位点剥离)
  - python vaspflow.py neb2 [文件夹名]           : 跨周期智能路径插值与算力对齐 (单步路径生成)
  - python vaspflow.py neb3                     : 过渡态链式无损续算空间构建 
 
 【📊 CONV 模块 - 多维数据矩阵监控中心】
  - python vaspflow.py neb_energy [n]           : 势垒收敛大表与滚动统计面板 (自适应扫描子节点 stdout/vasp.log，流式提取真离子步能量，可选滑动步长 n，默认 15)
+ - python vaspflow.py neb_force [f_tol]        : 原生解析各镜像 OUTCAR 受力收敛 (提取每个 image 最大残余力及全路径梯度下降大表)
  - python vaspflow.py neb_traj                 : 真实优化路径轨迹无损熔炼 (首尾读取 POSCAR，中间镜像读取 CONTCAR，消除 3D 周期性跳转并生成 POSCAR_traj)
 
 【🔬 ESC 模块 - 电子结构特性分析】(全子模块自动原位反演并无损继承母版 INCAR 的 ALGO 设置，彻底封杀电荷震荡与发散风险)
