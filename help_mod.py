@@ -22,8 +22,9 @@ def show_help():
 【🔥 MD 模块 - 分子动力学与热力学退火】
  - python vaspflow.py aimd [文件夹名]          : 常规动力学运行控制台 (支持特定原子交互式剥离，严格继承母版电子结构，仅配置 NVT 控温与时间步长)
  - python vaspflow.py aimd gradient [目录名]   : 可复现随机接续梯度脱出高通量构建中心 (指定元素、步长与 Seed 严格递进缺损，继承母版 INCAR，统一下发动力学参数)
+ - python vaspflow.py aimd dp [目录名]         : 🚀 神经网络力场专用 NVT 高通量多维造样矩阵 (支持多浓度比例 × 各浓度多组独立无序 × 多温区笛卡尔积采样，目录排布为 浓度_无序_温度)
  - python vaspflow.py anneal [文件夹名]        : 升温熔融-降温退火全自动控温流水线 (后台静默双阶段自动衔接，生成连续 XDATCAR_anneal 与 AIMD_THERMO.dat)
-
+ 
 【🔋 VOLT 模块 - 开路电压与脱嵌平台分析】
  - python vaspflow.py voltage [文件夹名]       : 自动化生成脱嵌中间相矩阵 (支持 ISIF=2 固定单胞内部弛豫与 ISIF=3 变胞优化)
  - python vaspflow.py voltage calc [文件夹名]  : 自动流式提取各中间态 TOTEN 能量，求解相邻台阶与全脱嵌理论开路电压大表

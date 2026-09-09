@@ -46,9 +46,11 @@ def main():
         import sym
         sym.run_sym_workflow(args)
 
-    # --- AIMD 常规动力学、退火淬火与梯度脱出 ---
+    # --- AIMD 常规动力学、退火淬火、梯度脱出与神经网络力场矩阵 ---
     elif cmd == 'aimd':
-        if len(args) > 0 and args[0].lower() in ['grad', 'gradient']:
+        if len(args) > 0 and args[0].lower() in ['dp', 'nn', 'dp_gen']:
+            aimd.run_dp_gen_workflow(args[1:])
+        elif len(args) > 0 and args[0].lower() in ['grad', 'gradient']:
             aimd.run_aimd_gradient_workflow(args[1:])
         else:
             aimd.run_aimd_workflow(args)
