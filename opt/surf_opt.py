@@ -1,0 +1,362 @@
+# -*- coding: utf-8 -*-
+import os
+import sys
+import re
+import shutil
+import subprocess
+import numpy as np
+from pathlib import Path
+
+from core import parse_poscar, setup_magmom_and_u, smart_modify_incar, TM_DATA, TRANSITION_METALS
+from .common import apply_vaspkit_kpoints
+
+
+def detect_vacuum_axis(cell, coords_cart):
+    """自动扫描 x, y, z 轴，识别最大连续无原子空隙所在的真空层指向轴"""
+    axis_names = ['x', 'y', 'z']
+    max_gaps = []
+
+    for axis_idx in range(3):
+        vals = np.sort(coords_cart[:, axis_idx])
+        cell_len = np.linalg.norm(cell[axis_idx])
+
+        # 内部相邻原子最大间距
+        diffs = np.diff(vals)
+        max_internal_gap = np.max(diffs) if len(diffs) > 0 else 0.0
+
+        # 跨周期边界间隙 (最上方原子到最下方原子跨越晶格边缘的距离)
+        periodic_gap = (vals[0] + cell_len) - vals[-1]
+        actual_max_gap = max(max_internal_gap, periodic_gap)
+        max_gaps.append(actual_max_gap)
+
+    vac_axis_idx = int(np.argmax(max_gaps))
+    vac_axis_name = axis_names[vac_axis_idx]
+    return vac_axis_idx, vac_axis_name, max_gaps[vac_axis_idx]
+
+
+def parse_parent_magnetic_and_u(base_incar_path, parent_elements):
+    """从母版体相 INCAR 中流式反演各元素的单个原子初始磁矩与 LDAUU 值"""
+    parent_mag_dict = {}
+    parent_u_dict = {}
+
+    if not base_incar_path.exists():
+        return parent_mag_dict, parent_u_dict
+
+    try:
+        with open(base_incar_path, 'r', encoding='utf-8', errors='ignore') as f:
+            lines = f.readlines()
+
+        magmom_str = None
+        ldauu_str = None
+
+        for line in lines:
+            line_clean = line.split('#')[0].split('!')[0].strip()
+            if '=' in line_clean:
+                k, v = map(str.strip, line_clean.split('=', 1))
+                if k.upper() == 'MAGMOM':
+                    magmom_str = v
+                elif k.upper() == 'LDAUU':
+                    ldauu_str = v
+
+        if magmom_str and parent_elements:
+            tokens = magmom_str.split()
+            unpacked_mags = []
+            for t in tokens:
+                if '*' in t:
+                    c, val = t.split('*')
+                    unpacked_mags.extend([float(val)] * int(c))
+                else:
+                    unpacked_mags.append(float(t))
+
+            parent_poscar = base_incar_path.parent / "POSCAR"
+            if parent_poscar.exists():
+                p_elems, p_counts, _, _, _ = parse_poscar(parent_poscar)
+                cur_ptr = 0
+                for el, count in zip(p_elems, p_counts):
+                    if cur_ptr < len(unpacked_mags):
+                        parent_mag_dict[el] = unpacked_mags[cur_ptr]
+                    cur_ptr += count
+
+        if ldauu_str and parent_elements:
+            u_vals = [float(x) for x in ldauu_str.split()]
+            for el, u_val in zip(parent_elements, u_vals):
+                if el in TRANSITION_METALS:
+                    parent_u_dict[el] = u_val
+
+    except Exception:
+        pass
+
+    return parent_mag_dict, parent_u_dict
+
+
+def write_selective_poscar(output_path, cell, elements, counts, coords_cart, fixed_mask, comment="Surface Slab with Selective Dynamics"):
+    """输出符合 VASP 原生规范且带 Selective dynamics 的 POSCAR 文件"""
+    with open(output_path, 'w', encoding='utf-8') as f:
+        f.write(f"{comment}\n")
+        f.write("1.0\n")
+        for vec in cell:
+            f.write(f"  {vec[0]:21.16f} {vec[1]:21.16f} {vec[2]:21.16f}\n")
+        f.write("  " + "  ".join(elements) + "\n")
+        f.write("  " + "  ".join(map(str, counts)) + "\n")
+        f.write("Selective dynamics\n")
+        f.write("Cartesian\n")
+        for coord, is_fixed in zip(coords_cart, fixed_mask):
+            flag = "F   F   F" if is_fixed else "T   T   T"
+            f.write(f"  {coord[0]:21.16f} {coord[1]:21.16f} {coord[2]:21.16f}   {flag}\n")
+
+
+def run_surf_opt_workflow(args=None):
+    """🚀 VASPFLOW: 表面模型自适应真空层检测、厚度选择性固定与结构弛豫部署"""
+    base_dir = Path(".")
+    target_folder = args[0] if (args and len(args) > 0) else "surf"
+    target_dir = base_dir / target_folder
+
+    print("\n" + "=" * 90)
+    print(f" 🧭 VASPFLOW SURF: 表面平板模型定向固定与结构弛豫 ➡️ [ 目标执行区: ./{target_folder}/ ]")
+    print("=" * 90)
+
+    # 1. 严格锁定读取 POSCAR_surf 结构文件
+    src_structure = base_dir / "POSCAR_surf"
+    if not src_structure.exists() or src_structure.stat().st_size == 0:
+        print("[-] 错误: 当前目录下未检测到有效的表面模型文件 【POSCAR_surf】！")
+        print("    👉 请将构建好的表面结构重命名为 POSCAR_surf 后重新运行。")
+        return
+
+    print(f"[*] 成功定位表面结构源文件: {src_structure.name}")
+    print(f"[*] 正在从输入结构中流式解耦晶格几何...")
+
+    # 读取晶胞与笛卡尔坐标
+    with open(src_structure, 'r', encoding='utf-8', errors='ignore') as f:
+        raw_lines = [l.strip() for l in f if l.strip()]
+
+    scale = float(raw_lines[1])
+    cell = np.array([[float(x) for x in raw_lines[i].split()] for i in range(2, 5)]) * scale
+
+    line5 = raw_lines[5].split()
+    if line5[0].isalpha():
+        surf_elements = line5
+        surf_counts = [int(x) for x in raw_lines[6].split()]
+        start_idx = 7
+    else:
+        surf_counts = [int(x) for x in line5]
+        surf_elements = [f"X{i+1}" for i in range(len(surf_counts))]
+        start_idx = 6
+
+    if raw_lines[start_idx].lower().startswith('s'):
+        start_idx += 1
+    coord_type = raw_lines[start_idx].lower()
+    start_idx += 1
+
+    total_atoms = sum(surf_counts)
+    raw_coords = np.array([[float(x) for x in raw_lines[start_idx + i].split()[:3]] for i in range(total_atoms)])
+
+    if coord_type.startswith('d') or coord_type.startswith('f'):
+        coords_cart = np.dot(raw_coords, cell)
+    else:
+        coords_cart = raw_coords * scale
+
+    # 2. 自动检测真空层所在轴
+    vac_axis_idx, vac_axis_name, max_gap = detect_vacuum_axis(cell, coords_cart)
+    print(f"\n[+] 自动晶格空间扫描完成:")
+    print(f"    • 检出真空层法向轴 : 【{vac_axis_name.upper()} 轴】 (连续真空区域厚度达: {max_gap:.3f} Å)")
+    print(f"    • 表面平板原子总数 : {total_atoms} 个")
+
+    axis_coords = coords_cart[:, vac_axis_idx]
+    min_coord = float(np.min(axis_coords))
+    max_coord = float(np.max(axis_coords))
+    slab_span = max_coord - min_coord
+    print(f"    • 原子层在 {vac_axis_name.upper()} 轴物理分布: {min_coord:.3f} Å 至 {max_coord:.3f} Å (总跨度: {slab_span:.3f} Å)")
+
+    # 3. 交互式选择固定厚度区间
+    print("\n" + "-" * 70)
+    print(f" 🕹️  原子固定范围设置 (相对于底层最小坐标 {min_coord:.3f} Å)")
+    print("     💡 例如输入 '0 5' 代表固定从最底部算起 0 到 5 Å 厚度范围内的所有基底原子。")
+    print("     💡 若部分原子坐标稍小于 0 Å (如 -0.05 Å)，系统将自动兼容并将其固定。")
+    print("-" * 70)
+
+    while True:
+        range_raw = input(f"  [?] 请输入固定的厚度距离范围 [下限, 上限] (单位 Å, 如 '0 5', 回车默认 '0 5'): ").strip() or "0 5"
+        nums = [float(x) for x in re.findall(r'[-\d\.]+', range_raw)]
+        if len(nums) >= 2:
+            d_low, d_high = min(nums[0], nums[1]), max(nums[0], nums[1])
+            break
+        elif len(nums) == 1:
+            d_low, d_high = 0.0, nums[0]
+            break
+        print("[-] 格式错误，请重新输入范围 (如 0 5)。")
+
+    # 判定固定掩码（考虑负数微小漂移容差 -0.5 Å）
+    cutoff_min = min_coord + d_low - 0.5
+    cutoff_max = min_coord + d_high
+
+    fixed_mask = []
+    fixed_count = 0
+    for val in axis_coords:
+        if cutoff_min <= val <= cutoff_max:
+            fixed_mask.append(True)
+            fixed_count += 1
+        else:
+            fixed_mask.append(False)
+
+    relaxed_count = total_atoms - fixed_count
+    print(f"\n  [√] 原子约束设定成功: 共锁定固定 【{fixed_count}】 个原子 (F F F)，剩余 【{relaxed_count}】 个原子自由弛豫 (T T T)。")
+
+    # 4. 创建目标工作目录，移动并重命名 POSCAR_surf -> target_dir/POSCAR
+    target_dir.mkdir(parents=True, exist_ok=True)
+    dest_poscar = target_dir / "POSCAR"
+
+    # 将原文件移动至子目录并更名为 POSCAR
+    shutil.move(str(src_structure), str(dest_poscar))
+    print(f"  [+] 已将 【POSCAR_surf】 移动并重命名为: ./{target_folder}/POSCAR")
+
+    # 覆写为带有 Selective dynamics 与固定标记的格式
+    write_selective_poscar(
+        output_path=dest_poscar,
+        cell=cell,
+        elements=surf_elements,
+        counts=surf_counts,
+        coords_cart=coords_cart,
+        fixed_mask=fixed_mask,
+        comment=f"Surface Slab - {fixed_count} fixed atoms along {vac_axis_name}"
+    )
+    print(f"  [√] 成功注入 Selective dynamics 动力学约束标签！")
+
+    # 5. POTCAR 与 KPOINTS 自动生成
+    print(f"\n  [*] 正在 [./{target_folder}] 调用 vaspkit (103) 生成匹配 POTCAR...")
+    subprocess.run(['vaspkit'], cwd=target_dir, input="103\n", text=True, capture_output=True)
+
+    kspace_input = input("  [?] 请输入表面体系 K-Spacing (单位 2*pi/A, 回车默认 0.04, 输入 0 为单 Gamma): ").strip() or "0.04"
+    apply_vaspkit_kpoints(target_dir, kspace_input)
+
+    # 自动将真空层方向的 K 点锁定为 1
+    kpoints_f = target_dir / "KPOINTS"
+    if kpoints_f.exists() and kspace_input not in ["0", "0.0"]:
+        try:
+            with open(kpoints_f, 'r') as kf:
+                klines = kf.readlines()
+            if len(klines) >= 4:
+                k_mesh = [int(x) for x in klines[3].split()]
+                if len(k_mesh) == 3:
+                    k_mesh[vac_axis_idx] = 1
+                    klines[3] = f"  {k_mesh[0]}   {k_mesh[1]}   {k_mesh[2]}\n"
+                    with open(kpoints_f, 'w') as kf:
+                        kf.writelines(klines)
+                    print(f"  [+] [二维优化] 自动折叠真空层法向 K 点为 1: 网格锁定为 {k_mesh[0]}x{k_mesh[1]}x{k_mesh[2]}")
+        except Exception:
+            pass
+
+    # 6. INCAR 继承、自旋重构与 Hubbard U 配平
+    parent_incar = base_dir / "INCAR"
+    dest_incar = target_dir / "INCAR"
+    if parent_incar.exists():
+        shutil.copy2(parent_incar, dest_incar)
+    else:
+        dest_incar.touch()
+
+    parent_has_spin = False
+    parent_elements = []
+    if (base_dir / "POSCAR").exists():
+        p_elems, _, _, _, _ = parse_poscar(base_dir / "POSCAR")
+        parent_elements = p_elems
+
+    if parent_incar.exists():
+        try:
+            with open(parent_incar, 'r', encoding='utf-8', errors='ignore') as f:
+                for line in f:
+                    line_clean = line.split('#')[0].split('!')[0].strip()
+                    if '=' in line_clean:
+                        k, v = map(str.strip, line_clean.split('=', 1))
+                        if k.upper() == 'ISPIN' and v == '2':
+                            parent_has_spin = True
+                            break
+        except Exception:
+            pass
+
+    surf_overrides = {
+        'IBRION': 2,
+        'ISIF': 2,
+        'NSW': 500,
+        'EDIFF': "1E-05",
+        'EDIFFG': "-3E-02",
+        'ISYM': 0,
+        'LDIPOL': ".TRUE.",
+        'IDIPOL': vac_axis_idx + 1
+    }
+
+    to_disable = ['SPRING', 'IMAGES', 'LCLIMB', 'ICHAIN', 'IOPT', 'POTIM']
+
+    if parent_has_spin:
+        parent_mag_dict, parent_u_dict = parse_parent_magnetic_and_u(parent_incar, parent_elements)
+
+        surf_u_dict = {}
+        surf_mag_dict = {}
+
+        for el in surf_elements:
+            if el in TRANSITION_METALS:
+                if el in parent_u_dict:
+                    surf_u_dict[el] = parent_u_dict[el]
+                else:
+                    surf_u_dict[el] = TM_DATA[el]['u_default']
+
+                if el in parent_mag_dict:
+                    surf_mag_dict[el] = parent_mag_dict[el]
+                else:
+                    surf_mag_dict[el] = TM_DATA[el]['mag']
+            else:
+                surf_mag_dict[el] = 0.0
+
+        mag_list, ldaul, ldauu, ldauj = [], [], [], []
+        has_tm_in_surf = any(el in TRANSITION_METALS for el in surf_elements)
+
+        for el, count in zip(surf_elements, surf_counts):
+            mag_val = surf_mag_dict.get(el, 0.0)
+            mag_list.append(f"{count}*{mag_val}")
+
+            if el in TRANSITION_METALS:
+                u_val = surf_u_dict.get(el, 0.0)
+                ldaul.append("-1" if abs(u_val) < 0.01 else "2")
+                ldauu.append(str(u_val))
+                ldauj.append("0")
+            else:
+                ldaul.append("-1")
+                ldauu.append("0")
+                ldauj.append("0")
+
+        surf_overrides['ISPIN'] = 2
+        surf_overrides['MAGMOM'] = " ".join(mag_list)
+
+        if has_tm_in_surf:
+            surf_overrides.update({
+                'LDAU': ".TRUE.",
+                'LDAUTYPE': 2,
+                'LDAUL': " ".join(ldaul),
+                'LDAUU': " ".join(ldauu),
+                'LDAUJ': " ".join(ldauj)
+            })
+        else:
+            to_disable.extend(['LDAU', 'LDAUTYPE', 'LDAUL', 'LDAUU', 'LDAUJ'])
+
+        print(f"\n  [+] [自旋与U对齐] 成功重构表面排布对应的 MAGMOM 与 Hubbard U 数组:")
+        print(f"      -> MAGMOM: {surf_overrides['MAGMOM']}")
+        if has_tm_in_surf:
+            print(f"      -> LDAUU : {surf_overrides['LDAUU']}")
+    else:
+        surf_overrides['ISPIN'] = 1
+        to_disable.extend(['MAGMOM', 'LDAU', 'LDAUTYPE', 'LDAUL', 'LDAUU', 'LDAUJ'])
+
+    smart_modify_incar(dest_incar, surf_overrides, to_disable=to_disable)
+
+    # 7. 复制集群调度作业脚本
+    if (base_dir / "vasp_slurm.sh").exists():
+        shutil.copy2(base_dir / "vasp_slurm.sh", target_dir / "vasp_slurm.sh")
+
+    print("\n" + "=" * 90)
+    print(f"[√] 🎉 表面模型弛豫环境构建完毕！执行路径: {target_dir.resolve()}/")
+    print("=" * 90)
+
+    slurm_script = target_dir / "vasp_slurm.sh"
+    if slurm_script.exists():
+        sub_choice = input("\n[?] 是否立即调用 sbatch 提交表面弛豫作业？ (y/n, 回车默认 y): ").strip().lower() or 'y'
+        if sub_choice == 'y':
+            res = subprocess.run(["sbatch", "vasp_slurm.sh"], cwd=target_dir, capture_output=True, text=True)
+            print(f"  🚀 集群提交响应: {res.stdout.strip()}\n")

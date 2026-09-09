@@ -12,11 +12,12 @@ def show_help():
 ********************************************************************************************************
 使用主入口命令: python ~/vasp/vaspflow/vaspflow.py <提示词/命令> [可选参数][cite: 18]
 
-【⚙ OPT 模块 - 结构优化与拓扑缺陷工作流】(模块化解耦架构: cell_opt / geo_opt / defect_opt)
+【【⚙ OPT 模块 - 结构优化与拓扑缺陷工作流】(模块化解耦架构: cell_opt / geo_opt / defect_opt / surf_opt)
  - python vaspflow.py cell [文件夹名]          : 全胞变胞完全优化 (ISIF=3，晶胞与原子全放开弛豫；支持原位或独立专属区)
  - python vaspflow.py geo [文件夹名]           : 固定单胞几何优化 (ISIF=2，固定晶格参数与体积，仅优化原子内部坐标)
- - python vaspflow.py cont [文件夹名]          : 无损接续计算 (提取 CONTCAR 转化为 POSCAR，继承 WAVECAR/CHGCAR 并配置 ISTART/ICHARG)[cite: 18]
- - python vaspflow.py defect [文件夹名]        : 空间群引导高通量点缺陷/掺杂矩阵引擎 (支持 Spglib 空间群反演、单/多元素等效点位自动分拆)[cite: 18]
+ - python vaspflow.py surf [文件夹名]          : 🚀 表面平板模型定向固定与弛豫 (自动检测真空层指向轴，支持厚度区间选择性固定，自适应对齐自旋与 Hubbard U，默认目录 surf)
+ - python vaspflow.py cont [文件夹名]          : 无损接续计算 (提取 CONTCAR 转化为 POSCAR，继承 WAVECAR/CHGCAR 并配置 ISTART/ICHARG)
+ - python vaspflow.py defect [文件夹名]        : 空间群引导高通量点缺陷/掺杂矩阵引擎 (支持 Spglib 空间群反演、单/多元素等效点位自动分拆)
  - python vaspflow.py sym [POSCAR名]           : 晶体对称性与 Wyckoff 位点深度解析 (流式反演点阵质心，输出占位对称性并支持抑制 SCF 震荡的定向造样)
 
 【🔥 MD 模块 - 分子动力学与热力学退火】(母版 INCAR 泛函/自洽参数无损继承，严格控制 NVT 动力学参数)

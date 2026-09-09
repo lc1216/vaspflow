@@ -31,12 +31,15 @@ def main():
     if cmd in ['help', '-h', '--help']:
         help.show_help()
 
-    # --- OPT 结构优化与接续计算 ---
+    # --- OPT 结构优化与表面弛豫 ---
     elif cmd in ['cell', 'i']:
         opt.run_cell_workflow(args)
 
     elif cmd == 'geo':
         opt.run_geo_workflow(args)
+
+    elif cmd in ['surf', 'surf_opt']:
+        opt.run_surf_opt_workflow(args)
 
     elif cmd in ['cont', 'restart']:
         cont.run_cont_workflow(args)
