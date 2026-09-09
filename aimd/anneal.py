@@ -7,7 +7,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
-from core import smart_modify_incar
+from core import smart_modify_incar, parse_poscar, setup_magmom_and_u, TM_DATA
 
 
 def parse_job_id(text):
@@ -31,8 +31,8 @@ def wait_slurm_jobs(job_records, log, interval=20):
         remaining = active
 
 
-def setup_aimd_incar(src_incar, dest_incar, tebeg, teend, nsw, potim):
-    """组装 AIMD NVT 系综控温 INCAR"""
+def setup_aimd_incar(src_incar, dest_incar, poscar_path, tebeg, teend, nsw, potim, mdalgo=2, nblock=1):
+    """完全继承 src_incar，仅覆盖和注入 AIMD 动力学参数"""
     if src_incar.exists():
         shutil.copy2(src_incar, dest_incar)
     else:
@@ -40,24 +40,53 @@ def setup_aimd_incar(src_incar, dest_incar, tebeg, teend, nsw, potim):
 
     overrides = {
         'IBRION': 0,
-        'MDALGO': 2,
-        'SMASS': 0,
+        'MDALGO': mdalgo,
         'ISIF': 2,
+        'ISYM': 0,
         'NSW': int(nsw),
         'POTIM': float(potim),
         'TEBEG': float(tebeg),
         'TEEND': float(teend),
+        'NWRITE': 0,
+        'NBLOCK': int(nblock),
         'LCHARG': ".FALSE.",
         'LWAVE': ".FALSE.",
-        'NBLOCK': 1,
         'KBLOCK': 1
     }
+
+    if mdalgo == 1:
+        overrides['ANDERSEN_PROB'] = 0.5
+    elif mdalgo == 2:
+        overrides['SMASS'] = 0
+
     to_disable = ['EDIFFG', 'SPRING', 'IMAGES', 'LCLIMB', 'ICHAIN', 'IOPT']
+
+    parent_has_spin = False
+    shared_u_dict = {el: data['u_default'] for el, data in TM_DATA.items()}
+    try:
+        with open(dest_incar, 'r', encoding='utf-8', errors='ignore') as f:
+            for line in f:
+                line_clean = line.split('#')[0].split('!')[0].strip()
+                if '=' in line_clean:
+                    k, v = map(str.strip, line_clean.split('=', 1))
+                    if k.upper() == 'ISPIN' and v == '2':
+                        parent_has_spin = True
+    except Exception:
+        pass
+
+    if poscar_path.exists() and parent_has_spin:
+        p_elements, p_counts, p_has_tm, _, p_only_metals = parse_poscar(poscar_path)
+        if not p_only_metals:
+            mag_str, ldaul, ldauu, ldauj = setup_magmom_and_u(p_elements, p_counts, p_has_tm, context_name="AIMD-Anneal", u_dict=shared_u_dict)
+            overrides['MAGMOM'] = mag_str
+            if p_has_tm:
+                overrides.update({'LDAU': ".TRUE.", 'LDAUTYPE': 2, 'LDAUL': ldaul, 'LDAUU': ldauu, 'LDAUJ': ldauj})
+
     smart_modify_incar(dest_incar, overrides, to_disable=to_disable)
 
 
 def concatenate_xdatcar(xdatcar_heat, xdatcar_cool, output_xdatcar):
-    """精准拼接升温与降温的 XDATCAR，消除中间重复的文件头信息"""
+    """拼接升温与降温的 XDATCAR，消除重复文件头"""
     if not xdatcar_heat.exists() or not xdatcar_cool.exists():
         return False
 
@@ -81,7 +110,7 @@ def concatenate_xdatcar(xdatcar_heat, xdatcar_cool, output_xdatcar):
 
 
 def extract_thermo_data(oszicar_heat, oszicar_cool, potim_heat, potim_cool, output_file):
-    """从 OSZICAR 中流式提取离子步的温度与能量数据并按时间对齐"""
+    """从 OSZICAR 流式提取温度与能量数据"""
     records = []
     current_time_ps = 0.0
 
@@ -116,7 +145,7 @@ def extract_thermo_data(oszicar_heat, oszicar_cool, potim_heat, potim_cool, outp
 
 
 def _daemon_aimd_anneal_loop(anneal_dir, heat_jid, cool_params, log_file):
-    """后台守护进程体"""
+    """后台退火淬火守护进程体"""
     with open(log_file, "a", encoding="utf-8") as log:
         log.write(f"\n{'=' * 80}\n")
         log.write(f"⏱️  [VASPFLOW 退火守护进程已激活] PID: {os.getpid()}\n")
@@ -151,8 +180,20 @@ def _daemon_aimd_anneal_loop(anneal_dir, heat_jid, cool_params, log_file):
         t_cool = cool_params['t_cool']
         nsw_cool = cool_params['nsw_cool']
         potim_cool = cool_params['potim_cool']
+        mdalgo_val = cool_params['mdalgo_val']
+        nblock_val = cool_params['nblock_val']
 
-        setup_aimd_incar(heat_dir / "INCAR", cool_dir / "INCAR", t_heat, t_cool, nsw_cool, potim_cool)
+        setup_aimd_incar(
+            src_incar=heat_dir / "INCAR",
+            dest_incar=cool_dir / "INCAR",
+            poscar_path=cool_dir / "POSCAR",
+            tebeg=t_heat,
+            teend=t_cool,
+            nsw=nsw_cool,
+            potim=potim_cool,
+            mdalgo=mdalgo_val,
+            nblock=nblock_val
+        )
 
         res = subprocess.run(["sbatch", "vasp_slurm.sh"], cwd=cool_dir, capture_output=True, text=True)
         cool_jid = parse_job_id(res.stdout)
@@ -190,7 +231,7 @@ def _daemon_aimd_anneal_loop(anneal_dir, heat_jid, cool_params, log_file):
 
 
 def run_anneal_workflow(args=None):
-    """🚀 VASPFLOW 升温熔融-降温退火全自动流水线"""
+    """VASPFLOW 升温熔融-降温退火全自动流水线"""
     root_dir = Path(".").resolve()
     target_name = args[0] if (args and len(args) > 0) else "anneal"
     anneal_dir = root_dir / target_name
@@ -209,37 +250,54 @@ def run_anneal_workflow(args=None):
     print(f"  [+] 成功锚定初始构型母版: {src_poscar.name}")
 
     print("\n" + "-" * 70)
-    print("  ⚙️  [阶段一：升温熔融参数控制台 (Heat Stage)]")
+    print(" 🕹️  退火动力学专属参数配置 (其余电子结构标签完全从母版 INCAR 继承)")
+    print("-" * 70)
+    print("  ⚙️  [阶段一：升温熔融参数 (Heat Stage)]")
     t_start = float(input("  [?] 1. 升温起始温度 T_start (单位 K, 默认 300.0): ").strip() or 300.0)
     t_heat = float(input("  [?] 2. 升温目标最高温度 T_heat (单位 K, 默认 1200.0): ").strip() or 1200.0)
     time_heat_ps = float(input("  [?] 3. 升温及维持总时间 (单位 ps, 默认 10.0): ").strip() or 10.0)
-    potim_heat = float(input("  [?] 4. 升温离子时间步长 POTIM (单位 fs, 默认 1.0): ").strip() or 1.0)
+    potim_heat = float(input("  [?] 4. 升温时间步长 POTIM (单位 fs, 默认 1.0): ").strip() or 1.0)
     nsw_heat = int(round(time_heat_ps * 1000.0 / potim_heat))
-    print(f"      -> 自动折算升温步数: NSW = {nsw_heat} 步 (总历时 {time_heat_ps:.2f} ps)")
+    print(f"      -> 自动折算升温步数: NSW = {nsw_heat} 步")
 
-    print("\n" + "-" * 70)
-    print("  ⚙️  [阶段二：降温退火参数控制台 (Cool Stage)]")
-    t_cool = float(input("  [?] 1. 降温退火终点温度 T_cool (单位 K, 默认 300.0): ").strip() or 300.0)
-    time_cool_ps = float(input("  [?] 2. 降温退火及弛豫总时间 (单位 ps, 默认 15.0): ").strip() or 15.0)
-    potim_cool = float(input("  [?] 3. 降温离子时间步长 POTIM (单位 fs, 默认 1.0): ").strip() or 1.0)
+    print("\n  ⚙️  [阶段二：降温退火参数 (Cool Stage)]")
+    t_cool = float(input("  [?] 1. 降温终点温度 T_cool (单位 K, 默认 300.0): ").strip() or 300.0)
+    time_cool_ps = float(input("  [?] 2. 降温及弛豫总时间 (单位 ps, 默认 15.0): ").strip() or 15.0)
+    potim_cool = float(input("  [?] 3. 降温时间步长 POTIM (单位 fs, 默认 1.0): ").strip() or 1.0)
     nsw_cool = int(round(time_cool_ps * 1000.0 / potim_cool))
-    print(f"      -> 自动折算降温步数: NSW = {nsw_cool} 步 (总历时 {time_cool_ps:.2f} ps)")
+    print(f"      -> 自动折算降温步数: NSW = {nsw_cool} 步")
+
+    print("\n  ⚙️  [公共控温器与轨迹写盘控制]")
+    print("   [1] Andersen 控温器 | [2] Nosé-Hoover (推荐) | [3] Langevin 控温器")
+    mdalgo_raw = input("  [?] 请选择动力学控温算法 (1/2/3, 默认 2): ").strip()
+    mdalgo_val = int(mdalgo_raw) if mdalgo_raw in ['1', '2', '3'] else 2
+
+    nblock_raw = input("  [?] 轨迹写入频率 NBLOCK (回车默认 1, 长跑建议 10): ").strip()
+    nblock_val = int(nblock_raw) if nblock_raw.isdigit() else 1
     print("-" * 70)
 
     heat_dir = anneal_dir / "heat"
     heat_dir.mkdir(exist_ok=True)
     shutil.copy2(src_poscar, heat_dir / "POSCAR")
 
-    for f in ["POTCAR", "vasp_slurm.sh"]:
+    for f in ["vasp_slurm.sh"]:
         if (root_dir / f).exists():
             shutil.copy2(root_dir / f, heat_dir / f)
 
-    if (root_dir / "KPOINTS").exists():
-        shutil.copy2(root_dir / "KPOINTS", heat_dir / "KPOINTS")
-    else:
-        subprocess.run(['vaspkit'], cwd=heat_dir, input="102\n1\n1 1 1\n", text=True, capture_output=True)
+    subprocess.run(['vaspkit'], cwd=heat_dir, input="103\n", text=True, capture_output=True)
+    subprocess.run(['vaspkit'], cwd=heat_dir, input="102\n1\n1 1 1\n", text=True, capture_output=True)
 
-    setup_aimd_incar(root_dir / "INCAR", heat_dir / "INCAR", t_start, t_heat, nsw_heat, potim_heat)
+    setup_aimd_incar(
+        src_incar=root_dir / "INCAR",
+        dest_incar=heat_dir / "INCAR",
+        poscar_path=heat_dir / "POSCAR",
+        tebeg=t_start,
+        teend=t_heat,
+        nsw=nsw_heat,
+        potim=potim_heat,
+        mdalgo=mdalgo_val,
+        nblock=nblock_val
+    )
 
     slurm_script = heat_dir / "vasp_slurm.sh"
     if not slurm_script.exists():
@@ -260,7 +318,9 @@ def run_anneal_workflow(args=None):
         't_cool': t_cool,
         'nsw_cool': nsw_cool,
         'potim_cool': potim_cool,
-        'potim_heat': potim_heat
+        'potim_heat': potim_heat,
+        'mdalgo_val': mdalgo_val,
+        'nblock_val': nblock_val
     }
 
     with open(log_file, "w", encoding="utf-8") as log:

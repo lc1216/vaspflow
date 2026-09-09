@@ -13,11 +13,11 @@ try:
 except ImportError:
     ASE_AVAILABLE = False
 
-from core import smart_modify_incar, parse_poscar
+from core import smart_modify_incar, parse_poscar, setup_magmom_and_u, TM_DATA
 
 
 def run_aimd_workflow(args=None):
-    """🚀 VASPFLOW AIMD: 动力学前置特定原子精准剥离与高级运行矩阵控制台"""
+    """VASPFLOW AIMD: 动力学前置特定原子精准剥离与高级运行矩阵控制台"""
     print("\n" + "=" * 90)
     print(" 🧭 VASPFLOW AIMD: 动力学前置特定原子精准剥离与高级运行矩阵控制台")
     print("=" * 90)
@@ -42,7 +42,6 @@ def run_aimd_workflow(args=None):
     unique_elements = sorted(list(set(chemical_symbols)))
     print(f"当前超胞包含的可用元素列表: {', '.join(unique_elements)}")
 
-    # 1. 晶格原子剔除/剥离控制 (支持跳过以保留完整原胞)
     tp.mkdir(parents=True, exist_ok=True)
     strip_choice = input("\n[?] 是否需要剥离/剔除特定原子以构建缺陷动力学初态？ (y/n, 回车默认 n 直接保留完整体系): ").strip().lower() or 'n'
 
@@ -85,9 +84,8 @@ def run_aimd_workflow(args=None):
         print("  [√] 跳过原子剥离，继承完整母版构型。")
         shutil.copy2(src_structure, tp / "POSCAR")
 
-    # 2. 动力学参数交互配置
     print("\n" + "-" * 90)
-    print(" 🕹️  AIMD 运行环境矩阵配置中心")
+    print(" 🕹️  AIMD 专属运行与控温参数设定 (其余电子自洽与泛函参数完全从母版 INCAR 继承)")
     print("-" * 90)
 
     temp_raw = input("  [?] 输入模拟温度区间 [起始, 结束] (例如 [300, 600] 或 300 600, 回车默认 [300, 300]): ").strip()
@@ -106,78 +104,86 @@ def run_aimd_workflow(args=None):
     nsw_val = int(nsw_raw) if nsw_raw else 1000
 
     print("\n  =================== 📊 离子步几何轨迹写入频率 (NBLOCK) ===================")
-    print("   建议：长跑模拟输入 10 或 20，可显著降低 XDATCAR 磁盘写盘频率。")
-    nblock_raw = input("  [?] 请输入每隔多少个离子步写入一次轨迹 (回车默认 1): ").strip()
+    nblock_raw = input("  [?] 请输入每隔多少个离子步写入一次轨迹 (回车默认 1, 长跑建议 10): ").strip()
     nblock_val = int(nblock_raw) if nblock_raw.isdigit() else 1
 
     print("\n  ===================== 🧬 控温算法矩阵 (MDALGO) =====================")
-    print("   [1] Andersen 控温器 : 借由随机碰撞洗牌速度，前期升温/速度初始化极其强悍稳定。")
-    print("   [2] Nosé-Hoover     : 扩展拉格朗日量，物理波动真实，常规平衡态 NVT 推荐方案。")
-    print("   [3] Langevin 控温器 : 随机力与粘滞阻尼，适合非平衡相变与高温扩散体系。")
+    print("   [1] Andersen 控温器 : 随机碰撞洗牌速度，前期升温稳定。")
+    print("   [2] Nosé-Hoover     : 扩展拉格朗日量，物理波动真实，标准 NVT 首选。")
+    print("   [3] Langevin 控温器 : 粘滞阻尼与随机力，适合液相与非平衡输运。")
     mdalgo_raw = input("  [?] 请选择动力学控温算法序号 (1/2/3, 回车默认 2): ").strip()
     mdalgo_val = int(mdalgo_raw) if mdalgo_raw in ['1', '2', '3'] else 2
 
-    print("\n  =================== 💾 OUTCAR 文本写入频率控制 (NWRITE) ===================")
-    print("   [0] 极简输出 : 仅在 OUTCAR 记录首尾，防范大系统长跑 I/O 阻塞死锁 (强烈推荐)。")
-    print("   [1] 简明输出 : 每一离子步的位置、速度、受力写入 OUTCAR。")
-    print("   [2] 详细输出 : 输出电子自洽每一步细节，文件体积暴涨，不推荐长跑。")
-    nwrite_raw = input("  [?] 请选择写入频率序号 (0/1/2, 回车默认 0): ").strip()
-    nwrite_val = int(nwrite_raw) if nwrite_raw in ['0', '1', '2'] else 0
-    print("-" * 90)
+    if (base_dir / "vasp_slurm.sh").exists():
+        shutil.copy2(base_dir / "vasp_slurm.sh", tp / "vasp_slurm.sh")
 
-    # 3. 基础文件分发与对齐
-    for f in ["INCAR", "vasp_slurm.sh"]:
-        if (base_dir / f).exists():
-            shutil.copy2(base_dir / f, tp / f)
-
-    # 重新装配 POTCAR (防范剥离导致元素缺失时的位点错位)
     print(f"  [*] 正在 [./{target_folder}] 子目录下调用 vaspkit (103) 生成匹配 POTCAR...")
     subprocess.run(['vaspkit'], cwd=tp, input="103\n", text=True, capture_output=True)
 
-    # 重构 KPOINTS (AIMD 默认采用 Gamma 单点以防拖死算力)
     print(f"  [*] 正在 [./{target_folder}] 子目录下配置 Gamma 单点 KPOINTS (1 1 1)...")
     subprocess.run(['vaspkit'], cwd=tp, input="102\n1\n1 1 1\n", text=True, capture_output=True)
 
-    # 4. INCAR 精密重写 (注入严格 NVT 动力学规范)
-    incar_path = tp / "INCAR"
-    if not incar_path.exists():
-        incar_path.touch()
+    parent_incar = base_dir / "INCAR"
+    dest_incar = tp / "INCAR"
+    if parent_incar.exists():
+        shutil.copy2(parent_incar, dest_incar)
+    else:
+        dest_incar.touch()
 
-    overrides = {
-        'IBRION': 0,           # 分子动力学核心开关
+    parent_has_spin = False
+    shared_u_dict = {el: data['u_default'] for el, data in TM_DATA.items()}
+    if parent_incar.exists():
+        try:
+            with open(parent_incar, 'r', encoding='utf-8', errors='ignore') as f:
+                for line in f:
+                    line_clean = line.split('#')[0].split('!')[0].strip()
+                    if '=' in line_clean:
+                        k, v = map(str.strip, line_clean.split('=', 1))
+                        if k.upper() == 'ISPIN' and v == '2':
+                            parent_has_spin = True
+        except Exception:
+            pass
+
+    aimd_overrides = {
+        'IBRION': 0,
         'NSW': nsw_val,
         'POTIM': potim_val,
         'TEBEG': tebeg_val,
         'TEEND': teend_val,
         'MDALGO': mdalgo_val,
-        'NWRITE': nwrite_val,
+        'NWRITE': 0,
         'NBLOCK': nblock_val,
-        'ISIF': 2,             # 恒容 NVT 动力学标准 (固定体积与形状)
-        'ISYM': 0,             # 关闭对称性以允许完全自由热振动
-        'LCHARG': ".FALSE.",   # 关闭 CHGCAR 写盘 (防爆磁盘)
-        'LWAVE': ".FALSE.",    # 关闭 WAVECAR 写盘 (防爆磁盘)
+        'ISIF': 2,
+        'ISYM': 0,
+        'LCHARG': ".FALSE.",
+        'LWAVE': ".FALSE.",
         'KBLOCK': 1
     }
 
     if mdalgo_val == 1:
-        overrides['ANDERSEN_PROB'] = 0.5
+        aimd_overrides['ANDERSEN_PROB'] = 0.5
     elif mdalgo_val == 2:
-        overrides['SMASS'] = 0
+        aimd_overrides['SMASS'] = 0
     elif mdalgo_val == 3:
         mutated_unique = sorted(list(set(mutated_atoms.get_chemical_symbols())))
-        overrides['LANGEVIN_GAMMA'] = " ".join(["10.0"] * len(mutated_unique))
+        aimd_overrides['LANGEVIN_GAMMA'] = " ".join(["10.0"] * len(mutated_unique))
 
     to_disable = ['EDIFFG', 'SPRING', 'IMAGES', 'LCLIMB', 'ICHAIN', 'IOPT']
-    smart_modify_incar(incar_path, overrides, to_disable=to_disable)
 
-    print(f"  [√] 动力学参数成功写入 INCAR！")
-    print(f"      👉 已配置: [ISIF=2], [MDALGO={mdalgo_val}], [POTIM={potim_val}fs], [NSW={nsw_val}], [NBLOCK={nblock_val}], [NWRITE={nwrite_val}], [TEBEG={tebeg_val}K], [TEEND={teend_val}K]")
+    p_elements, p_counts, p_has_tm, _, p_only_metals = parse_poscar(tp / "POSCAR")
+    if parent_has_spin and not p_only_metals:
+        mag_str, ldaul, ldauu, ldauj = setup_magmom_and_u(p_elements, p_counts, p_has_tm, context_name="AIMD-Run", u_dict=shared_u_dict)
+        aimd_overrides['MAGMOM'] = mag_str
+        if p_has_tm:
+            aimd_overrides.update({'LDAU': ".TRUE.", 'LDAUTYPE': 2, 'LDAUL': ldaul, 'LDAUU': ldauu, 'LDAUJ': ldauj})
+
+    smart_modify_incar(dest_incar, aimd_overrides, to_disable=to_disable)
+    print(f"  [√] 母版 INCAR 静态参数继承完毕，AIMD 控制参数注入成功！")
 
     print("\n" + "=" * 90)
     print(f"[√] 🎉 AIMD 动力学环境构筑完毕！目标区域: ./{target_folder}/")
     print("=" * 90)
 
-    # 5. 交互式提交任务
     slurm_script = tp / "vasp_slurm.sh"
     if slurm_script.exists():
         sub_choice = input("[?] 是否立即调用 sbatch 提交该作业？ (y/n, 回车默认 y): ").strip().lower() or 'y'

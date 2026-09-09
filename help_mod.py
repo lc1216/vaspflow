@@ -20,18 +20,19 @@ def show_help():
  - python vaspflow.py sym [POSCAR名]           : 晶体对称性与 Wyckoff 位点深度解析 (流式加载点阵质心，跨元素群拆解输出高精点群占位对称性大表。)
 
 【🔥 MD 模块 - 分子动力学与热力学退火】
- - python vaspflow.py aimd [文件夹名]          : 常规定温动力学运行控制台 (支持特定原子交互式剥离、NVT 系综控温与时间步长自动折算)
- - python vaspflow.py anneal [文件夹名]        : 🚀 AIMD 升温熔融-降温退火全自动控温流水线 (后台静默双阶段自动衔接，生成连续 XDATCAR_anneal 与 AIMD_THERMO.dat)
+ - python vaspflow.py aimd [文件夹名]          : 常规动力学运行控制台 (支持特定原子交互式剥离，严格继承母版电子结构，仅配置 NVT 控温与时间步长)
+ - python vaspflow.py aimd gradient [目录名]   : 可复现随机接续梯度脱出高通量构建中心 (指定元素、步长与 Seed 严格递进缺损，继承母版 INCAR，统一下发动力学参数)
+ - python vaspflow.py anneal [文件夹名]        : 升温熔融-降温退火全自动控温流水线 (后台静默双阶段自动衔接，生成连续 XDATCAR_anneal 与 AIMD_THERMO.dat)
 
 【🔋 VOLT 模块 - 开路电压与脱嵌平台分析】
  - python vaspflow.py voltage [文件夹名]       : 自动化生成脱嵌中间相矩阵 (支持 ISIF=2 固定单胞内部弛豫与 ISIF=3 变胞优化)
  - python vaspflow.py voltage calc [文件夹名]  : 自动流式提取各中间态 TOTEN 能量，求解相邻台阶与全脱嵌理论开路电压大表
 
 【🧭 NEB 模块 - 过渡态橡皮筋能带寻径】
- - python vaspflow.py neb                      : 🚀 NEB 全自动一键流水线 (串联 neb1 与 neb2，后台静默守护，收敛后自动在同级生成 NEB_REPORT.txt 及 POSCAR_traj)
+ - python vaspflow.py neb                      : NEB 全自动一键流水线 (串联 neb1 与 neb2，后台静默守护，收敛后自动在同级生成 NEB_REPORT.txt 及 POSCAR_traj)
  - python vaspflow.py neb1                     : 智能缺陷初末态切片衍生 (单步交互缺陷位点剥离)
  - python vaspflow.py neb2 [文件夹名]           : 跨周期智能路径插值与算力对齐 (单步路径生成)
- - python vaspflow.py neb3                     : 过渡态链式无损续算空间构建 
+ - python vaspflow.py neb3                     : 过渡态链式无损续算空间构建
 
 【📊 CONV 模块 - 多维数据矩阵监控中心】
  - python vaspflow.py neb_energy [n]           : 势垒收敛大表与滚动统计面板 (自适应扫描子节点 stdout/vasp.log，流式提取真离子步能量，可选滑动步长 n，默认 15)

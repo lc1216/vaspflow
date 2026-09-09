@@ -46,9 +46,12 @@ def main():
         import sym
         sym.run_sym_workflow(args)
 
-    # --- AIMD 常规动力学与升温退火工作流 (完全解耦) ---
+    # --- AIMD 常规动力学、退火淬火与梯度脱出 ---
     elif cmd == 'aimd':
-        aimd.run_aimd_workflow(args)
+        if len(args) > 0 and args[0].lower() in ['grad', 'gradient']:
+            aimd.run_aimd_gradient_workflow(args[1:])
+        else:
+            aimd.run_aimd_workflow(args)
 
     elif cmd == 'anneal':
         aimd.run_anneal_workflow(args)
