@@ -1,0 +1,62 @@
+# -*- coding: utf-8 -*-
+import shutil
+from pathlib import Path
+from core import get_fft_grid_from_outcar, smart_modify_incar
+from .common import apply_vaspkit_kpoints
+
+
+def run_geo_workflow(args=None):
+    base_dir = Path(".")
+    target_folder = args[0] if (args and len(args) > 0) else "geo"
+    target_dir = base_dir / target_folder
+
+    print("\n" + "=" * 80)
+    print(f" ⚙️  VASPFLOW 固定单胞几何优化工作流 -> [ 目标执行区: ./{target_dir.name}/ ]")
+    print("=" * 80)
+
+    src_structure = base_dir / "CONTCAR" if (base_dir / "CONTCAR").exists() and (base_dir / "CONTCAR").stat().st_size > 0 else base_dir / "POSCAR"
+    if not src_structure.exists() or src_structure.stat().st_size == 0:
+        print("[-] VASPFLOW 错误: 当前目录下未检测到任何有效的 POSCAR 或 CONTCAR 引导结构！")
+        return
+
+    print("-" * 80)
+    print(" 🕹️  VASPFLOW GEO 收敛参数交互向导面板 (直接敲击回车应用默认值)")
+    print("-" * 80)
+    user_algo = input("  -> 输入电子步电子优化器 ALGO (Normal/Fast/VeryFast, 默认 Normal): ").strip() or "Normal"
+    user_nelm = input("  -> 输入最大电子步 SCF 迭代步数 NELM (默认 200): ").strip() or "200"
+    user_nsw = input("  -> 输入最大离子步弛豫步数 NSW (GEO 阶段默认稍微偏高: 500): ").strip() or "500"
+    user_ediff = input("  -> 输入电子步能量收敛阈值 EDIFF (默认 1E-05): ").strip() or "1E-05"
+    user_ediffg = input("  -> 输入离子步力学收敛阈值 EDIFFG (负值代表力, 默认 -3E-02): ").strip() or "-3E-02"
+    user_isym = input("  -> 输入对称性控制开关 ISYM (GEO 阶段默认保留高对称加速: 2): ").strip() or "2"
+    user_lreal = input("  -> 输入真实空间投影算符 LREAL (Auto/.FALSE./.TRUE., 默认 Auto): ").strip() or "Auto"
+    user_kspace = input("  -> 输入 Gamma 方案下的 K-Spacing 步长 (键入 0 代表锁定单 Gamma 点 1x1x1, 默认 0): ").strip() or "0"
+    print("-" * 80)
+
+    target_dir.mkdir(exist_ok=True)
+    shutil.copy2(src_structure, target_dir / "POSCAR")
+    print(f"  [√] 结构资产平移交割完毕: ./{target_dir.name}/POSCAR")
+
+    for f in ["POTCAR", "INCAR", "vasp_slurm.sh"]:
+        if (base_dir / f).exists():
+            shutil.copy2(base_dir / f, target_dir / f)
+
+    apply_vaspkit_kpoints(target_dir, user_kspace)
+    grid = get_fft_grid_from_outcar(".")
+
+    overrides = {
+        'IBRION': 2,
+        'ISIF': 2,
+        'ALGO': user_algo,
+        'NELM': int(user_nelm),
+        'NSW': int(user_nsw),
+        'EDIFF': user_ediff,
+        'EDIFFG': user_ediffg,
+        'ISYM': int(user_isym),
+        'LREAL': user_lreal
+    }
+    if grid:
+        overrides.update(grid)
+        print(f"  [√] [FFT格点互锁成功] 成功锁定并缝合了母版的三维精细空间网格尺寸: {grid}")
+
+    smart_modify_incar(target_dir / "INCAR", overrides, to_disable=[])
+    print("=" * 80 + "\n[√] 🎉 固定单胞几何结构弛豫环境组装大功告成！\n")

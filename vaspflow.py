@@ -6,47 +6,48 @@ try:
     import neb
     import conv
     import esc
-    import help_mod
+    import help
     import cont
     import voltage
     import aimd
+    import sym
 except ImportError as e:
     print(f"[-] VASPFLOW 核心初始化失败: 缺失必要的子模块变体 ({e})")
     print("    👉 请检查 ~/vasp/vaspflow/ 路径下的脚本是否完整。")
     sys.exit(1)
 
+
 def main():
-    if len(sys.argv) < 2: 
-        help_mod.show_help()
+    if len(sys.argv) < 2:
+        help.show_help()
         sys.exit(0)
-        
+
     cmd = sys.argv[1].lower()
     args = sys.argv[2:]
-    
+
     # =====================================================================
     # 🎛️ 中央动态多路调度总线
     # =====================================================================
     if cmd in ['help', '-h', '--help']:
-        help_mod.show_help()
-        
-    # --- OPT 结构优化与修复 ---
+        help.show_help()
+
+    # --- OPT 结构优化与接续计算 ---
     elif cmd in ['cell', 'i']:
         opt.run_cell_workflow(args)
-        
+
     elif cmd == 'geo':
-        opt.run_geo_workflow()
-        
+        opt.run_geo_workflow(args)
+
     elif cmd in ['cont', 'restart']:
         cont.run_cont_workflow(args)
-        
+
     elif cmd == 'defect':
         opt.run_defect_workflow(args)
-        
+
     elif cmd == 'sym':
-        import sym
         sym.run_sym_workflow(args)
 
-    # --- AIMD 常规动力学、退火淬火、梯度脱出与神经网络力场矩阵 ---
+    # --- AIMD 常规动力学、退火淬火、梯度脱出与神经网络力场采样 ---
     elif cmd == 'aimd':
         if len(args) > 0 and args[0].lower() in ['dp', 'nn', 'dp_gen']:
             aimd.run_dp_gen_workflow(args[1:])
@@ -65,8 +66,8 @@ def main():
         else:
             prep_args = args[1:] if (len(args) > 0 and args[0].lower() == 'prep') else args
             voltage.run_voltage_prep(prep_args)
- 
-    # --- NEB 过渡态寻径模块 ---
+
+    # --- NEB 过渡态寻径与多段势垒链 ---
     elif cmd == 'neb':
         if len(args) > 0 and args[0].lower() in ['multi', 'chain']:
             neb.run_multi_neb_workflow(args[1:])
@@ -75,10 +76,10 @@ def main():
 
     elif cmd == 'neb1':
         neb.run_neb1_workflow(args)
-        
+
     elif cmd == 'neb2':
         neb.run_neb2_workflow(args)
-        
+
     elif cmd == 'neb3':
         neb.run_neb3_workflow(args)
 
@@ -101,19 +102,19 @@ def main():
 
     elif cmd == 'chgspin':
         esc.run_chgspin()
-        
+
     elif cmd == 'mag':
         esc.run_mag_workflow(args)
 
     elif cmd == 'cdd':
         esc.run_cdd_workflow(args)
-        
+
     elif cmd in ['elf', 'dos']:
         esc.run_post_workflow(cmd, args)
-        
+
     elif cmd == 'cohp':
         esc.run_cohp_workflow(args)
-        
+
     elif cmd == 'parchg':
         if len(args) > 0 and args[0].lower() == 'batch':
             esc.run_batch_parchg_workflow()
@@ -122,11 +123,12 @@ def main():
             sys.exit(1)
         else:
             esc.run_post_workflow(cmd, args)
-        
-    else: 
+
+    else:
         print(f"[-] VASPFLOW 路由错误: 未能识别的计算行为指令 '{cmd}'！")
-        help_mod.show_help()
+        help.show_help()
         sys.exit(1)
+
 
 if __name__ == "__main__":
     main()
