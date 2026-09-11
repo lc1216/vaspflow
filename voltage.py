@@ -85,7 +85,7 @@ def deploy_voltage_subcalc(target_dir, base_dir, spin_choice, isif_mode, user_in
 
 
 def run_voltage_prep(args):
-    """🚀 VASPFLOW VOLTAGE PREP: 自动化组装多阶梯脱嵌离子结构矩阵"""
+    """🚀 VASPFLOW VOLTAGE PREP: 自动化组装多阶梯脱嵌离子结构矩阵并自动提交"""
     base_dir = Path(".")
     target_folder = args[0] if len(args) > 0 else "voltage_curve"
     master_path = base_dir / target_folder
@@ -125,44 +125,61 @@ def run_voltage_prep(args):
     isif_mode = 2 if mode_choice == "1" else 3
 
     print("\n3. 结构脱嵌梯度模式:")
-    print("  [1] 逐个离子链式递减剥离 (例如 Na4 -> Na3 -> Na2 -> Na1 -> Na0)")
-    print("  [2] 仅计算完全脱嵌初末态两端 (例如 Na4 -> Na0，直接算理论极限容量均值)")
+    print("  [1] 自定义梯度步长逐级剥离 (例如设为 1 则逐个扣去，设为 4 则每次扣去 4 个)")
+    print("  [2] 仅计算完全脱嵌初末态两端 (例如从满嵌直接扣至 0)")
     grad_choice = input("  请输入选项序号 (默认 1): ").strip() or "1"
+
+    if grad_choice == "1":
+        while True:
+            step_in = input(f"  [?] 请输入每次扣除离子的步长 Step (整数 1 ~ {total_ions}, 回车默认 1): ").strip() or "1"
+            if step_in.isdigit() and int(step_in) > 0:
+                ion_step = int(step_in)
+                break
+            print("  [-] 请输入合法的正整数步长！")
+
+        remaining_counts = list(range(total_ions, -1, -ion_step))
+        # 确保末态 0 (完全脱嵌相) 始终被包含在计算链条中
+        if remaining_counts[-1] != 0:
+            remaining_counts.append(0)
+    else:
+        remaining_counts = [total_ions, 0]
+
+    chain_repr = " -> ".join([f"{target_ion}{c}" for c in remaining_counts])
+    print(f"  [√] 脱嵌状态链已生成: 【 {chain_repr} 】")
 
     spin_choice = input("\n[?] 是否开启自旋极化与 DFT+U 计算? (y/n, 默认 y): ").strip().lower() or 'y'
 
-    # 反演并继承母版参数
+    # 反演并继承母版参数 (精准继承 ALGO 与 LDAUU)
     k_space_val = get_kspacing_from_kpoints("KPOINTS") or "0.04"
-    user_inputs = {
-        'algo': "Normal", 'nelm': "200", 'nsw': "500", 'ediff': "1E-05",
-        'ediffg': "-3E-02", 'isym': "0", 'lreal': "Auto", 'kspace': k_space_val
-    }
-    
+    inherited_algo = "Normal"
     parent_ldauu_vals = None
+
     if (base_dir / "INCAR").exists():
         try:
             with open(base_dir / "INCAR", 'r', encoding='utf-8', errors='ignore') as inf:
-                ilines = inf.readlines()
-            for iline in ilines:
-                iline_clean = iline.replace('\xa0', ' ').split('#')[0].split('!')[0].strip()
-                if '=' in iline_clean:
-                    k, v = map(str.strip, iline_clean.split('=', 1))
-                    if k.upper() == 'LDAUU':
-                        parent_ldauu_vals = v.split()
-                        break
-        except Exception: pass
+                for iline in inf:
+                    iline_clean = iline.replace('\xa0', ' ').split('#')[0].split('!')[0].strip()
+                    if '=' in iline_clean:
+                        k, v = map(str.strip, iline_clean.split('=', 1))
+                        if k.upper() == 'ALGO':
+                            inherited_algo = v
+                        elif k.upper() == 'LDAUU':
+                            parent_ldauu_vals = v.split()
+        except Exception:
+            pass
+
+    print(f"  [+] 成功从母版 INCAR 继承电子步算法: ALGO = {inherited_algo}")
+
+    user_inputs = {
+        'algo': inherited_algo, 'nelm': "200", 'nsw': "500", 'ediff': "1E-05",
+        'ediffg': "-3E-02", 'isym': "0", 'lreal': "Auto", 'kspace': k_space_val
+    }
 
     master_path.mkdir(parents=True, exist_ok=True)
-
-    # 确定要生成的中间态原子数列表
-    if grad_choice == "1":
-        remaining_counts = list(range(total_ions, -1, -1)) # [N, N-1, ..., 0]
-    else:
-        remaining_counts = [total_ions, 0] # 仅完全嵌态与完全脱态
+    deployed_dirs = []
 
     print(f"\n>>> 正在向总工作域 ./{target_folder}/ 派发各脱嵌中间相计算子目录...")
 
-    # 首先部署完全嵌态母体 (N 个离子)
     for rem in remaining_counts:
         sub_folder_name = f"{target_ion}{rem}"
         sub_dir = master_path / sub_folder_name
@@ -179,15 +196,33 @@ def run_voltage_prep(args):
         
         # 复制基础配置文件
         for f in ["INCAR", "vasp_slurm.sh"]:
-            if (base_dir / f).exists(): shutil.copy2(base_dir / f, sub_dir / f)
+            if (base_dir / f).exists():
+                shutil.copy2(base_dir / f, sub_dir / f)
 
         deploy_voltage_subcalc(sub_dir, base_dir, spin_choice, isif_mode, user_inputs, parent_ldauu_vals)
+        deployed_dirs.append(sub_dir)
         print(f"  [√] 脱嵌态子环境部署就绪: ./{target_folder}/{sub_folder_name}/ ({target_ion} 数量: {rem}/{total_ions})")
 
     print("\n" + "="*90)
-    print(f"[√] 🎉 平台计算中间态阵列部署大功告成！全量相目录均保存在: ./{target_folder}/")
-    print(f"    👉 请进入各子目录或使用集群批处理脚本提交作业:")
-    print(f"       cd {master_path.resolve()} && for d in {target_ion}*; do (cd $d && sbatch vasp_slurm.sh); done")
+    print(f"[*] 正在自动向集群作业系统并行派发各脱嵌态任务...")
+    print("="*90)
+
+    submitted_jobs = []
+    for d in deployed_dirs:
+        slurm_sh = d / "vasp_slurm.sh"
+        if slurm_sh.exists():
+            res = subprocess.run(["sbatch", "vasp_slurm.sh"], cwd=d, capture_output=True, text=True)
+            res_str = res.stdout.strip()
+            submitted_jobs.append((d.name, res_str))
+            print(f"  🚀 任务已自动提交: [{d.name}] -> {res_str}")
+        else:
+            print(f"  [-] 警告: {d.name} 缺失 vasp_slurm.sh，跳过自动提交。")
+
+    print("\n" + "="*90)
+    print(f"[√] 🎉 全量脱嵌相矩阵已自动部署并成功提交计算！共计: {len(submitted_jobs)} 个任务")
+    print(f"    • 计算总工作域: {master_path.resolve()}/")
+    print(f"    • 待所有相计算收敛后，直接运行电压后处理即可提取曲线大表:")
+    print(f"      python vaspflow.py voltage_calc {target_folder}")
     print("="*90 + "\n")
 
 
@@ -217,16 +252,15 @@ def run_voltage_calc(args):
         print(f"[-] 错误: 在 ./{target_folder}/ 下未检索到合规的脱嵌相文件夹序列 (如 Na4, Na3...)！")
         return
 
-    # 依照离子数量降序排列: 例如 Na4 -> Na3 -> Na2 -> Na1 -> Na0
+    # 依照离子数量降序排列: 例如 Na16 -> Na12 -> Na8 -> Na4 -> Na0
     sub_dirs.sort(key=lambda x: x[0], reverse=True)
     working_ion = sub_dirs[0][1]
 
     print(f"[*] 成功检出 {len(sub_dirs)} 个计算相目录，工作离子: 【{working_ion}】")
     
-    # 交互输入金属单质参考能量
     default_chem_pot = {
-        'Na': -1.31,  # VASP PBE 标准 Na 体相每原子能量参考值
-        'Li': -1.90,  # VASP PBE 标准 Li 体相每原子能量参考值
+        'Na': -1.31,
+        'Li': -1.90,
         'K':  -1.02,
         'Mg': -1.52,
         'Zn': -1.25
@@ -250,7 +284,6 @@ def run_voltage_calc(args):
                         m = re.search(r"TOTEN\s*=\s*([-\d\.]+)", line)
                         if m: toten = float(m.group(1))
         
-        # 降级尝试 OSZICAR
         if toten is None:
             oszicar = d_path / "OSZICAR"
             if oszicar.exists():
@@ -279,23 +312,17 @@ def run_voltage_calc(args):
     print(header)
     print("-" * sep_len)
 
-    total_delta_e = 0.0
-    total_delta_x = 0
-
     for i in range(len(phase_data) - 1):
         init_phase = phase_data[i]
         final_phase = phase_data[i + 1]
 
-        delta_x = init_phase['count'] - final_phase['count'] # 脱出离子的数量 (正值)
-        # 反应: Host_init -> Host_final + delta_x * Metal
-        # Delta_E = E(final) + delta_x * E(metal) - E(init)
+        delta_x = init_phase['count'] - final_phase['count']
         delta_e = final_phase['energy'] + delta_x * mu_metal - init_phase['energy']
-        voltage = -delta_e / delta_x # 开路电压 V = -Delta_G / (z * e * Delta_x)
+        voltage = -delta_e / delta_x
 
         reaction_str = f"{init_phase['name']} -> {final_phase['name']}"
         print(f" {reaction_str:<30} | {delta_x:^10d} | {delta_e:^20.4f} | {f'{voltage:.4f} V':^25} |")
 
-    # 总体反应 (最高嵌态至最低嵌态)
     full_init = phase_data[0]
     full_final = phase_data[-1]
     full_delta_x = full_init['count'] - full_final['count']
