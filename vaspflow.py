@@ -123,6 +123,9 @@ def main():
     elif cmd == 'cohp':
         esc.run_cohp_workflow(args)
 
+    elif cmd in ['cfs', '10dq']:
+        esc.run_cfs_workflow(args)
+
     elif cmd in ['wf', 'workfunction']:
         esc.run_wf_workflow(args)
 
