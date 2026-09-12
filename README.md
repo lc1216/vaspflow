@@ -299,3 +299,94 @@ vaspflow/
 
 
 * 它们各自构成了单一且完整的高层业务流，逻辑高度闭环，无需进一步拆解为子文件夹，作为根目录模块挂载能够保持扁平的导入结构，便于命令行直接调用。
+
+---
+
+## 七、 电子结构前沿描述符计算理论与注意事项 (CFS & PBC)
+
+在配位化学与电池/催化前沿研究中，`esc` 模块引入了晶体场分裂能（`cfs.py`）与配体 $p$-带中心（`pbc.py`）两大自动化分析引擎，用以量化过渡金属配位环境及阴离子氧化还原活性。
+
+### 1. 晶体场分裂能与稳定化能 (`cfs.py`)
+
+#### (1) 数学与物理公式
+
+* **能带重心一阶矩积分（First-Moment Band Center）**：
+对指定轨道分量或轨道组的投影态密度 $D(E)$，在能量区间 $[E_{\min}, E_{\max}]$ 内定义其能级重心为：
+
+
+
+$$\varepsilon_{\text{center}} = \frac{\int_{E_{\min}}^{E_{\max}} E \cdot |D(E)| \, dE}{\int_{E_{\min}}^{E_{\max}} |D(E)| \, dE}$$
+
+* **八面体晶体场分裂能（$10Dq$）**：
+在八面体场（$O_h$）中，$d$ 轨道分裂为 $e_g$（$d_{z^2}, d_{x^2-y^2}$）和 $t_{2g}$（$d_{xy}, d_{yz}, d_{xz}$）。代码优先提取自旋向下（DW，少数自旋）通道的能带重心差，反映未占反键态的纯粹晶体场分裂：
+
+
+
+$$10Dq(O_h) = \varepsilon(e_g, \text{DW}) - \varepsilon(t_{2g}, \text{DW})$$
+
+* **等效自旋交换成对能（Spin-Exchange Pairing Energy, $P$）**：
+由多数自旋（UP）与少数自旋（DW）通道的交换劈裂映射而来，并按轨道重数（3:2）进行加权：
+
+
+
+$$P(t_{2g}) = \varepsilon(t_{2g}, \text{DW}) - \varepsilon(t_{2g}, \text{UP}), \quad P(e_g) = \varepsilon(e_g, \text{DW}) - \varepsilon(e_g, \text{UP})$$
+
+$$\bar{P} = \frac{3 \cdot P(t_{2g}) + 2 \cdot P(e_g)}{5}$$
+
+* **晶体场稳定化能（CFSE）与单位电子稳定化能（$\text{CFSE}/d$）**：
+结合解析判断的有效 $d$ 电子数 $n_d$、轨道占据数（$n_{t2g}, n_{eg}$）及额外电子对数 $\Delta n_{\text{pair}}$：
+
+
+
+$$\text{CFSE}(O_h) = \left( -0.4 \, n_{t2g} + 0.6 \, n_{eg} \right) \cdot 10Dq + \Delta n_{\text{pair}} \cdot \bar{P}$$
+
+$$\text{CFSE}/d = \frac{\text{CFSE}(O_h)}{n_d}$$
+
+#### (2) 注意事项与物理边界
+
+1. **唯象解释与因果关系**：自洽计算后提取的 $\bar{P}$ 包含自发自旋极化与外加 Hubbard $U$ 的响应，不可作为决定系统自旋基态的“先验原因”，而应作为“**与当前自旋态自洽一致的定量物理描述符**”。
+2. **误差抵消与相对可比性**：由于投影球（Wigner-Seitz 半径）截断及外加 $U$ 值会抬高或下推绝对能级，计算得到的数值属于**相对描述符**。在同一套计算参数（泛函、赝势、Hubbard $U$）下，不同微观配位位点间（如单斜相 Fe1 vs Fe3）或不同充放电状态间的差值 $\Delta(10Dq)$ 具备坚实的物理可比性。
+3. **坐标轴偏转效应**：若晶体配位八面体发生严重倾斜偏转（如单斜晶系严重畸变），全局笛卡尔轴投影会导致 $e_g$ 与 $t_{2g}$ 产生几何混叠，数值反映的是投影等效分裂。
+
+---
+
+### 2. 配体 $p$-带中心与阴离子活性 (`pbc.py`)
+
+#### (1) 数学与物理公式
+
+* **配体 $p$-带中心（$\varepsilon_p$）**：
+以费米能级为参考零点（$E_F = 0.00\text{ eV}$），在价带有效能量窗口 $[E_{\min}, 0.00\text{ eV}]$ 内对配体 $p$ 态密度加权求重心：
+
+
+
+$$\varepsilon_p = \frac{\int_{E_{\min}}^{0} E \cdot \left[ D_{px}(E) + D_{py}(E) + D_{pz}(E) \right] dE}{\int_{E_{\min}}^{0} \left[ D_{px}(E) + D_{py}(E) + D_{pz}(E) \right] dE}$$
+
+$\varepsilon_p$ 距离 $E_F$ 越近（能量越浅），表明配体前线价电子越活泼，在氧化过程中越易失电子。
+
+* **前线活性价电子数（$N_p(E_F - \Delta E)$）**：
+在费米能级正下方特定宽度 $\Delta E$（默认 $1.0\text{ eV}$）区间内积分配体态密度，量化可被直接抽取的活性电子丰度：
+
+
+
+$$N_p(E_F - \Delta E) = \int_{-\Delta E}^{0} D_p(E) \, dE$$
+
+* **成键多原子基团（如 $\text{CN}$ 桥）整体 $p$-带中心加权公式**：
+对于通过周期性边界条件（PBC）认定的成键基团（如 $d_{\text{C-N}} \le 1.35\text{ \AA}$），基团整体 $p$-带中心**绝非简单相加**，而是按各自的投影态密度面积加权求和：
+
+
+
+$$\varepsilon_p(\text{CN}) = \frac{\int_{E_{\min}}^{0} E \cdot \left[ D_p^{\text{C}}(E) + D_p^{\text{N}}(E) \right] dE}{\int_{E_{\min}}^{0} \left[ D_p^{\text{C}}(E) + D_p^{\text{N}}(E) \right] dE} = \frac{\varepsilon_p(\text{C}) \cdot N_p(\text{C}) + \varepsilon_p(\text{N}) \cdot N_p(\text{N})}{N_p(\text{C}) + N_p(\text{N})}$$
+
+#### (2) 注意事项与物理边界
+
+1. **积分上限设置**：计算配体 $p$-带中心时，能量上限应严格限定在费米面（$E_{\max} = 0.00\text{ eV}$），严禁将未占据的导带反键态计入，以确保反映的是基态已占价电子分布。
+
+
+2. **基团整体与单原子的分工**：
+* **单原子 $p$-带中心**：用于解析基团内部的极化不对称性与电荷倾斜（例如 $\text{N}$ 端高于 $\text{C}$ 端揭示氧化失电子倾向优先发生在氮端）；
+
+
+* **基团整体 $p$-带中心**：消除了原子间电荷转移与投影球交界截断的扰动，反映整个配位桥（$\text{M-CN-M'}$）的有效电荷转移能隙与宏观化学稳定性。
+
+
+3. **结合 COHP / Bader 综合佐证**：$p$-带中心属于初态描述符（Initial-state Descriptor）。要严格论证阴离子氧化还原机制，建议与 LOBSTER 成键变化量（$\Delta\text{ICOHP}$）以及 Bader 净电荷转移量配合交叉验证。
