@@ -57,7 +57,6 @@ def parse_outcar_last_magnetic_moments(outcar_path="OUTCAR"):
     with open(outcar_p, 'r', encoding='utf-8', errors='ignore') as f:
         lines = f.readlines()
 
-    # 寻找所有的 "magnetization (x)" 区块标记
     block_indices = []
     for i, line in enumerate(lines):
         if "magnetization (x)" in line:
@@ -66,13 +65,7 @@ def parse_outcar_last_magnetic_moments(outcar_path="OUTCAR"):
     if not block_indices:
         return {}
 
-    # 取最后一组 (最终收敛结果)
     last_idx = block_indices[-1]
-    
-    # 略过表头行 (通常下推 4 行到达数据区)
-    # 格式通常为: # of ion       s       p       d       tot
-    #            ------------------------------------------
-    #                     1   0.003   0.002   0.000   0.005
     start_row = last_idx + 4
     for line in lines[start_row:]:
         line_str = line.strip()
@@ -82,7 +75,7 @@ def parse_outcar_last_magnetic_moments(outcar_path="OUTCAR"):
         if len(parts) >= 5:
             try:
                 ion_idx = int(parts[0])
-                tot_mag = float(parts[-1])  # 取最后一列 tot
+                tot_mag = float(parts[-1])
                 mag_dict[ion_idx] = tot_mag
             except ValueError:
                 continue
@@ -127,24 +120,31 @@ def parse_pdos_file(dat_path):
 
 
 def calc_band_center(energy, dos, emin, emax):
-    """计算能带重心，严格取正数积分"""
+    """
+    计算能带重心与费米能级以下已占电子积分
+    返回: (重心能量 center, 积分总面积 integral_dos, 费米能级以下已占电子数 n_occ)
+    """
     mask = (energy >= emin) & (energy <= emax)
     sub_e = energy[mask]
     sub_dos = np.abs(dos[mask])
 
     integral_dos = integrate_curve(sub_dos, sub_e)
+
+    occ_mask = (sub_e <= 0.0)
+    if np.any(occ_mask):
+        n_occ = integrate_curve(sub_dos[occ_mask], sub_e[occ_mask])
+    else:
+        n_occ = 0.0
+
     if integral_dos < 1e-4:
-        return 0.0, 0.0
+        return 0.0, 0.0, 0.0
 
     center = integrate_curve(sub_e * sub_dos, sub_e) / integral_dos
-    return center, integral_dos
+    return center, integral_dos, n_occ
 
 
 def find_orbital_cols(col_names, g_idx, orb_name):
-    """
-    精准匹配当前原子序号和轨道名称的自旋列号 (UP/DW)
-    兼容 VASPKIT 将 dx2-y2 截断命名为 dx2-y, dx2, x2 等情况
-    """
+    """精准匹配当前原子序号和轨道名称的自旋列号 (UP/DW)"""
     up_idx = None
     dw_idx = None
 
@@ -172,24 +172,73 @@ def find_orbital_cols(col_names, g_idx, orb_name):
     return up_idx, dw_idx
 
 
+def deduce_cfse_analytical(tag, delta_10dq, p_val, mag, state_str, total_d_occ):
+    """
+    推导标准 CFSE 以及单位 d 电子平均稳定化能 CFSE/d:
+    CFSE = (-0.4 * n_t2g + 0.6 * n_eg) * 10Dq + delta_npair * P
+    CFSE_per_d = CFSE / n_d
+    """
+    elem_match = re.match(r'([A-Za-z]+)', tag)
+    elem = elem_match.group(1).capitalize() if elem_match else ""
+
+    valence_dict = {
+        'Sc': 3, 'Ti': 4, 'V': 5, 'Cr': 6, 'Mn': 7,
+        'Fe': 8, 'Co': 9, 'Ni': 10, 'Cu': 11, 'Zn': 12
+    }
+
+    if elem in valence_dict:
+        total_valence = valence_dict[elem]
+        if total_d_occ >= 6.5 or (elem == 'Co' and abs(mag) > 2.2):
+            ox_state = 2
+        else:
+            ox_state = 2 if total_d_occ > (total_valence - 2.5) else 3
+        n_d = max(1, min(9, total_valence - ox_state))
+    else:
+        n_d = int(np.clip(np.round(total_d_occ), 1, 9))
+
+    base_pairs = max(0, n_d - 5)
+
+    if state_str == "Low-Spin":
+        n_t2g = min(6, n_d)
+        n_eg = max(0, n_d - 6)
+        actual_pairs = max(0, n_t2g - 3) + max(0, n_eg - 2)
+    else:  # High-Spin
+        if n_d <= 3:
+            n_t2g, n_eg = n_d, 0
+        elif n_d <= 5:
+            n_t2g, n_eg = 3, n_d - 3
+        elif n_d <= 7:
+            n_t2g, n_eg = 3 + (n_d - 5), 2
+        else:
+            n_t2g, n_eg = 6, n_d - 6
+        actual_pairs = max(0, n_t2g - 3) + max(0, n_eg - 2)
+
+    delta_npair = max(0, actual_pairs - base_pairs)
+
+    cfse = (-0.4 * n_t2g + 0.6 * n_eg) * delta_10dq + delta_npair * p_val
+    cfse_per_d = cfse / float(n_d) if n_d > 0 else 0.0
+
+    return cfse, cfse_per_d, n_d, n_t2g, n_eg, delta_npair
+
+
 def generate_reports(results, emin, emax, cwd="."):
     """
     生成两个规范报告:
-    1. CFS_REPORT_TOTAL.txt: 精简版 (最右侧包含磁矩 Mag(mu_B))
-    2. CFS_REPORT_SPIN.txt: 详细自旋分解版 (包含各单轨道能级详情)
+    1. CFS_REPORT_TOTAL.txt: 最右侧包含 Mag(mu_B)、CFSE(eV) 与 CFSE/d(eV)
+    2. CFS_REPORT_SPIN.txt: 详细自旋分解版
     """
     cwd_path = Path(cwd)
     total_rpt_path = cwd_path / "CFS_REPORT_TOTAL.txt"
     spin_rpt_path = cwd_path / "CFS_REPORT_SPIN.txt"
 
-    # 1. 导出 CFS_REPORT_TOTAL.txt (最右侧追加 Mag(mu_B))
+    # 1. 导出 CFS_REPORT_TOTAL.txt
     with open(total_rpt_path, 'w', encoding='utf-8') as f:
-        f.write("=" * 120 + "\n")
-        f.write("                   CRYSTAL FIELD SPLITTING (CFS / 10Dq) REPORT - TOTAL DOS\n")
+        f.write("=" * 148 + "\n")
+        f.write("                                       CRYSTAL FIELD SPLITTING (CFS / 10Dq) REPORT - TOTAL DOS\n")
         f.write(f" Integration Energy Window: [{emin:.4f}, {emax:.4f}] eV (Fermi Level = 0.00 eV)\n")
-        f.write("=" * 120 + "\n")
-        f.write(f"{'Atom':^8} | {'Line#':^6} | {'eg Center':^12} | {'t2g Center':^12} | {'10Dq(Oh, eV)':^14} | {'P(avg, eV)':^11} | {'Condition':^11} | {'Spin State':^12} | {'Mag(mu_B)':^11}\n")
-        f.write("-" * 120 + "\n")
+        f.write("=" * 148 + "\n")
+        f.write(f"{'Atom':^8} | {'Line#':^6} | {'eg Center':^12} | {'t2g Center':^12} | {'10Dq(Oh, eV)':^14} | {'P(avg, eV)':^11} | {'Condition':^11} | {'Spin State':^12} | {'Mag(mu_B)':^11} | {'CFSE(eV)':^10} | {'CFSE/d(eV)':^11}\n")
+        f.write("-" * 148 + "\n")
 
         for r in results:
             tag = r['tag']
@@ -207,14 +256,31 @@ def generate_reports(results, emin, emax, cwd="."):
             cond_str = "10Dq < P" if delta_eval < p_t2g else "10Dq > P"
             state_str = "High-Spin" if delta_eval < p_t2g else "Low-Spin"
 
+            total_d_occ = tot['n_occ_t2g'] + tot['n_occ_eg']
+            cfse_val, cfse_per_d, _, _, _, _ = deduce_cfse_analytical(
+                tag, delta_eval, p_avg, mag_val, state_str, total_d_occ
+            )
+
+            r['cfse'] = cfse_val
+            r['cfse_per_d'] = cfse_per_d
+            r['cond_str'] = cond_str
+            r['state_str'] = state_str
+            r['p_avg'] = p_avg
+
             c_eg = f"{tot['eg_center']:.4f}"
             c_t2g = f"{tot['t2g_center']:.4f}"
             c_10dq = f"{tot['10Dq_Oh']:.4f}"
             s_pavg = f"{p_avg:.4f}"
             s_mag = f"{mag_val:8.4f}"
+            s_cfse = f"{cfse_val:8.4f}"
+            s_cfse_d = f"{cfse_per_d:8.4f}"
 
-            f.write(f"{tag:^8} | {g_idx:^6d} | {c_eg:^12} | {c_t2g:^12} | {c_10dq:^14} | {s_pavg:^11} | {cond_str:^11} | {state_str:^12} | {s_mag:^11}\n")
-        f.write("=" * 120 + "\n")
+            f.write(f"{tag:^8} | {g_idx:^6d} | {c_eg:^12} | {c_t2g:^12} | {c_10dq:^14} | {s_pavg:^11} | {cond_str:^11} | {state_str:^12} | {s_mag:^11} | {s_cfse:^10} | {s_cfse_d:^11}\n")
+        f.write("=" * 148 + "\n")
+        f.write(" [NOTE ON REVISED CFSE FORMULA]\n")
+        f.write("  1. CFSE(Oh) = (-0.4 * n_t2g + 0.6 * n_eg) * 10Dq + delta_npair * P\n")
+        f.write("  2. CFSE/d   = CFSE(Oh) / n_d (Average crystal field stabilization energy per d-electron)\n")
+        f.write("=" * 148 + "\n")
 
     # 2. 导出 CFS_REPORT_SPIN.txt
     with open(spin_rpt_path, 'w', encoding='utf-8') as f:
@@ -233,14 +299,8 @@ def generate_reports(results, emin, emax, cwd="."):
 
             p_t2g = s_dw['t2g_center'] - s_up['t2g_center']
             p_eg = s_dw['eg_center'] - s_up['eg_center']
-            delta_eval = s_dw['10Dq_Oh']
-
-            if delta_eval < p_t2g:
-                cond_str = "10Dq < P"
-                verdict = "High-Spin"
-            else:
-                cond_str = "10Dq > P"
-                verdict = "Low-Spin"
+            cond_str = r['cond_str']
+            verdict = r['state_str']
 
             for spin in ['UP', 'DW']:
                 s_data = r[spin]
@@ -272,11 +332,11 @@ def generate_reports(results, emin, emax, cwd="."):
 
 
 def run_cfs_workflow(args=None):
-    """🚀 VASPFLOW CFS: 过渡金属晶体场分裂能、自旋成对能及局域磁矩自动化解析工作流"""
+    """🚀 VASPFLOW CFS: 过渡金属晶体场分裂能、自旋成对能、局域磁矩与平均稳定化能自动化解析工作流"""
     base_dir = Path(".")
 
     print("\n" + "=" * 90)
-    print(" 🧭 VASPFLOW MODE: 晶体场分裂能 (CFS / 10Dq) 与自旋成对能 (P) 自动化分析")
+    print(" 🧭 VASPFLOW MODE: 晶体场分裂能 (CFS / 10Dq) 与稳定化能 (CFSE) 自动化分析")
     print("=" * 90)
 
     poscar_f = base_dir / "POSCAR"
@@ -295,14 +355,13 @@ def run_cfs_workflow(args=None):
     for el in elem_order:
         print(f"    • {el:<4s}: {len(atom_map[el])} 个原子 (范围: {el}1 ~ {el}{len(atom_map[el])})")
 
-    # 提取 OUTCAR 中的最后一组磁矩
     mag_moments = parse_outcar_last_magnetic_moments(outcar_f)
     if mag_moments:
         print(f"[+] 成功从 OUTCAR 中捕获到 {len(mag_moments)} 个原子的最终收敛局域磁矩！")
     else:
         print("[-] 提示: 未在 OUTCAR 中检测到磁矩信息，磁矩列将默认为 0.0000。")
 
-    raw_target_in = input("\n[?] 请输入待计算的目标过渡金属元素 (多个用逗号或空格隔开, 如 'Fe' 或 'Fe, Mn'): ").strip()
+    raw_target_in = input("\n[?] 请输入待计算的目标过渡金属元素 (多个用逗号或空格隔开, 如 'Fe' 或 'Fe, Co'): ").strip()
     if not raw_target_in:
         print("[-] 未输入任何元素，流程退出。")
         return
@@ -355,7 +414,7 @@ def run_cfs_workflow(args=None):
 
     # 阶段二：计算重心与成对能
     print("\n" + "=" * 90)
-    print(" 📊 [阶段二] 正在计算各轨道重心、晶体场分裂能及成对能...")
+    print(" 📊 [阶段二] 正在计算各轨道重心、晶体场分裂能、成对能及平均稳定化能...")
     print("=" * 90)
 
     actual_min = -10.0
@@ -407,29 +466,30 @@ def run_cfs_workflow(args=None):
             dos_dict['DW'][orb] = dos_dw
             dos_dict['TOTAL'][orb] = dos_tot
 
-            c_tot, int_tot = calc_band_center(energy, dos_tot, emin, emax)
-            c_up, int_up = calc_band_center(energy, dos_up, emin, emax)
-            c_dw, int_dw = calc_band_center(energy, dos_dw, emin, emax)
+            c_tot, int_tot, n_tot = calc_band_center(energy, dos_tot, emin, emax)
+            c_up, int_up, n_up = calc_band_center(energy, dos_up, emin, emax)
+            c_dw, int_dw, n_dw = calc_band_center(energy, dos_dw, emin, emax)
 
-            atom_res['total'][orb] = (c_tot, int_tot)
-            atom_res['UP'][orb] = (c_up, int_up)
-            atom_res['DW'][orb] = (c_dw, int_dw)
+            atom_res['total'][orb] = (c_tot, int_tot, n_tot)
+            atom_res['UP'][orb] = (c_up, int_up, n_up)
+            atom_res['DW'][orb] = (c_dw, int_dw, n_dw)
 
-        # 汇总 eg 与 t2g
         for spin_key in ['total', 'UP', 'DW']:
             target_dos = dos_dict['TOTAL'] if spin_key == 'total' else dos_dict[spin_key]
 
             eg_dos = target_dos['dz2'] + target_dos['dx2-y2']
             t2g_dos = target_dos['dxy'] + target_dos['dxz'] + target_dos['dyz']
 
-            eg_center, eg_int = calc_band_center(energy, eg_dos, emin, emax)
-            t2g_center, t2g_int = calc_band_center(energy, t2g_dos, emin, emax)
+            eg_center, eg_int, n_occ_eg = calc_band_center(energy, eg_dos, emin, emax)
+            t2g_center, t2g_int, n_occ_t2g = calc_band_center(energy, t2g_dos, emin, emax)
 
             delta_10dq = eg_center - t2g_center
 
             atom_res[spin_key]['eg_center'] = eg_center
             atom_res[spin_key]['t2g_center'] = t2g_center
             atom_res[spin_key]['10Dq_Oh'] = delta_10dq
+            atom_res[spin_key]['n_occ_eg'] = n_occ_eg
+            atom_res[spin_key]['n_occ_t2g'] = n_occ_t2g
 
         results.append(atom_res)
 
@@ -441,24 +501,25 @@ def run_cfs_workflow(args=None):
     print(f"    • 自旋分解 & 成对能判定报告 (Spin & Pairing P) : {rpt_spin.resolve()}")
     print("=" * 90)
 
-    # 终端预览：最右侧展示 Mag(mu_B)
+    # 终端预览：展示完整的 CFSE 与 CFSE/d 列
     print("\n📋 【计算结果预览 (Total DOS 紧凑展示)】:")
-    print(f"{'Atom':^8} | {'Line#':^6} | {'eg Center':^12} | {'t2g Center':^12} | {'10Dq(Oh, eV)':^14} | {'P(avg, eV)':^11} | {'Condition':^11} | {'Spin State':^12} | {'Mag(mu_B)':^11}")
-    print("-" * 112)
+    print(f"{'Atom':^8} | {'Line#':^6} | {'eg Center':^12} | {'t2g Center':^12} | {'10Dq(Oh, eV)':^14} | {'P(avg, eV)':^11} | {'Condition':^11} | {'Spin State':^12} | {'Mag(mu_B)':^11} | {'CFSE(eV)':^10} | {'CFSE/d(eV)':^11}")
+    print("-" * 139)
     for r in results[:10]:
         tag = r['tag']
         g_idx = r['global_idx']
         tot = r['total']
-        p_t2g = r['DW']['t2g_center'] - r['UP']['t2g_center']
-        p_eg = r['DW']['eg_center'] - r['UP']['eg_center']
-        p_avg = (p_t2g * 3.0 + p_eg * 2.0) / 5.0
-        cond_str = "10Dq < P" if r['DW']['10Dq_Oh'] < p_t2g else "10Dq > P"
-        state_str = "High-Spin" if r['DW']['10Dq_Oh'] < p_t2g else "Low-Spin"
         mag_val = r.get('mag', 0.0)
-        print(f"{tag:^8} | {g_idx:^6d} | {tot['eg_center']:^12.4f} | {tot['t2g_center']:^12.4f} | {tot['10Dq_Oh']:^14.4f} | {p_avg:^11.4f} | {cond_str:^11} | {state_str:^12} | {mag_val:^11.4f}")
+        p_avg = r.get('p_avg', 0.0)
+        cond_str = r.get('cond_str', "")
+        state_str = r.get('state_str', "")
+        cfse_val = r.get('cfse', 0.0)
+        cfse_per_d = r.get('cfse_per_d', 0.0)
+
+        print(f"{tag:^8} | {g_idx:^6d} | {tot['eg_center']:^12.4f} | {tot['t2g_center']:^12.4f} | {tot['10Dq_Oh']:^14.4f} | {p_avg:^11.4f} | {cond_str:^11} | {state_str:^12} | {mag_val:^11.4f} | {cfse_val:^10.4f} | {cfse_per_d:^11.4f}")
     if len(results) > 10:
-        print(f"{'...':^112} (共 {len(results)} 个位点，完整对比详见 CFS_REPORT_TOTAL.txt)")
-    print("-" * 112 + "\n")
+        print(f"{'...':^139} (共 {len(results)} 个位点，完整对比详见 CFS_REPORT_TOTAL.txt)")
+    print("-" * 139 + "\n")
 
 
 if __name__ == "__main__":

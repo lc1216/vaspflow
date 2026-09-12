@@ -10,6 +10,7 @@ from .esc_core import (
 )
 from .cohp import run_cohp_workflow, LobsterinGenerator
 from .cfs import run_cfs_workflow
+from .pbc import run_pbc_workflow
 from .wf import run_wf_workflow
 
 __all__ = [
@@ -19,6 +20,7 @@ __all__ = [
     'run_batch_parchg_workflow',
     'run_cohp_workflow',
     'run_cfs_workflow',
+    'run_pbc_workflow',
     'run_chgspin',
     'run_mag_workflow',
     'run_cdd_workflow',

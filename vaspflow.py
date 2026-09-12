@@ -126,6 +126,9 @@ def main():
     elif cmd in ['cfs', '10dq']:
         esc.run_cfs_workflow(args)
 
+    elif cmd in ['pbc', 'pband', 'p_band']:
+        esc.run_pbc_workflow(args)
+
     elif cmd in ['wf', 'workfunction']:
         esc.run_wf_workflow(args)
 
