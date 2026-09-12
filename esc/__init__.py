@@ -12,6 +12,7 @@ from .cohp import run_cohp_workflow, LobsterinGenerator
 from .cfs import run_cfs_workflow
 from .pbc import run_pbc_workflow
 from .wf import run_wf_workflow
+from .dbc import run_dbc_workflow
 
 __all__ = [
     'run_bader_workflow',
@@ -27,4 +28,5 @@ __all__ = [
     'get_inherited_algo',
     'LobsterinGenerator',
     'run_wf_workflow',
+    'run_dbc_workflow',
 ]

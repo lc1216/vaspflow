@@ -300,20 +300,17 @@ vaspflow/
 
 * 它们各自构成了单一且完整的高层业务流，逻辑高度闭环，无需进一步拆解为子文件夹，作为根目录模块挂载能够保持扁平的导入结构，便于命令行直接调用。
 
----
 
-## 七、 电子结构前沿描述符计算理论与注意事项 (CFS & PBC)
+## 七、 电子结构前沿描述符计算理论与核心参考文献 (CFS, PBC & DBC)
 
-在配位化学与电池/催化前沿研究中，`esc` 模块引入了晶体场分裂能（`cfs.py`）与配体 $p$-带中心（`pbc.py`）两大自动化分析引擎，用以量化过渡金属配位环境及阴离子氧化还原活性。
+在配合物骨架（如 PBA）及过渡金属化合物体系中，`esc` 模块构建了**晶体场分裂与稳定化能（`cfs.py`）**、**配体 \(p\)-带中心（`pbc.py`）** 与 **过渡金属 \(d\)-带中心（`dbc.py`）** 三位一体的定量表征链路[cite: 9]。
 
 ### 1. 晶体场分裂能与稳定化能 (`cfs.py`)
 
 #### (1) 数学与物理公式
 
 * **能带重心一阶矩积分（First-Moment Band Center）**：
-对指定轨道分量或轨道组的投影态密度 $D(E)$，在能量区间 $[E_{\min}, E_{\max}]$ 内定义其能级重心为：
-
-
+  对指定轨道分量或轨道组的投影态密度 \(D(E)\)，在能量区间 \([E_{\min}, E_{\max}]\) 内定义其能级重心为[cite: 9]：
 
 $$\varepsilon_{\text{center}} = \frac{\int_{E_{\min}}^{E_{\max}} E \cdot |D(E)| \, dE}{\int_{E_{\min}}^{E_{\max}} |D(E)| \, dE}$$
 
@@ -345,8 +342,14 @@ $$\text{CFSE}/d = \frac{\text{CFSE}(O_h)}{n_d}$$
 #### (2) 注意事项与物理边界
 
 1. **唯象解释与因果关系**：自洽计算后提取的 $\bar{P}$ 包含自发自旋极化与外加 Hubbard $U$ 的响应，不可作为决定系统自旋基态的“先验原因”，而应作为“**与当前自旋态自洽一致的定量物理描述符**”。
+
+
 2. **误差抵消与相对可比性**：由于投影球（Wigner-Seitz 半径）截断及外加 $U$ 值会抬高或下推绝对能级，计算得到的数值属于**相对描述符**。在同一套计算参数（泛函、赝势、Hubbard $U$）下，不同微观配位位点间（如单斜相 Fe1 vs Fe3）或不同充放电状态间的差值 $\Delta(10Dq)$ 具备坚实的物理可比性。
+
+
 3. **坐标轴偏转效应**：若晶体配位八面体发生严重倾斜偏转（如单斜晶系严重畸变），全局笛卡尔轴投影会导致 $e_g$ 与 $t_{2g}$ 产生几何混叠，数值反映的是投影等效分裂。
+
+
 
 ---
 
@@ -389,4 +392,86 @@ $$\varepsilon_p(\text{CN}) = \frac{\int_{E_{\min}}^{0} E \cdot \left[ D_p^{\text
 * **基团整体 $p$-带中心**：消除了原子间电荷转移与投影球交界截断的扰动，反映整个配位桥（$\text{M-CN-M'}$）的有效电荷转移能隙与宏观化学稳定性。
 
 
+
+
 3. **结合 COHP / Bader 综合佐证**：$p$-带中心属于初态描述符（Initial-state Descriptor）。要严格论证阴离子氧化还原机制，建议与 LOBSTER 成键变化量（$\Delta\text{ICOHP}$）以及 Bader 净电荷转移量配合交叉验证。
+
+
+
+---
+
+### 3. 过渡金属 $d$-带中心与前线占据 (`dbc.py`)
+
+#### (1) 数学与物理公式
+
+* **总 $d$-带中心（$\varepsilon_d$）**：
+以费米能级为参考基准（$E_F = 0.00\text{ eV}$），在有效占据区间 $[E_{\min}, 0.00\text{ eV}]$ 内对全体 5 个 $d$ 轨道加权求一阶矩重心：
+
+$$\varepsilon_d = \frac{\int_{E_{\min}}^{0} E \cdot \sum_{m} D_{d,m}(E) \, dE}{\int_{E_{\min}}^{0} \sum_{m} D_{d,m}(E) \, dE} \quad \left( m \in \{z^2, x^2-y^2, xy, yz, xz\} \right)$$
+
+* **八面体子流形重心（$\varepsilon_{eg}$ 与 $\varepsilon_{t2g}$）**：
+分别对成键/弱反键子流形求加权能带重心，用于解析局域自旋-轨道占据特征：
+
+$$\varepsilon(e_g) = \frac{\int_{E_{\min}}^{0} E \cdot [D_{dz^2}(E) + D_{dx^2-y^2}(E)] \, dE}{\int_{E_{\min}}^{0} [D_{dz^2}(E) + D_{dx^2-y^2}(E)] \, dE}$$
+
+$$\varepsilon(t_{2g}) = \frac{\int_{E_{\min}}^{0} E \cdot [D_{dxy}(E) + D_{dyz}(E) + D_{dxz}(E)] \, dE}{\int_{E_{\min}}^{0} [D_{dxy}(E) + D_{dyz}(E) + D_{dxz}(E)] \, dE}$$
+
+* **前线活性 $d$ 电子数（$N_d(E_F - \Delta E)$）**：
+在费米面下方自定义宽度 $\Delta E$（默认 $1.0\text{ eV}$）区间内积分提取金属 $d$ 态密度：
+
+$$N_d(E_F - \Delta E) = \int_{-\Delta E}^{0} D_d(E) \, dE$$
+
+#### (2) 注意事项与物理边界
+
+1. **半芯态排除与能谱下界自适应截断**：第一性原理投影态密度在 $-10\text{ eV}$ 以下常混有部分金属 $3p$ 或 $3s$ 半芯态轨道杂化尾巴。脚本推荐采用自适应下限（`rec_emin = max(-10.0, actual_min)`），并支持用户手动配置覆盖，避免深能级杂化人为拖深 $\varepsilon_d$。
+2. **电荷转移能隙（Charge-Transfer Gap, $\Delta_{\text{CT}}$）的联立计算**：
+联合 `dbc.py` 与 `pbc.py` 提取的金属与配体重心，可直接求解表征局域键合特性的电荷转移能隙：
+
+$$\Delta_{\text{CT}} = |\varepsilon_d - \varepsilon_p|$$
+
+---
+
+### 4. 氧化还原机理判定与核心引用文献 (Key References)
+
+在利用 $\Delta_{\text{CT}}$、$\varepsilon_p$ 与 $\varepsilon_d$ 解析固态材料的氧化还原行为（金属阳离子氧化 vs 配体阴离子氧化）时，本框架的物理判据与模型构建依托于以下两篇经典学术文献：
+
+#### 【文献 1：ZSA 强关联相图理论的奠基之作】
+
+> **J. Zaanen, G. A. Sawatzky, J. W. Allen.**
+> *Band gaps and electronic structure of transition-metal compounds.*
+> **Physical Review Letters**, 1985, 55(4), 418–421.
+> **DOI:** `10.1103/PhysRevLett.55.418`
+> 
+
+* **理论核心与物理定位**：
+* 正式确立了凝聚态物理中的 **ZSA 分类模型（Zaanen-Sawatzky-Allen Model）**。
+
+
+* 指出过渡金属化合物的带隙及前线激发态本质取决于金属在轨库仑排斥能 $U$ 与配体向金属的电荷转移能 $\Delta_{\text{CT}}$ 的竞争关系：
+
+
+* **Mott-Hubbard 极限 ($U < \Delta_{\text{CT}}$)**：带隙由金属间 $d-d$ 库仑能打开，氧化过程由金属阳离子主导。
+
+
+* **Charge-Transfer 极限 ($\Delta_{\text{CT}} < U$)**：带隙由配体 $p$ 态向金属 $d$ 态的激发能 $\Delta_{\text{CT}}$ 决定，价带顶主要由配体 $p$ 轨道构成。
+
+
+
+
+
+
+
+#### 【文献 2：阴离子氧化还原统一理论与电荷转移能隙描述符】
+
+> **Mouna Ben Yahia, Jean Vergnet, Matthieu Saubanère, Marie-Liesse Doublet.**
+> *Unified picture of anionic redox in Li/Na-ion batteries.*
+> **Nature Materials**, 2019, 18(5), 496–502.
+> **DOI:** `10.1038/s41563-019-0318-3`
+> 
+
+* **理论核心与物理定位**：
+* 将 ZSA 理论中的电荷转移能隙 $\Delta_{\text{CT}}$ 确立为**量化与预测二次电池高比能正极材料中阴离子氧化还原活性（Anionic Redox）及其可逆性的核心物理描述符**。
+
+
+* 揭示了当体系 $\Delta_{\text{CT}}$ 减小、配体孤对电子或强共价杂化轨道能量靠近甚至高于金属态时，失电子路径将从阳离子转移至阴离子骨架，为通过化学取代与配位场调控阴离子活性提供了直接理论依据。
+
