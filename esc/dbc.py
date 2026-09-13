@@ -9,7 +9,7 @@ from pathlib import Path
 
 
 def integrate_curve(y, x):
-    """兼容 NumPy 2.0+ (trapezoid) 与低版本 (trapz) 的梯形积分算法"""
+    """梯形数值积分算法"""
     if hasattr(np, 'trapezoid'):
         return np.trapezoid(y, x)
     return np.trapz(y, x)
@@ -23,6 +23,9 @@ def parse_poscar_elements(poscar_path="POSCAR"):
 
     with open(poscar_p, 'r', encoding='utf-8', errors='ignore') as f:
         lines = [line.strip() for line in f if line.strip()]
+
+    scale = float(lines[1].split()[0])
+    lattice = np.array([[float(x) for x in lines[i].split()[:3]] for i in range(2, 5)]) * scale
 
     line5_parts = lines[5].split()
     if line5_parts[0].isalpha():
@@ -44,7 +47,7 @@ def parse_poscar_elements(poscar_path="POSCAR"):
 
 
 def parse_outcar_last_magnetic_moments(outcar_path="OUTCAR"):
-    """解析 OUTCAR 提取自洽收敛最后一组各个原子的总磁矩 (tot)"""
+    """解析 OUTCAR 提取各个原子的总磁矩"""
     outcar_p = Path(outcar_path)
     if not outcar_p.exists():
         return {}
@@ -76,7 +79,7 @@ def parse_outcar_last_magnetic_moments(outcar_path="OUTCAR"):
 
 
 def extract_single_atom_d_dos(g_idx, tag, dest_file, cwd="."):
-    """调用 VASPKIT 115 提取单个金属原子的 dz2, dx2-y2, dxy, dxz, dyz 轨道投影"""
+    """调用 VASPKIT 115 提取单个金属原子的 5 个 d 轨道投影"""
     orbitals = ['dz2', 'dx2-y2', 'dxy', 'dxz', 'dyz']
     input_str = "115\n"
     for orb in orbitals:
@@ -112,26 +115,33 @@ def parse_pdos_file(dat_path):
 
 
 def find_d_orbital_cols(col_names, g_idx, orb_name):
-    """精准匹配指定全局原子编号对应 d 轨道的 UP 和 DW 列号"""
+    """
+    匹配指定原子的 d 轨道列号，兼容 VASPKIT dx2-y 截断格式
+    """
     up_idx, dw_idx = None, None
+    target_tag = f"_{g_idx}_"
+
+    orb_keyword_map = {
+        'dz2': ['dz2', 'z2'],
+        'dx2-y2': ['dx2-y', 'dx2-y2', 'x2-y'],
+        'dxy': ['dxy'],
+        'dxz': ['dxz'],
+        'dyz': ['dyz']
+    }
+    keywords = orb_keyword_map.get(orb_name, [orb_name])
+
     for idx, col in enumerate(col_names[1:], 1):
-        clean_col = col.lower().replace('-', '')
-        if f"_{g_idx}_" not in clean_col:
+        col_lower = col.lower()
+        if target_tag not in col_lower:
             continue
 
-        matched = False
-        if orb_name == 'dx2-y2':
-            matched = any(k in clean_col for k in ['dx2y', 'dx2', 'x2y', 'x2'])
-        else:
-            clean_target = orb_name.lower().replace('-', '')
-            matched = clean_target in clean_col
-
+        matched = any(kw in col_lower for kw in keywords)
         if matched:
-            if clean_col.startswith("up"):
+            if col_lower.startswith("up"):
                 up_idx = idx
-            elif clean_col.startswith("dw"):
+            elif col_lower.startswith("dw"):
                 dw_idx = idx
-            elif not up_idx and not dw_idx:
+            elif up_idx is None and dw_idx is None:
                 up_idx = idx
 
     return up_idx, dw_idx
@@ -139,56 +149,65 @@ def find_d_orbital_cols(col_names, g_idx, orb_name):
 
 def calc_band_center(energy, dos, emin, emax, delta_ef):
     """
-    计算特定区间的能带重心，以及费米面下方 [E_F - delta_ef, E_F] 的已占电子积分
+    能带重心及电子积分算法:
+    - center: 在 [emin, emax] 区间内计算整体一阶矩能带重心
+    - n_occ: 严格在费米面以下已占态 (E <= 0.0 eV) 积分电子数
+    - n_near_ef: 在费米面正下方 [-delta_ef, 0.0 eV] 积分前线电子数
     """
     mask = (energy >= emin) & (energy <= emax)
     sub_e = energy[mask]
     sub_dos = np.abs(dos[mask])
-
     integral_dos = integrate_curve(sub_dos, sub_e)
 
-    near_mask = (energy >= max(emin, -delta_ef)) & (energy <= min(emax, 0.0))
-    if np.any(near_mask):
-        n_near_ef = integrate_curve(np.abs(dos[near_mask]), energy[near_mask])
-    else:
-        n_near_ef = 0.0
+    occ_mask = (sub_e <= 0.0)
+    n_occ = integrate_curve(sub_dos[occ_mask], sub_e[occ_mask]) if np.any(occ_mask) else 0.0
 
-    if integral_dos < 1e-4:
-        return 0.0, 0.0, n_near_ef
+    near_mask = (energy >= max(emin, -delta_ef)) & (energy <= min(emax, 0.0))
+    n_near_ef = integrate_curve(np.abs(dos[near_mask]), energy[near_mask]) if np.any(near_mask) else 0.0
+
+    if integral_dos < 1e-5:
+        return 0.0, 0.0, 0.0, n_near_ef
 
     center = integrate_curve(sub_e * sub_dos, sub_e) / integral_dos
-    return center, integral_dos, n_near_ef
+    return center, integral_dos, n_occ, n_near_ef
 
 
 def generate_dbc_reports(results, emin, emax, delta_ef, cwd="."):
-    """生成 DBC_REPORT_TOTAL.txt 与 DBC_REPORT_ORBITAL.txt 报告"""
+    """生成结构化 DBC 报告"""
     cwd_path = Path(cwd)
     total_rpt_path = cwd_path / "DBC_REPORT_TOTAL.txt"
     orb_rpt_path = cwd_path / "DBC_REPORT_ORBITAL.txt"
 
-    near_col_header = f"N_d(EF-{delta_ef:.2f}eV, e)"
+    near_col_header = f"N_d(EF-{delta_ef:.2f}eV)"
 
     # 1. TOTAL 汇总表
     with open(total_rpt_path, 'w', encoding='utf-8') as f:
-        f.write("=" * 135 + "\n")
-        f.write("                  TRANSITION METAL d-BAND CENTER & OCCUPATION REPORT - TOTAL DOS\n")
-        f.write(f" Integration Energy Window: [{emin:.4f}, {emax:.4f}] eV (Fermi Level = 0.00 eV)\n")
-        f.write(f" Front-Line Energy Window : [{-delta_ef:.4f}, 0.0000] eV directly beneath E_F\n")
-        f.write("=" * 135 + "\n")
-        f.write(f"{'Atom':^8} | {'Line#':^6} | {'d-Center(eV)':^14} | {'eg-Center(eV)':^14} | {'t2g-Center(eV)':^15} | {'N_d (int, e)':^13} | {near_col_header:^20} | {'Mag(mu_B)':^11} | {'Activity Level':^16}\n")
-        f.write("-" * 135 + "\n")
+        f.write("=" * 182 + "\n")
+        f.write("                  TRANSITION METAL d-BAND CENTER & eg OCCUPATION REPORT - TOTAL DOS\n")
+        f.write(f" Integration Energy Window: [{emin:.4f}, {emax:.4f}] eV (Fermi Level = 0.00 eV) | Front-Line Window: [{-delta_ef:.2f}, 0.00] eV\n")
+        f.write("=" * 182 + "\n")
+        f.write(f"{'Atom':^8} | {'Line#':^6} | {'d-Center(eV)':^14} | {'eg-Center(eV)':^14} | {'t2g-Center(eV)':^15} | {'10Dq(eV)':^10} | {'N_d(occ, e)':^13} | {near_col_header:^18} | {'n_eg(occ)':^11} | {'eg_Filling':^16} | {'Mag(mu_B)':^10} | {'Activity Level':^15}\n")
+        f.write("-" * 182 + "\n")
 
         for r in results:
-            tag = r['tag']
-            g_idx = r['global_idx']
             d_tot = r['total']
-            mag_val = r.get('mag', 0.0)
-
             d_center = d_tot['d_center']
             eg_center = d_tot['eg_center']
             t2g_center = d_tot['t2g_center']
-            d_int = d_tot['d_int']
+            ten_dq = eg_center - t2g_center
+
+            d_occ = d_tot['d_occ']
             d_near = d_tot['d_near_ef']
+            n_eg_occ = d_tot['eg_occ']
+
+            if abs(n_eg_occ - 1.0) <= 0.35:
+                eg_filling_str = "eg ~ 1 (Optimal)"
+            elif n_eg_occ < 0.65:
+                eg_filling_str = "eg < 1 (Low)"
+            elif n_eg_occ <= 2.2:
+                eg_filling_str = "eg ~ 2 (Filled)"
+            else:
+                eg_filling_str = "eg > 2 (High)"
 
             if d_center >= -1.5 or (d_near / max(delta_ef, 0.1)) >= 0.50:
                 act_str = "Very High"
@@ -199,15 +218,16 @@ def generate_dbc_reports(results, emin, emax, delta_ef, cwd="."):
             else:
                 act_str = "Deep (Inert)"
 
-            f.write(f"{tag:^8} | {g_idx:^6d} | {d_center:^14.4f} | {eg_center:^14.4f} | {t2g_center:^15.4f} | {d_int:^13.4f} | {d_near:^20.4f} | {mag_val:^11.4f} | {act_str:^16}\n")
-        f.write("=" * 135 + "\n")
-        f.write(" [EXPLANATION OF DESCRIPTORS]\n")
-        f.write("  1. d-Center(eV)         : First moment energy center of overall 3d valence electrons relative to E_F (0.0 eV).\n")
-        f.write("  2. eg/t2g-Center(eV)    : Energy centers of octahedral sub-manifolds (dz2, dx2-y2 vs dxy, dxz, dyz).\n")
-        f.write("  3. N_d (int, e)         : Integrated valence d-electron population within [E_min, E_max].\n")
-        f.write(f"  4. {near_col_header:<20} : Integrated d-state density directly beneath E_F ([-{delta_ef:.2f}, 0.0] eV).\n")
-        f.write("  5. Activity Level       : Qualitative electrocatalytic/redox lability based on d-band center proximity to E_F.\n")
-        f.write("=" * 135 + "\n")
+            f.write(f"{r['tag']:^8} | {r['global_idx']:^6d} | {d_center:^14.4f} | {eg_center:^14.4f} | {t2g_center:^15.4f} | {ten_dq:^10.4f} | {d_occ:^13.4f} | {d_near:^18.4f} | {n_eg_occ:^11.4f} | {eg_filling_str:^16} | {r.get('mag', 0.0):^10.4f} | {act_str:^15}\n")
+        f.write("=" * 182 + "\n")
+        f.write(" [PHYSICAL EXPLANATION OF REPORT DESCRIPTORS]\n")
+        f.write("  1. d-Center(eV)         : First-moment energy center of 3d-electrons within [E_min, E_max] relative to E_F (0.0 eV).\n")
+        f.write("  2. eg/t2g-Center(eV)    : First-moment energy centers of eg and t2g manifolds.\n")
+        f.write("  3. 10Dq(eV)             : Octahedral crystal field splitting = eg_center - t2g_center.\n")
+        f.write("  4. N_d(occ, e)          : Integrated occupied valence d-electrons beneath Fermi level (E <= 0.00 eV).\n")
+        f.write("  5. n_eg(occ)            : True occupied valence eg electrons beneath Fermi level (E <= 0.00 eV).\n")
+        f.write("  6. eg_Filling           : Qualitative orbital filling descriptor based on the Shao-Horn principle.\n")
+        f.write("=" * 182 + "\n")
 
     # 2. ORBITAL 明细表
     with open(orb_rpt_path, 'w', encoding='utf-8') as f:
@@ -223,7 +243,6 @@ def generate_dbc_reports(results, emin, emax, delta_ef, cwd="."):
             g_idx = r['global_idx']
             s_up = r['UP']
             s_dw = r['DW']
-
             delta_ex_d = s_dw['d_center'] - s_up['d_center']
 
             for spin in ['UP', 'DW']:
@@ -233,12 +252,12 @@ def generate_dbc_reports(results, emin, emax, delta_ef, cwd="."):
                 c_dxy = f"{s_data['dxy'][0]:.4f}"
                 c_dxz = f"{s_data['dxz'][0]:.4f}"
                 c_dyz = f"{s_data['dyz'][0]:.4f}"
-                c_eg = f"{s_data['eg_center']:.4f}"
-                c_t2g = f"{s_data['t2g_center']:.4f}"
-                c_d = f"{s_data['d_center']:.4f}"
+                c_eg = f"{s_data['eg_center']:^11.4f}"
+                c_t2g = f"{s_data['t2g_center']:^12.4f}"
+                c_d = f"{s_data['d_center']:^11.4f}"
 
                 s_dex = f"{delta_ex_d:10.4f}" if spin == 'DW' else f"{'-':^16}"
-                f.write(f"{tag:^8} | {g_idx:^6d} | {spin:^6} | {c_dz2:^9} | {c_dx2:^9} | {c_dxy:^9} | {c_dxz:^9} | {c_dyz:^9} | {c_eg:^11} | {c_t2g:^12} | {c_d:^11} | {s_dex:^16}\n")
+                f.write(f"{tag:^8} | {g_idx:^6d} | {spin:^6} | {c_dz2:^9} | {c_dx2:^9} | {c_dxy:^9} | {c_dxz:^9} | {c_dyz:^9} | {c_eg} | {c_t2g} | {c_d} | {s_dex:^16}\n")
             f.write("-" * 158 + "\n")
         f.write("=" * 158 + "\n")
 
@@ -272,7 +291,6 @@ def run_dbc_workflow(args=None):
     else:
         print("[-] 提示: 未在 OUTCAR 中检测到磁矩信息，磁矩列将默认为 0.0000。")
 
-    # 1. 支持交互式输入单元素或多元素
     print("\n[可选输入示例]: 'Fe' (单一元素) | 'Fe, Co' (多种元素) | 'Ti, V, Cr' 等")
     raw_target_in = input("[?] 请输入待计算的目标过渡金属元素 (多个用逗号或空格隔开): ").strip()
     if not raw_target_in:
@@ -296,7 +314,7 @@ def run_dbc_workflow(args=None):
     total_atom_count = sum(len(atoms) for _, atoms in element_groups)
     print(f"\n[√] 成功锁定待计算目标金属，共计包含 {total_atom_count} 个原子。")
 
-    # 阶段一：批量生成并归档各金属原子独立 PDOS
+    # 阶段一：批量生成各金属独立 PDOS
     print("\n" + "=" * 90)
     print(" 🚀 [阶段一] 开始批量生成并归档各金属原子独立 d-DOS 文件...")
     print("=" * 90)
@@ -327,40 +345,41 @@ def run_dbc_workflow(args=None):
     print(f"[√] 🎉 阶段一完成: 所有 {len(atom_file_tasks)} 个金属原子的独立 PDOS 文件归档完毕！")
     print("-" * 90)
 
-    # 阶段二：计算并提供自适应推荐下限，支持手动覆盖
+    # 阶段二：配置积分区间并输出体系选型指南
     print("\n" + "=" * 90)
-    print(" 📊 [阶段二] 正在配置积分区间并计算 d-带重心与前线活性态密度...")
+    print(" 📊 [阶段二] 正在配置 d-带重心与前线活性积分能量区间")
     print("=" * 90)
 
-    detected_mins = []
+    actual_min = -10.0
+    actual_max = 6.0
     for _, _, dat_file in atom_file_tasks:
         if dat_file.exists():
             test_energy, _, _ = parse_pdos_file(dat_file)
             if test_energy is not None and len(test_energy) > 0:
-                detected_mins.append(float(np.min(test_energy)))
+                actual_min = float(np.min(test_energy))
+                actual_max = float(np.max(test_energy))
+                break
 
-    actual_min = min(detected_mins) if detected_mins else -12.0
-
-    # 物理建议：价带占有态常规截断至 -10.0 eV，避免纳入深层 3p/3s 半芯态噪声
     rec_emin = max(-10.0, actual_min)
-    rec_emax = 0.0
+    rec_emax = min(6.0, actual_max)
 
-    print(f"\n[1. d 带总能带重心积分区间设置 (相对于 Fermi Level = 0 eV)]")
-    print(f"  💡 能谱探测下界: {actual_min:.2f} eV | 物理推荐有效下限: {rec_emin:.2f} eV (价带已占区)")
-    print(f"  💡 积分上限固化为费米面 E_F = 0.00 eV (符合 d 带中心仅考察价电子的定义)")
-    
-    emin_in = input(f"  [?] 能量下限 E_min (eV, 直接回车采用推荐值 {rec_emin:.2f}): ").strip()
-    emax_in = input(f"  [?] 能量上限 E_max (eV, 直接回车采用默认 0.00): ").strip()
+    print(" 💡 【d-带中心与晶体场裂分积分原则与物理边界】:")
+    print("    1. 物理基准: 经典催化 d-band center 通常仅统计已占价带；但在配位多面体中，eg* 轨道属于强 σ 反键态，")
+    print("       其主峰大多处于导带 (E > 0 eV)。若仅截断在 0 eV，反键态丢失将人为导致 eg 能量被配体成键带拖拽下沉。")
+    print(f"    2. 推荐全局区间: [{rec_emin:.2f}, {rec_emax:.2f}] eV (与 cfs.py 保持自洽，完整包裹价带与导带反键峰)")
+    print("    3. 前线窗口: ΔE 为费米面正下方积分宽度 [-ΔE, 0.00] eV，用于统计已占前沿活性电子密度")
+    print("    --------------------------------------------------------------------------------------")
+
+    emin_in = input(f"  [?] 能带积分下限 E_min (eV, 直接回车采用推荐值 {rec_emin:.2f}): ").strip()
+    emax_in = input(f"  [?] 能带积分上限 E_max (eV, 包含导带 eg* 建议回车默认 {rec_emax:.2f}): ").strip()
 
     emin = float(emin_in) if emin_in else rec_emin
     emax = float(emax_in) if emax_in else rec_emax
 
-    print(f"\n[2. 费米面下方前线活性价电子区间设置]")
-    print(f"  💡 定义考察区间为 [E_F - ΔE, E_F] (即费米能级下方多少 eV 内的积分)")
-    delta_ef_in = input("  [?] 请输入考察能量窗口宽度 ΔE (eV, 直接回车采用默认 1.0 eV): ").strip()
+    delta_ef_in = input("  [?] 费米面下方近邻前线窗口宽度 ΔE (eV, 直接回车采用默认 1.00 eV): ").strip()
     delta_ef = float(delta_ef_in) if delta_ef_in else 1.0
 
-    print(f"\n  [+] 总能带积分窗口已锁定 : [{emin:.2f}, {emax:.2f}] eV")
+    print(f"\n  [+] 能带积分区间已锁定 : [{emin:.2f}, {emax:.2f}] eV")
     print(f"  [+] 前线活性积分区间已锁定 : [{-delta_ef:.2f}, 0.00] eV")
 
     d_orbitals = ['dz2', 'dx2-y2', 'dxy', 'dxz', 'dyz']
@@ -389,13 +408,13 @@ def run_dbc_workflow(args=None):
             dos_dict['DW'][orb] = dos_dw
             dos_dict['TOTAL'][orb] = dos_tot
 
-            c_tot, int_tot, n_tot = calc_band_center(energy, dos_tot, emin, emax, delta_ef)
-            c_up, int_up, n_up = calc_band_center(energy, dos_up, emin, emax, delta_ef)
-            c_dw, int_dw, n_dw = calc_band_center(energy, dos_dw, emin, emax, delta_ef)
+            c_tot, int_tot, n_occ_tot, _ = calc_band_center(energy, dos_tot, emin, emax, delta_ef)
+            c_up, int_up, n_occ_up, _ = calc_band_center(energy, dos_up, emin, emax, delta_ef)
+            c_dw, int_dw, n_occ_dw, _ = calc_band_center(energy, dos_dw, emin, emax, delta_ef)
 
-            atom_res['total'][orb] = (c_tot, int_tot, n_tot)
-            atom_res['UP'][orb] = (c_up, int_up, n_up)
-            atom_res['DW'][orb] = (c_dw, int_dw, n_dw)
+            atom_res['total'][orb] = (c_tot, int_tot, n_occ_tot)
+            atom_res['UP'][orb] = (c_up, int_up, n_occ_up)
+            atom_res['DW'][orb] = (c_dw, int_dw, n_occ_dw)
 
         # 汇总 eg, t2g 与全体 3d 轨道
         for spin_key in ['total', 'UP', 'DW']:
@@ -405,14 +424,16 @@ def run_dbc_workflow(args=None):
             t2g_dos = target_dos['dxy'] + target_dos['dxz'] + target_dos['dyz']
             all_d_dos = eg_dos + t2g_dos
 
-            eg_center, eg_int, eg_near_ef = calc_band_center(energy, eg_dos, emin, emax, delta_ef)
-            t2g_center, t2g_int, t2g_near_ef = calc_band_center(energy, t2g_dos, emin, emax, delta_ef)
-            d_center, d_int, d_near_ef = calc_band_center(energy, all_d_dos, emin, emax, delta_ef)
+            eg_c, eg_int, eg_occ, _ = calc_band_center(energy, eg_dos, emin, emax, delta_ef)
+            t2g_c, t2g_int, t2g_occ, _ = calc_band_center(energy, t2g_dos, emin, emax, delta_ef)
+            d_c, d_int, d_occ, d_near_ef = calc_band_center(energy, all_d_dos, emin, emax, delta_ef)
 
-            atom_res[spin_key]['eg_center'] = eg_center
-            atom_res[spin_key]['t2g_center'] = t2g_center
-            atom_res[spin_key]['d_center'] = d_center
-            atom_res[spin_key]['d_int'] = d_int
+            atom_res[spin_key]['d_center'] = d_c
+            atom_res[spin_key]['eg_center'] = eg_c
+            atom_res[spin_key]['t2g_center'] = t2g_c
+            atom_res[spin_key]['d_occ'] = d_occ
+            atom_res[spin_key]['eg_occ'] = eg_occ
+            atom_res[spin_key]['t2g_occ'] = t2g_occ
             atom_res[spin_key]['d_near_ef'] = d_near_ef
 
         results.append(atom_res)
@@ -425,21 +446,31 @@ def run_dbc_workflow(args=None):
     print(f"    • 轨道分解与自旋裂分报告 (Orbital & Spin)   : {rpt_orb.resolve()}")
     print("=" * 90)
 
-    # 终端紧凑预览
-    near_col_header = f"N_d(EF-{delta_ef:.2f}eV, e)"
+    # 终端预览
+    near_col_header = f"N_d(EF-{delta_ef:.2f}eV)"
     print("\n📋 【计算结果预览 (Total DOS 紧凑展示)】:")
-    print(f"{'Atom':^8} | {'Line#':^6} | {'d-Center(eV)':^14} | {'eg-Center(eV)':^14} | {'t2g-Center(eV)':^15} | {'N_d (int, e)':^13} | {near_col_header:^20} | {'Mag(mu_B)':^11}")
-    print("-" * 115)
+    print(f"{'Atom':^8} | {'Line#':^6} | {'d-Center(eV)':^14} | {'eg-Center(eV)':^14} | {'t2g-Center(eV)':^15} | {'10Dq(eV)':^10} | {'N_d(occ)':^10} | {near_col_header:^16} | {'n_eg(occ)':^11} | {'eg_Filling':^16}")
+    print("-" * 138)
     for r in results[:12]:
         tag = r['tag']
         g_idx = r['global_idx']
         d_tot = r['total']
-        mag_val = r.get('mag', 0.0)
+        n_eg_occ = d_tot['eg_occ']
+        ten_dq = d_tot['eg_center'] - d_tot['t2g_center']
 
-        print(f"{tag:^8} | {g_idx:^6d} | {d_tot['d_center']:^14.4f} | {d_tot['eg_center']:^14.4f} | {d_tot['t2g_center']:^15.4f} | {d_tot['d_int']:^13.4f} | {d_tot['d_near_ef']:^20.4f} | {mag_val:^11.4f}")
+        if abs(n_eg_occ - 1.0) <= 0.35:
+            eg_filling_str = "eg ~ 1 (Optimal)"
+        elif n_eg_occ < 0.65:
+            eg_filling_str = "eg < 1 (Low)"
+        elif n_eg_occ <= 2.2:
+            eg_filling_str = "eg ~ 2 (Filled)"
+        else:
+            eg_filling_str = "eg > 2 (High)"
+
+        print(f"{tag:^8} | {g_idx:^6d} | {d_tot['d_center']:^14.4f} | {d_tot['eg_center']:^14.4f} | {d_tot['t2g_center']:^15.4f} | {ten_dq:^10.4f} | {d_tot['d_occ']:^10.4f} | {d_tot['d_near_ef']:^16.4f} | {n_eg_occ:^11.4f} | {eg_filling_str:^16}")
     if len(results) > 12:
-        print(f"{'...':^115} (共 {len(results)} 个金属位点，完整明细见 DBC_REPORT_TOTAL.txt)")
-    print("-" * 115 + "\n")
+        print(f"{'...':^138} (共 {len(results)} 个金属位点，完整明细见 DBC_REPORT_TOTAL.txt)")
+    print("-" * 138 + "\n")
 
 
 if __name__ == "__main__":

@@ -123,6 +123,9 @@ def main():
     elif cmd == 'cohp':
         esc.run_cohp_workflow(args)
 
+    elif cmd in ['bca', 'band_coupling', 'coupling']:
+        esc.run_bca_workflow(args)
+
     elif cmd in ['cfs', '10dq']:
         esc.run_cfs_workflow(args)
 
