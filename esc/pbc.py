@@ -17,7 +17,8 @@ def integrate_curve(y, x):
 
 def parse_poscar_full(poscar_path="POSCAR"):
     """
-    解析 POSCAR：提取晶格基矢、元素顺序、原子映射与笛卡尔直角坐标
+    鲁棒解析 POSCAR：
+    自动兼容 Selective dynamics、Direct/Cartesian 大小写、无元素符号的旧版格式以及缩放因子
     """
     poscar_p = Path(poscar_path)
     if not poscar_p.exists():
@@ -27,28 +28,44 @@ def parse_poscar_full(poscar_path="POSCAR"):
         lines = [line.strip() for line in f if line.strip()]
 
     scale = float(lines[1].split()[0])
-    lattice = np.array([[float(x) for x in lines[i].split()] for i in range(2, 5)]) * scale
+    lattice = np.array([[float(x) for x in lines[i].split()[:3]] for i in range(2, 5)]) * scale
 
+    # 判断第 6 行是元素名称还是原子数目 (VASP 5+ vs VASP 4)
     line5_parts = lines[5].split()
     if line5_parts[0].isalpha():
         elements = line5_parts
         counts = [int(x) for x in lines[6].split()]
-        coord_start = 8 if lines[7].lower().startswith('s') else 7
+        check_start_idx = 7
     else:
         counts = [int(x) for x in line5_parts]
         elements = [f"X{i+1}" for i in range(len(counts))]
-        coord_start = 7 if lines[6].lower().startswith('s') else 6
+        check_start_idx = 6
 
-    is_direct = 'd' in lines[coord_start - 1].lower()
+    # 动态跳过可能存在的 'Selective dynamics' 行并抓取坐标模式 (Direct 或 Cartesian)
+    is_direct = True
+    coord_start = check_start_idx
+    for idx in range(check_start_idx, len(lines)):
+        first_word = lines[idx].split()[0].lower()
+        if first_word.startswith('s'):  # Selective dynamics
+            continue
+        elif first_word.startswith('d'):  # Direct
+            is_direct = True
+            coord_start = idx + 1
+            break
+        elif first_word.startswith('c') or first_word.startswith('k'):  # Cartesian
+            is_direct = False
+            coord_start = idx + 1
+            break
 
     atom_map = {el: [] for el in elements}
     coords = []
     current_idx = 1
-
     row_idx = coord_start
+
     for el, count in zip(elements, counts):
         for local_i in range(1, count + 1):
             tag = f"{el}{local_i}"
+            # 仅截取前三列浮点数，自动过滤后面的 'T T T' 等 Selective 标志
             c_parts = [float(x) for x in lines[row_idx].split()[:3]]
             row_idx += 1
             atom_map[el].append({

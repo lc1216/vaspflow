@@ -57,7 +57,8 @@ def show_help():
  - python vaspflow.py cfs                      : 🚀 晶体场分裂能定量计算 (按元素建立独立归档仓库，批量提取 5 个 d 轨道并导出 TOTAL 与 SPIN 两份报告)
  - python vaspflow.py pbc                      : 🚀 配体 p-带中心与阴离子活性分析 (交互自选配体元素与近费米面前线窗口 ΔE，导出 TOTAL 与 ORBITAL 报告)
  - python vaspflow.py dbc                      : 🚀 金属 d-带中心与前线活性分析 (自动提取 5 个 d 轨道，计算总 d、eg、t2g 中心及费米面近邻占据量)
- 
+ - python vaspflow.py rsh                      : 🚀 LOBSTER 实空间哈密顿矩阵解析 (提取 t_dp/t_dd 轨间跳跃积分，解耦 sigma/pi 成键并模拟电子转移特征时间 tau)
+
  【🎵 FREQ 模块 - 振动频率与吉布斯自由能分析】
  - python vaspflow.py freq [文件夹名]          : 🚀 振动频率计算自动化环境组装 (自适应识别孤立分子 vs 表面吸附；表面模型自动定位吸附质，支持完全固定基底或放开表层成键原子，写入 IBRION=5 与精密 Hessian 标签，默认目录 freq)
 

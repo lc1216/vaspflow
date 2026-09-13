@@ -132,6 +132,9 @@ def main():
     elif cmd in ['dbc', 'dband', 'd_band']:
         esc.run_dbc_workflow(args)
 
+    elif cmd in ['rsh', 'hamiltonian', 'hopping']:
+        esc.run_rsh_workflow(args)
+
     elif cmd in ['wf', 'workfunction']:
         esc.run_wf_workflow(args)
 

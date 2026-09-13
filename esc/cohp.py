@@ -64,11 +64,12 @@ class LobsterinGenerator:
         self.save_proj = True
         self.fatband = True
         self.skip_car = True
+        self.write_real_space_hamiltonian = False
         self.bonds = []
 
     def set_controls_from_mask(self, mask_str="1111110"):
         mask = mask_str.strip()
-        if len(mask) == 7:
+        if len(mask) >= 7:
             self.skip_dos = (mask[0] == '0')
             self.skip_coop = (mask[1] == '0')
             self.skip_pop = (mask[2] == '0')
@@ -76,6 +77,8 @@ class LobsterinGenerator:
             self.save_proj = (mask[4] == '1')
             self.fatband = (mask[5] == '1')
             self.skip_car = (mask[6] == '0')
+        if len(mask) >= 8:
+            self.write_real_space_hamiltonian = (mask[7] == '1')
 
     def add_bond(self, atom1_idx, atom2_idx):
         self.bonds.append((atom1_idx, atom2_idx))
@@ -97,6 +100,7 @@ class LobsterinGenerator:
         if self.save_proj: lines.append("saveProjectionToFile")
         if self.fatband: lines.append("createFatband")
         if self.skip_car: lines.append("skipCar")
+        if self.write_real_space_hamiltonian: lines.append("writeRealSpaceHamiltonian")
         lines.append("")
 
         for el in self.elements:
@@ -279,13 +283,8 @@ def run_cohp_workflow(args=None):
     print("\n[COHP 成键分析模式选择]")
     print("  [1] 指定两个原子 (如 Fe1 O4 或 Fe2-O1，点对点精确计算，无需搜索半径)")
     print("  [2] 指定某个中心原子与该原子所有的对应配体 (如中心 Fe1，按搜索半径锁定)")
-    print("  [3] 指定某类中心原子与该类所有原子的对应配体 (如中心 Fe，按搜索半径批量锁定)")
+    print("  [3] 指定一类或多类中心原子与对应配体 (如 'Fe, Co'，分别定制半径并批量锁定)")
     mode = input("请选择成键模式序号 (1/2/3, 回车默认 1): ").strip() or "1"
-
-    r_max = 3.0
-    if mode in ['2', '3']:
-        r_input = input("  [?] 请输入配体最大搜索截断半径 R_max (单位 Å, 回车默认 3.0): ").strip()
-        r_max = float(r_input) if r_input else 3.0
 
     print("\n" + "-" * 70)
     print(" 📌 结构内元素及对应原子编号范围:")
@@ -317,24 +316,52 @@ def run_cohp_workflow(args=None):
                 break
             print("[-] 标签输入无效，请重新输入。")
 
+        r_input = input("  [?] 请输入配体最大搜索截断半径 R_max (单位 Å, 回车默认 3.0): ").strip()
+        r_max = float(r_input) if r_input else 3.0
+
         ligands_in = input("  [?] 请输入候选配体元素种类 (多个用空格隔开，直接回车或输入 'all' 表示全部种类): ").strip()
         ligand_list = None if (not ligands_in or ligands_in.lower() == 'all') else ligands_in.split()
         selected_bonds = find_bonds_by_center(c_idx, coords, cell, atom_symbols, r_max, ligand_list)
 
     elif mode == '3':
         while True:
-            target_el = input("  [?] 请输入指定的一类中心原子元素化学符号 (如 Fe): ").strip()
-            if target_el in elements:
+            target_in = input("  [?] 请输入指定的一类或多类中心原子元素 (如 'Fe' 或 'Fe, Co'): ").strip()
+            tokens = [t.strip() for t in re.split(r'[,;\s]+', target_in) if t.strip()]
+            
+            matched_centers = []
+            for t in tokens:
+                matched_el = next((e for e in elements if e.lower() == t.lower()), None)
+                if matched_el and matched_el not in matched_centers:
+                    matched_centers.append(matched_el)
+                elif not matched_el:
+                    print(f"  [-] 警告: 元素 '{t}' 不在当前体系中，已忽略。")
+            
+            if matched_centers:
                 break
-            print("[-] 元素不存在，请重新输入。")
+            print("[-] 未匹配到任何有效元素，请重新输入。")
 
-        ligands_in = input(f"  [?] 请输入中心元素 【{target_el}】 的候选配体元素 (回车默认全部): ").strip()
-        ligand_list = None if (not ligands_in or ligands_in.lower() == 'all') else ligands_in.split()
+        # 依次针对每种中心元素配置搜索半径和候选配体
+        seen_pairs = set()  # 防止多中心元素互为配体时产生重复成键
+        for target_el in matched_centers:
+            print(f"\n  ⚙️  正在配置中心元素 【{target_el}】 的检索规则:")
+            r_in = input(f"      [?] 请输入 【{target_el}】 的搜索半径 R_max (单位 Å, 回车默认 2.5): ").strip()
+            r_max = float(r_in) if r_in else 2.5
 
-        for idx, sym in enumerate(atom_symbols):
-            if sym == target_el:
-                b_list = find_bonds_by_center(idx, coords, cell, atom_symbols, r_max, ligand_list)
-                selected_bonds.extend(b_list)
+            lig_in = input(f"      [?] 请输入 【{target_el}】 的候选配体元素 (回车默认全部): ").strip()
+            lig_list = None if (not lig_in or lig_in.lower() == 'all') else [x.strip() for x in re.split(r'[,;\s]+', lig_in) if x.strip()]
+
+            # 遍历结构中该元素的所有原子
+            added_for_el = 0
+            for idx, sym in enumerate(atom_symbols):
+                if sym == target_el:
+                    b_list = find_bonds_by_center(idx, coords, cell, atom_symbols, r_max, lig_list)
+                    for c_i, t_i, d in b_list:
+                        pair_key = tuple(sorted((c_i, t_i)))
+                        if pair_key not in seen_pairs:
+                            seen_pairs.add(pair_key)
+                            selected_bonds.append((c_i, t_i, d))
+                            added_for_el += 1
+            print(f"      [√] 中心元素 【{target_el}】 检索完毕，新增捕获 {added_for_el} 条有效成键。")
 
     if not selected_bonds:
         print("[-] 未在选定规则下检索到任何成键！")
@@ -389,8 +416,17 @@ def run_cohp_workflow(args=None):
     basis_in = input("  [?] 基组选择 (0=bunge, 1=koga, 2=pbeVaspFit2015, 回车默认 2): ").strip() or "2"
     gen.basis_type = LobsterinGenerator.BASIS_PRESETS.get(basis_in, 'pbeVaspFit2015')
 
-    mask_in = input("  [?] 7位控制掩码 (回车默认 1111110): ").strip() or "1111110"
+    mask_in = input("  [?] 控制掩码 (回车默认 1111110, 支持 8 位掩码控制实空间哈密顿量): ").strip() or "1111110"
     gen.set_controls_from_mask(mask_in)
+
+    # 若掩码未满 8 位，则提供显式确认开关
+    if len(mask_in.strip()) < 8:
+        h_real_in = input("  [?] 是否输出实空间哈密顿矩阵 writeRealSpaceHamiltonian? (y/n, 回车默认 n): ").strip().lower()
+        if h_real_in in ['y', 'yes', '1', 'true']:
+            gen.write_real_space_hamiltonian = True
+
+    if gen.write_real_space_hamiltonian:
+        print("      -> 已激活实空间哈密顿矩阵输出: 【writeRealSpaceHamiltonian】")
 
     for a1, a2, _ in selected_bonds:
         gen.add_bond(a1 + 1, a2 + 1)

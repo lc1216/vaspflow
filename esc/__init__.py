@@ -13,6 +13,7 @@ from .cfs import run_cfs_workflow
 from .pbc import run_pbc_workflow
 from .wf import run_wf_workflow
 from .dbc import run_dbc_workflow
+from .rsh import run_rsh_workflow
 
 __all__ = [
     'run_bader_workflow',
@@ -29,4 +30,5 @@ __all__ = [
     'LobsterinGenerator',
     'run_wf_workflow',
     'run_dbc_workflow',
+    'run_rsh_workflow',
 ]
