@@ -1,13 +1,4 @@
 # -*- coding: utf-8 -*-
-"""
-VASPFLOW BCA: 过渡金属 d - 配体 p 能带耦合中心差分析
-增强版：
-1. 自适应配位壳层识别
-2. 配位多面体自动分类（Oh / Td / Square-planar 等）
-3. 含键长衰减的共价度评分
-4. ZSA 分类降级为参考信息并强制警告
-"""
-
 import os
 import sys
 import re
@@ -80,6 +71,42 @@ def parse_poscar_full(poscar_path="POSCAR"):
     return lattice, elements, atom_map, coords_dict
 
 
+def parse_incar_hubbard(incar_path="INCAR", poscar_path="POSCAR"):
+    incar_p, poscar_p = Path(incar_path), Path(poscar_path)
+    hubbard_map = {}
+    if not incar_p.exists() or not poscar_p.exists():
+        return hubbard_map
+
+    with open(poscar_p, 'r', encoding='utf-8', errors='ignore') as f:
+        lines = [line.strip() for line in f if line.strip()]
+    line5_parts = lines[5].split()
+    elements = line5_parts if line5_parts[0].isalpha() else None
+    if not elements:
+        return hubbard_map
+
+    ldau_active = False
+    lda_l_list, lda_u_list = [], []
+
+    with open(incar_p, 'r', encoding='utf-8', errors='ignore') as f:
+        for line in f:
+            clean = line.split('#')[0].split('!')[0].strip()
+            if not clean:
+                continue
+            if re.match(r'^LDAU\s*=', clean, re.IGNORECASE):
+                val = clean.split('=')[1].strip().upper()
+                if val in ['.TRUE.', 'TRUE', '.T.', 'T', '1']:
+                    ldau_active = True
+            elif re.match(r'^LDAUL\s*=', clean, re.IGNORECASE):
+                lda_l_list = [int(x) for x in clean.split('=')[1].strip().split()]
+            elif re.match(r'^LDAUU\s*=', clean, re.IGNORECASE):
+                lda_u_list = [float(x) for x in clean.split('=')[1].strip().split()]
+
+    if ldau_active and len(lda_l_list) == len(elements) and len(lda_u_list) == len(elements):
+        for el, l_val, u_val in zip(elements, lda_l_list, lda_u_list):
+            hubbard_map[el] = {'LDAUL': l_val, 'LDAUU': u_val}
+    return hubbard_map
+
+
 def parse_outcar_last_magnetic_moments(outcar_path="OUTCAR"):
     outcar_p = Path(outcar_path)
     if not outcar_p.exists():
@@ -115,7 +142,6 @@ def pbc_distance(coord1, coord2, lattice):
 
 
 def pbc_vector(coord1, coord2, lattice):
-    """返回最小镜像笛卡尔向量"""
     diff = coord2 - coord1
     inv_lat = np.linalg.inv(lattice)
     frac_diff = np.dot(diff, inv_lat)
@@ -169,19 +195,6 @@ def find_orbital_cols(col_names, g_idx, orb_name):
     return up_idx, dw_idx
 
 
-def extract_pdos_via_vaspkit(g_idx, tag, dest_file, orbitals, cwd="."):
-    input_str = "115\n"
-    for orb in orbitals:
-        input_str += f"{g_idx}\n{orb}\n"
-    input_str += "\n"
-    subprocess.run(['vaspkit'], input=input_str, cwd=cwd, text=True, capture_output=True)
-    src_file = Path(cwd) / "PDOS_USER.dat"
-    if src_file.exists() and src_file.stat().st_size > 0:
-        shutil.copy2(src_file, dest_file)
-        return True
-    return False
-
-
 def get_or_extract_atom_pdos(g_idx, tag, elem, orb_type, cwd="."):
     base_dir = Path(cwd)
     folder = base_dir / f"{elem}_pdos"
@@ -192,15 +205,21 @@ def get_or_extract_atom_pdos(g_idx, tag, elem, orb_type, cwd="."):
         return dest_file
 
     orbitals = ['dz2', 'dx2-y2', 'dxy', 'dxz', 'dyz'] if orb_type == 'd' else ['px', 'py', 'pz']
-    success = extract_pdos_via_vaspkit(g_idx, tag, dest_file, orbitals, cwd=cwd)
-    return dest_file if success else None
+    input_str = "115\n"
+    for orb in orbitals:
+        input_str += f"{g_idx}\n{orb}\n"
+    input_str += "\n"
+    subprocess.run(['vaspkit'], input=input_str, cwd=cwd, text=True, capture_output=True)
+    src_file = Path(cwd) / "PDOS_USER.dat"
+    if src_file.exists() and src_file.stat().st_size > 0:
+        shutil.copy2(src_file, dest_file)
+        return dest_file
+    return None
 
 
 def determine_first_shell(lig_dists, max_cn=8, gap_factor=1.30, absolute_cutoff=3.2):
-    """自适应第一壳层识别"""
     if not lig_dists:
         return []
-
     first_shell = []
     prev_d = None
     for d, tag in lig_dists:
@@ -212,22 +231,16 @@ def determine_first_shell(lig_dists, max_cn=8, gap_factor=1.30, absolute_cutoff=
         prev_d = d
         if len(first_shell) >= max_cn:
             break
-
     if len(first_shell) < 3 and len(lig_dists) >= 3:
         first_shell = lig_dists[:min(4, len(lig_dists))]
     return first_shell
 
 
 def classify_coordination_polyhedron(central_coord, neighbor_coords, lattice):
-    """
-    根据第一壳层键长 + 键角自动识别配位多面体。
-    返回: label, cn, r_avg, r_std, angle_info
-    """
     if len(neighbor_coords) == 0:
-        return "Unknown", 0, 0.0, 0.0, {}
+        return "Unknown", 0, 0.0, 0.0
 
-    dists = []
-    vectors = []
+    dists, vectors = [], []
     for ncoord in neighbor_coords:
         vec = pbc_vector(central_coord, ncoord, lattice)
         d = np.linalg.norm(vec)
@@ -249,7 +262,6 @@ def classify_coordination_polyhedron(central_coord, neighbor_coords, lattice):
     mean_angle = float(np.mean(angles))
     std_angle = float(np.std(angles)) if len(angles) > 1 else 0.0
 
-    # 启发式分类
     if cn == 2:
         label = "Linear"
     elif cn == 3:
@@ -267,7 +279,7 @@ def classify_coordination_polyhedron(central_coord, neighbor_coords, lattice):
         if 82.0 < mean_angle < 98.0 and std_angle < 15.0 and r_std < 0.20:
             label = "Octahedral (Oh)"
         elif r_std >= 0.20:
-            label = "Distorted Oh (JT?)"
+            label = "Distorted Oh"
         else:
             label = "CN6 (distorted)"
     elif cn >= 7:
@@ -275,13 +287,7 @@ def classify_coordination_polyhedron(central_coord, neighbor_coords, lattice):
     else:
         label = f"CN{cn}"
 
-    angle_info = {
-        'mean_angle': mean_angle,
-        'std_angle': std_angle,
-        'min_angle': float(np.min(angles)),
-        'max_angle': float(np.max(angles))
-    }
-    return label, cn, r_avg, r_std, angle_info
+    return label, cn, r_avg, r_std
 
 
 def generate_bca_reports(results, emin, emax, u_eff, cwd="."):
@@ -290,31 +296,29 @@ def generate_bca_reports(results, emin, emax, u_eff, cwd="."):
     spin_rpt = cwd_path / "BCA_REPORT_SPIN.txt"
 
     with open(total_rpt, 'w', encoding='utf-8') as f:
-        f.write("=" * 200 + "\n")
+        f.write("=" * 205 + "\n")
         f.write("                           TRANSITION METAL d - LIGAND p INTERFACE COUPLING REPORT (TOTAL DOS)\n")
-        f.write(f" Energy Integration Window: [{emin:.3f}, {emax:.3f}] eV (Fermi Level = 0.00 eV) | U_eff = {u_eff:.2f} eV (for reference only)\n")
-        f.write("=" * 200 + "\n")
-        f.write(f"{'TM-Site':^9} | {'Polyhedron':^18} | {'CN':^4} | {'R_avg':^7} | {'R_std':^6} | {'eps_d':^9} | {'eps_p':^9} | {'Delta_dp':^10} | {'H_cov':^9} | {'dd_dp':^8} | {'Mag':^7} | {'ZSA_ref':^14} | {'Redox':^14} | {'Coupling':^14}\n")
-        f.write("-" * 200 + "\n")
+        f.write(f" Integration Window: [{emin:.3f}, {emax:.3f}] eV | Reference U_eff = {u_eff:.2f} eV (Extracted from INCAR/Default)\n")
+        f.write("=" * 205 + "\n")
+        f.write(f"{'TM-Site':^9} | {'Polyhedron':^18} | {'CN':^4} | {'R_avg':^7} | {'R_std':^6} | {'eps_d':^9} | {'eps_p':^9} | {'Delta_dp':^10} | {'H_cov':^9} | {'dd_dp':^8} | {'Mag':^7} | {'ZSA_ref':^14} | {'Redox Center':^16} | {'Coupling Regime':^16}\n")
+        f.write("-" * 205 + "\n")
         for r in results:
             f.write(f"{r['tm_tag']:^9} | {r['polyhedron']:^18} | {r['cn']:^4d} | {r['r_avg']:^7.3f} | {r['r_std']:^6.3f} | "
                     f"{r['eps_d_tot']:^9.3f} | {r['eps_p_tot']:^9.3f} | {r['delta_dp_tot']:^10.3f} | {r['h_cov']:^9.3f} | "
-                    f"{r['dd_dp']:^8.3f} | {r['mag']:^7.3f} | {r['zsa_state']:^14} | {r['redox_center']:^14} | {r['regime']:^14}\n")
-        f.write("=" * 200 + "\n")
+                    f"{r['dd_dp']:^8.3f} | {r['mag']:^7.3f} | {r['zsa_state']:^14} | {r['redox_center']:^16} | {r['regime']:^16}\n")
+        f.write("=" * 205 + "\n")
         f.write(" [DESCRIPTORS & LIMITATIONS]\n")
-        f.write("  1. Polyhedron          : Automatically classified from first-shell bond lengths and angles.\n")
-        f.write("  2. Delta_dp            : |eps_d - eps_p| from band centers (includes hybridization shifts).\n")
-        f.write("  3. H_cov               : (1/Delta_dp²) × (R0/R_avg)^n   (empirical ranking with distance decay).\n")
-        f.write("  4. ZSA_ref             : Reference only (Delta_dp ? U_eff). Valid solely for insulating strongly-correlated systems.\n")
-        f.write("                         NO band-gap check is performed. Do NOT treat as definitive classification.\n")
-        f.write("  5. Redox               : Simple on-site energy comparison (eps_d vs eps_p).\n")
-        f.write("  6. Coupling Regime     : Strong Covalent / Intermediate / Localized based on Delta_dp magnitude.\n")
-        f.write("=" * 200 + "\n")
+        f.write("  1. Polyhedron          : Classified from first-shell coordination bond lengths and angles.\n")
+        f.write("  2. Delta_dp            : |eps_d - eps_p| band center mismatch evaluated at the local polyhedral interface.\n")
+        f.write("  3. H_cov               : (1/Delta_dp²) × (R0/R_avg)^3.5 (Harrison-type distance-decay empirical covalency ranking).\n")
+        f.write("  4. ZSA_ref             : Reference only (Delta_dp vs U_eff). Assumes strongly-correlated insulating state (no band gap check).\n")
+        f.write("  5. Redox Center        : Qualitative initial-state comparison between ligand-p and metal-d energies.\n")
+        f.write("=" * 205 + "\n")
 
     with open(spin_rpt, 'w', encoding='utf-8') as f:
         f.write("=" * 170 + "\n")
         f.write("                         TRANSITION METAL d - LIGAND p INTERFACE COUPLING (SPIN-RESOLVED)\n")
-        f.write(f" Energy Integration Window: [{emin:.3f}, {emax:.3f}] eV\n")
+        f.write(f" Window: [{emin:.3f}, {emax:.3f}] eV\n")
         f.write("=" * 170 + "\n")
         f.write(f"{'TM-Site':^9} | {'Polyhedron':^18} | {'Spin':^5} | {'eps_d':^9} | {'eps_p':^9} | {'Delta_dp':^10} | {'eg_c':^9} | {'t2g_c':^9} | {'ZSA_ref':^14}\n")
         f.write("-" * 170 + "\n")
@@ -333,30 +337,30 @@ def generate_bca_reports(results, emin, emax, u_eff, cwd="."):
 
 
 def run_bca_workflow(args=None):
-    """增强版 BCA：自适应配位 + 多面体识别 + 改进共价度"""
     base_dir = Path(".")
     print("\n" + "=" * 90)
-    print(" 🧭 VASPFLOW BCA: 过渡金属 d - 配体 p 能带耦合分析（增强版）")
-    print("    · 自适应第一壳层  · 配位多面体自动识别  · 改进共价度评分")
+    print(" 🧭 VASPFLOW BCA: 过渡金属 d - 配体 p 能带中心耦合分析")
     print("=" * 90)
 
     poscar_f = base_dir / "POSCAR"
     doscar_f = base_dir / "DOSCAR"
     outcar_f = base_dir / "OUTCAR"
+    incar_f = base_dir / "INCAR"
 
     if not poscar_f.exists() or not doscar_f.exists():
-        print("[-] 错误: 当前目录下缺失 POSCAR 或 DOSCAR！")
+        print("[-] 错误: 缺失 POSCAR 或 DOSCAR！")
         return
 
     lattice, elements, atom_map, coords_dict = parse_poscar_full(poscar_f)
     mag_moments = parse_outcar_last_magnetic_moments(outcar_f)
+    hubbard_info = parse_incar_hubbard(incar_f, poscar_f)
 
-    print("\n[+] 识别到的晶格元素:")
+    print("\n[+] 晶格元素组成:")
     for el in elements:
         print(f"    • {el:<4s}: {len(atom_map[el])} 个原子")
 
     raw_tm = input("\n[?] 请输入目标过渡金属元素 (如 'Fe' 或 'Fe, Co'): ").strip()
-    raw_lig = input("[?] 请输入配位阴离子/配体元素 (如 'O' 或 'N, C'): ").strip()
+    raw_lig = input("[?] 请输入配位阴离子/配体元素 (如 'C' 或 'O' 或 'N'): ").strip()
     if not raw_tm or not raw_lig:
         print("[-] 输入无效，退出。")
         return
@@ -364,8 +368,20 @@ def run_bca_workflow(args=None):
     tm_elements = [x.strip() for x in re.split(r'[,;\s]+', raw_tm) if x.strip()]
     lig_elements = [x.strip() for x in re.split(r'[,;\s]+', raw_lig) if x.strip()]
 
-    # 准备配体 p-DOS
-    print("\n[+] 准备配体 p-DOS ...")
+    # 自动确认 U_eff
+    auto_u = 0.0
+    for te in tm_elements:
+        matched = next((k for k in elements if k.lower() == te.lower()), None)
+        if matched and matched in hubbard_info:
+            auto_u = max(auto_u, hubbard_info[matched]['LDAUU'])
+
+    default_u = auto_u if auto_u > 0 else 4.0
+    if auto_u > 0:
+        print(f"[+] 从本地 INCAR 识别到目标金属 U_eff = {default_u:.2f} eV")
+    else:
+        print(f"[-] 未检测到 LDAUU，默认采用 U_eff = {default_u:.2f} eV")
+
+    # 提取配体 p-DOS
     lig_atoms_all = []
     for le in lig_elements:
         matched = next((k for k in elements if k.lower() == le.lower()), None)
@@ -378,8 +394,7 @@ def run_bca_workflow(args=None):
         if f:
             lig_files[la['tag']] = (la['global_idx'], f)
 
-    # 准备金属 d-DOS
-    print("[+] 准备过渡金属 d-DOS ...")
+    # 提取金属 d-DOS
     tm_atoms_all = []
     for te in tm_elements:
         matched = next((k for k in elements if k.lower() == te.lower()), None)
@@ -397,18 +412,17 @@ def run_bca_workflow(args=None):
     emin = float(emin_in) if emin_in else -10.0
     emax = float(emax_in) if emax_in else 0.0
 
-    u_in = input("[?] U_eff (eV, 仅作 ZSA 参考, 回车默认 4.0): ").strip()
-    u_eff = float(u_in) if u_in else 4.0
+    u_in = input(f"[?] ZSA 参考 U_eff (eV, 直接回车采用 {default_u:.2f}): ").strip()
+    u_eff = float(u_in) if u_in else default_u
 
-    # 预计算配体 p 中心
+    # 预计算配体 p-band center
     p_orbitals = ['px', 'py', 'pz']
     lig_centers = {}
     for l_tag, (l_gidx, l_path) in lig_files.items():
         energy, col_names, data = parse_pdos_file(l_path)
         if energy is None:
             continue
-        p_up = np.zeros_like(energy)
-        p_dw = np.zeros_like(energy)
+        p_up, p_dw = np.zeros_like(energy), np.zeros_like(energy)
         for po in p_orbitals:
             u_c, d_c = find_orbital_cols(col_names, l_gidx, po)
             if u_c is not None:
@@ -421,7 +435,6 @@ def run_bca_workflow(args=None):
         cp_dw, _ = calc_band_center(energy, p_dw, emin, emax)
         lig_centers[l_tag] = {'tot': cp_tot, 'UP': cp_up, 'DW': cp_dw}
 
-    # 主循环：每个金属位点
     d_orbitals = ['dz2', 'dx2-y2', 'dxy', 'dxz', 'dyz']
     results = []
 
@@ -436,13 +449,9 @@ def run_bca_workflow(args=None):
         if energy is None:
             continue
 
-        # d 轨道重心
-        d_up = np.zeros_like(energy)
-        d_dw = np.zeros_like(energy)
-        eg_up = np.zeros_like(energy)
-        eg_dw = np.zeros_like(energy)
-        t2g_up = np.zeros_like(energy)
-        t2g_dw = np.zeros_like(energy)
+        d_up, d_dw = np.zeros_like(energy), np.zeros_like(energy)
+        eg_up, eg_dw = np.zeros_like(energy), np.zeros_like(energy)
+        t2g_up, t2g_dw = np.zeros_like(energy), np.zeros_like(energy)
 
         for orb in d_orbitals:
             u_c, d_c = find_orbital_cols(col_names, tm_gidx, orb)
@@ -465,7 +474,6 @@ def run_bca_workflow(args=None):
         ct2g_up, _ = calc_band_center(energy, t2g_up, emin, emax)
         ct2g_dw, _ = calc_band_center(energy, t2g_dw, emin, emax)
 
-        # 自适应第一壳层
         tm_pos = coords_dict[tm_tag]
         lig_dists = []
         for la in lig_atoms_all:
@@ -476,17 +484,12 @@ def run_bca_workflow(args=None):
         lig_dists.sort(key=lambda x: x[0])
 
         first_shell = determine_first_shell(lig_dists)
-        if len(first_shell) == 0:
-            print(f"  [!] {tm_tag} 未找到有效配体，跳过")
+        if not first_shell:
             continue
 
         shell_tags = [lt for _, lt in first_shell]
         neighbor_coords = [coords_dict[lt] for lt in shell_tags]
-
-        # 多面体识别
-        poly_label, cn, r_avg, r_std, angle_info = classify_coordination_polyhedron(
-            tm_pos, neighbor_coords, lattice
-        )
+        poly_label, cn, r_avg, r_std = classify_coordination_polyhedron(tm_pos, neighbor_coords, lattice)
 
         mean_p_tot = np.mean([lig_centers[lt]['tot'] for lt in shell_tags])
         mean_p_up = np.mean([lig_centers[lt]['UP'] for lt in shell_tags])
@@ -496,65 +499,41 @@ def run_bca_workflow(args=None):
         delta_dp_up = abs(cd_up - mean_p_up)
         delta_dp_dw = abs(cd_dw - mean_p_dw)
 
-        # 改进 H_cov（含键长衰减）
         R0 = 2.0
-        n_decay = 3.5
-        distance_factor = (R0 / max(r_avg, 1.5)) ** n_decay
+        distance_factor = (R0 / max(r_avg, 1.5)) ** 3.5
         h_cov = (1.0 / max(delta_dp_tot ** 2, 1e-4)) * distance_factor
-
         dd_dp = delta_dp_dw - delta_dp_up
 
-        # ZSA 仅作参考
         zsa_state = "CT-ref" if delta_dp_tot < u_eff else "MH-ref"
         redox_center = "TM-d Favored" if cd_tot > mean_p_tot else "Ligand-Anionic"
-
-        if delta_dp_tot < 2.0:
-            regime = "Strong Covalent"
-        elif delta_dp_tot < 4.0:
-            regime = "Intermediate"
-        else:
-            regime = "Localized/Ionic"
+        regime = "Strong Covalent" if delta_dp_tot < 2.0 else ("Intermediate" if delta_dp_tot < 4.0 else "Localized/Ionic")
 
         results.append({
-            'tm_tag': tm_tag,
-            'tm_gidx': tm_gidx,
-            'polyhedron': poly_label,
-            'cn': cn,
-            'r_avg': r_avg,
-            'r_std': r_std,
-            'eps_d_tot': cd_tot,
-            'eps_p_tot': mean_p_tot,
-            'delta_dp_tot': delta_dp_tot,
-            'h_cov': h_cov,
-            'dd_dp': dd_dp,
-            'mag': mag_moments.get(tm_gidx, 0.0),
-            'zsa_state': zsa_state,
-            'redox_center': redox_center,
-            'regime': regime,
+            'tm_tag': tm_tag, 'tm_gidx': tm_gidx, 'polyhedron': poly_label,
+            'cn': cn, 'r_avg': r_avg, 'r_std': r_std,
+            'eps_d_tot': cd_tot, 'eps_p_tot': mean_p_tot,
+            'delta_dp_tot': delta_dp_tot, 'h_cov': h_cov, 'dd_dp': dd_dp,
+            'mag': mag_moments.get(tm_gidx, 0.0), 'zsa_state': zsa_state,
+            'redox_center': redox_center, 'regime': regime,
             'UP': {'eps_d': cd_up, 'eps_p': mean_p_up, 'eg_c': ceg_up, 't2g_c': ct2g_up},
             'DW': {'eps_d': cd_dw, 'eps_p': mean_p_dw, 'eg_c': ceg_dw, 't2g_c': ct2g_dw}
         })
 
-    if not results:
-        print("[-] 未获得有效结果。")
-        return
-
     rpt_tot, rpt_spin = generate_bca_reports(results, emin, emax, u_eff, cwd=base_dir)
 
     print("\n" + "=" * 90)
-    print(f"[√] 分析完成！报告已生成:")
+    print(f"[√] 耦合分析完成！报告已导出:")
     print(f"    • {rpt_tot.resolve()}")
     print(f"    • {rpt_spin.resolve()}")
     print("=" * 90)
 
-    print("\n📋 【预览 (Top 8)】")
-    print(f"{'TM':^8} | {'Polyhedron':^18} | {'CN':^4} | {'R_avg':^7} | {'Δ_dp':^8} | {'H_cov':^8} | {'ZSA_ref':^10} | {'Redox':^14}")
-    print("-" * 100)
+    print("\n📋 【计算结果预览 (Top 8)】")
+    print(f"{'TM':^8} | {'Polyhedron':^18} | {'CN':^4} | {'R_avg':^7} | {'Δ_dp':^8} | {'H_cov':^8} | {'ZSA_ref':^10} | {'Redox Center':^16}")
+    print("-" * 105)
     for r in results[:8]:
         print(f"{r['tm_tag']:^8} | {r['polyhedron']:^18} | {r['cn']:^4d} | {r['r_avg']:^7.3f} | "
-              f"{r['delta_dp_tot']:^8.3f} | {r['h_cov']:^8.3f} | {r['zsa_state']:^10} | {r['redox_center']:^14}")
-    print("-" * 100)
-    print("注：ZSA_ref 仅为参考，不作为最终分类依据。\n")
+              f"{r['delta_dp_tot']:^8.3f} | {r['h_cov']:^8.3f} | {r['zsa_state']:^10} | {r['redox_center']:^16}")
+    print("-" * 105 + "\n")
 
 
 if __name__ == "__main__":

@@ -1,12 +1,4 @@
 # -*- coding: utf-8 -*-
-"""
-VASPFLOW PBC: 配体及聚阴离子 p-带中心与阴离子活性分析
-增强版：
-1. 取消强制 E_max=0，允许自由选择并给出物理指导
-2. 增加能量窗口敏感性分析
-3. 报告中明确局限性与使用建议
-"""
-
 import os
 import sys
 import re
@@ -271,17 +263,14 @@ def calc_p_band_center(energy, dos, emin, emax, delta_ef=1.0):
     return center, integral, n_near
 
 
-def band_center_sensitivity(energy, dos, windows=None):
-    """p-带中心能量窗口敏感性分析"""
-    if windows is None:
-        windows = [
-            (-10.0, 0.0),
-            (-8.0, 0.0),
-            (-6.0, 0.0),
-            (-4.0, 0.0),
-            (-10.0, 2.0),
-            (-6.0, 2.0),
-        ]
+def band_center_sensitivity(energy, dos, emax_target=0.0):
+    windows = [
+        (-10.0, emax_target),
+        (-8.0, emax_target),
+        (-6.0, emax_target),
+        (-5.0, emax_target),
+        (-4.0, emax_target),
+    ]
     results = {}
     centers = []
     for emin, emax in windows:
@@ -305,17 +294,16 @@ def generate_pbc_reports(results, emin, emax, delta_ef, cwd="."):
     total_rpt = cwd_path / "PBC_REPORT_TOTAL.txt"
     orb_rpt = cwd_path / "PBC_REPORT_ORBITAL.txt"
     sens_rpt = cwd_path / "PBC_REPORT_SENSITIVITY.txt"
-
     near_header = f"N_p(EF-{delta_ef:.2f}eV)"
 
     with open(total_rpt, 'w', encoding='utf-8') as f:
-        f.write("=" * 145 + "\n")
+        f.write("=" * 155 + "\n")
         f.write("                   LIGAND / POLYANION p-BAND CENTER & ANIONIC REDOX REPORT\n")
-        f.write(f" Primary Window: [{emin:.3f}, {emax:.3f}] eV | Front-Line: [{-delta_ef:.2f}, 0.00] eV\n")
-        f.write("=" * 145 + "\n")
+        f.write(f" Integration Window: [{emin:.3f}, {emax:.3f}] eV | Front-Line Window: [{-delta_ef:.2f}, 0.00] eV\n")
+        f.write("=" * 155 + "\n")
         f.write(f"{'Target/Group':^16} | {'Line#':^14} | {'p-Center':^10} | {'N_p(int)':^10} | {near_header:^14} | "
-                f"{'Mag':^8} | {'Lability':^14} | {'Stability':^10}\n")
-        f.write("-" * 145 + "\n")
+                f"{'Mag':^8} | {'Redox Lability':^16} | {'Stability':^10}\n")
+        f.write("-" * 155 + "\n")
         for r in results:
             p = r['total']
             if p['p_center'] >= -2.0 or (p['p_near_ef'] / max(delta_ef, 0.1)) >= 0.40:
@@ -325,18 +313,16 @@ def generate_pbc_reports(results, emin, emax, delta_ef, cwd="."):
             else:
                 lab = "Low (Inert)"
             maxdiff = r.get('sensitivity', {}).get('variation', {}).get('max_diff', 0.0)
-            stab = "Stable" if maxdiff < 0.5 else ("Moderate" if maxdiff < 1.0 else "Sensitive")
+            stab = "Stable" if maxdiff < 0.4 else ("Moderate" if maxdiff < 0.8 else "Sensitive")
             f.write(f"{r['tag']:^16} | {r['line_label']:^14} | {p['p_center']:^10.3f} | {p['p_int']:^10.3f} | "
-                    f"{p['p_near_ef']:^14.3f} | {r.get('mag',0):^8.3f} | {lab:^14} | {stab:^10}\n")
-        f.write("=" * 145 + "\n")
-        f.write(" [EXPLANATION & LIMITATIONS]\n")
-        f.write("  1. p-Center          : First-moment of p-states in the chosen window.\n")
-        f.write("  2. Default E_max=0.0 : Recommended for pure anionic-redox (occupied states only).\n")
-        f.write("  3. Higher E_max      : May be used for covalent groups (CN, PO4...) if antibonding\n")
-        f.write("                         ligand states above E_F are intentionally included.\n")
-        f.write("  4. Stability         : From multi-window sensitivity (see SENSITIVITY report).\n")
-        f.write("  5. Lability          : Qualitative ranking based on center position + near-EF density.\n")
-        f.write("=" * 145 + "\n")
+                    f"{p['p_near_ef']:^14.3f} | {r.get('mag',0):^8.3f} | {lab:^16} | {stab:^10}\n")
+        f.write("=" * 155 + "\n")
+        f.write(" [PHYSICAL EXPLANATION & GUIDANCE]\n")
+        f.write("  1. p-Center          : First-moment center of p-states within the specified window.\n")
+        f.write("  2. E_max = 0.00 eV   : Rigorous setting for anionic-redox and anion oxidation lability (occupied valence only).\n")
+        f.write("  3. E_max > 0.00 eV   : Only suitable when evaluating overall bonding-antibonding covalent manifold centers.\n")
+        f.write("  4. Stability         : Quantifies window cutoff robustness across [-10, 0] to [-4, 0] eV.\n")
+        f.write("=" * 155 + "\n")
 
     with open(orb_rpt, 'w', encoding='utf-8') as f:
         f.write("=" * 140 + "\n")
@@ -357,22 +343,20 @@ def generate_pbc_reports(results, emin, emax, delta_ef, cwd="."):
         f.write("=" * 140 + "\n")
 
     with open(sens_rpt, 'w', encoding='utf-8') as f:
-        f.write("=" * 110 + "\n")
+        f.write("=" * 115 + "\n")
         f.write("                  p-BAND CENTER ENERGY-WINDOW SENSITIVITY\n")
-        f.write("=" * 110 + "\n")
+        f.write("=" * 115 + "\n")
         f.write(f"{'Target/Group':^16} | {'Primary':^10} | {'Mean':^9} | {'Std':^8} | {'MaxDiff':^9} | "
                 f"{'Min':^9} | {'Max':^9} | {'Stability':^10}\n")
-        f.write("-" * 110 + "\n")
+        f.write("-" * 115 + "\n")
         for r in results:
             var = r.get('sensitivity', {}).get('variation', {})
             primary = r['total']['p_center']
             maxdiff = var.get('max_diff', 0.0)
-            stab = "Stable" if maxdiff < 0.5 else ("Moderate" if maxdiff < 1.0 else "Sensitive")
+            stab = "Stable" if maxdiff < 0.4 else ("Moderate" if maxdiff < 0.8 else "Sensitive")
             f.write(f"{r['tag']:^16} | {primary:^10.3f} | {var.get('mean',0):^9.3f} | {var.get('std',0):^8.3f} | "
                     f"{maxdiff:^9.3f} | {var.get('min',0):^9.3f} | {var.get('max',0):^9.3f} | {stab:^10}\n")
-        f.write("=" * 110 + "\n")
-        f.write(" MaxDiff < 0.5 eV → Stable; 0.5–1.0 → Moderate; >1.0 → Sensitive to window.\n")
-        f.write("=" * 110 + "\n")
+        f.write("=" * 115 + "\n")
 
     return total_rpt, orb_rpt, sens_rpt
 
@@ -380,8 +364,7 @@ def generate_pbc_reports(results, emin, emax, delta_ef, cwd="."):
 def run_pbc_workflow(args=None):
     base_dir = Path(".")
     print("\n" + "=" * 90)
-    print(" 🧭 VASPFLOW PBC: 配体/聚阴离子 p-带中心分析（增强版）")
-    print("    · 自由能量窗口  · 敏感性分析  · 清晰物理指导")
+    print(" 🧭 VASPFLOW PBC: 配体/聚阴离子 p-带中心与阴离子活性分析")
     print("=" * 90)
 
     poscar_f = base_dir / "POSCAR"
@@ -389,7 +372,7 @@ def run_pbc_workflow(args=None):
     outcar_f = base_dir / "OUTCAR"
 
     if not poscar_f.exists() or not doscar_f.exists():
-        print("[-] 缺失 POSCAR 或 DOSCAR！")
+        print("[-] 错误: 缺失 POSCAR 或 DOSCAR！")
         return
 
     lattice, elem_order, atom_map, _ = parse_poscar_full(poscar_f)
@@ -401,7 +384,7 @@ def run_pbc_workflow(args=None):
     if detected:
         print("\n    🔗 识别到的成键/聚阴离子基团:")
         for gname, glist in detected.items():
-            print(f"       • {gname}: {len(glist)} 个 (平均键长 {glist[0]['avg_dist']:.3f} Å)")
+            print(f"       • 【{gname}】: {len(glist)} 个 (平均键长 {glist[0]['avg_dist']:.3f} Å)")
 
     mag_moments = parse_outcar_last_magnetic_moments(outcar_f)
 
@@ -409,7 +392,7 @@ def run_pbc_workflow(args=None):
     hints += [e for e in ['C', 'N', 'O', 'S', 'P', 'F', 'Cl'] if e in elem_order]
     default_str = ", ".join(hints[:3]) if hints else "O"
     print(f"\n[示例] 单原子 'O, N' | 基团 'CN, PO' | 混合 'C, N, CN'")
-    raw = input(f"[?] 目标 (回车默认 '{default_str}'): ").strip() or default_str
+    raw = input(f"[?] 请输入计算目标 (回车默认 '{default_str}'): ").strip() or default_str
 
     tokens = [x.strip() for x in re.split(r'[,;\s]+', raw) if x.strip()]
     calc_singles, calc_groups = [], []
@@ -431,10 +414,6 @@ def run_pbc_workflow(args=None):
         return
 
     # 提取单原子 p-DOS
-    print("\n" + "=" * 90)
-    print(" 🚀 提取/归档单原子 p-DOS")
-    print("=" * 90)
-
     needed = {}
     for el, atoms in calc_singles:
         for a in atoms:
@@ -452,12 +431,8 @@ def run_pbc_workflow(args=None):
         single_files[g_idx] = dest
         if dest.exists() and dest.stat().st_size > 0:
             continue
-        if extract_single_atom_p_dos(g_idx, tag, dest, cwd=base_dir):
-            print(f"  [√] {dest.name}")
-        else:
-            print(f"  [-] {tag} 失败")
+        extract_single_atom_p_dos(g_idx, tag, dest, cwd=base_dir)
 
-    # 基团融合 + 任务列表
     tasks = []
     for el, atoms in calc_singles:
         for a in atoms:
@@ -470,7 +445,6 @@ def run_pbc_workflow(args=None):
     for gtype, groups in calc_groups:
         gfolder = base_dir / (f"{gtype}_pdos" if "_" in gtype else f"{gtype[0]}_{gtype[1:]}_pdos")
         gfolder.mkdir(exist_ok=True)
-        print(f"\n📁 融合基团 [{gtype}] → ./{gfolder.name}/")
         for g in groups:
             dest = gfolder / f"{g['tag']}_pdos.dat"
             entries = [(a['global_idx'], single_files[a['global_idx']]) for a in g['constituents']]
@@ -480,19 +454,8 @@ def run_pbc_workflow(args=None):
                 'type': 'group', 'tag': g['tag'], 'line_label': g['line_label'],
                 'file': dest, 'global_idx': g['line_label'], 'mag': gmag
             })
-            print(f"  [√] {dest.name} (R_avg={g['avg_dist']:.3f} Å)")
 
-    print(f"\n[√] 共准备 {len(tasks)} 个分析目标")
-
-    # 能量窗口配置（已取消强制）
-    print("\n" + "=" * 90)
-    print(" 📊 配置 p-带中心能量窗口")
-    print("=" * 90)
-    print(" 💡 原则:")
-    print("    1. 阴离子氧化还原分析 → 推荐 E_max = 0.0（只统计已占价带）")
-    print("    2. 强共价基团（CN、PO4 等）若需包含反键态 → 可适当提高 E_max")
-    print("    3. 本脚本会额外进行多窗口敏感性分析")
-
+    # 能量窗口
     actual_min = -12.0
     for t in tasks:
         if t['file'].exists():
@@ -502,17 +465,19 @@ def run_pbc_workflow(args=None):
                 break
     rec_emin = max(-10.0, actual_min)
 
-    emin_in = input(f"  [?] E_min (回车默认 {rec_emin:.2f}): ").strip()
-    emax_in = input(f"  [?] E_max (回车默认 0.00；需要反键态时可提高): ").strip()
-    emin = float(emin_in) if emin_in else rec_emin
-    emax = float(emax_in) if emax_in else 0.0
+    print("\n" + "=" * 90)
+    print(" 💡 【配体 p-带积分物理规范】:")
+    print("    1. 阴离子氧化还原 (Anionic Redox) 分析必须严格锁定 E_max = 0.00 eV (仅考量已占据价电子)")
+    print("    2. 考察共价基团 (如 CN, PO4) 整体反键态时，才建议将 E_max 提高至导带")
+    print("=" * 90)
 
-    delta_in = input("  [?] 前线窗口 ΔE (回车默认 1.0): ").strip()
+    emin_in = input(f"  [?] E_min (eV, 回车默认 {rec_emin:.2f}): ").strip()
+    emax_in = input(f"  [?] E_max (eV, 氧化还原建议回车默认 0.00): ").strip()
+    emin = float(emin_in) if emin_in else rec_emin
+    emax = float(emax_in) if emax_in else 0.00
+    delta_in = input("  [?] 前线活性窗口 ΔE (eV, 回车默认 1.00): ").strip()
     delta_ef = float(delta_in) if delta_in else 1.0
 
-    print(f"\n  [+] 主窗口: [{emin:.2f}, {emax:.2f}] eV | 前线: [{-delta_ef:.2f}, 0.00] eV")
-
-    # 计算
     p_orbs = ['px', 'py', 'pz']
     results = []
 
@@ -559,41 +524,36 @@ def run_pbc_workflow(args=None):
             res[sk]['p_int'] = pint
             res[sk]['p_near_ef'] = pnear
 
-        # 敏感性分析
         all_p_dos = dos_dict['TOTAL']['px'] + dos_dict['TOTAL']['py'] + dos_dict['TOTAL']['pz']
-        sens_res, sens_var = band_center_sensitivity(energy, all_p_dos)
+        sens_res, sens_var = band_center_sensitivity(energy, all_p_dos, emax_target=emax)
         res['sensitivity'] = {'windows': sens_res, 'variation': sens_var}
-
         results.append(res)
 
     rpt_tot, rpt_orb, rpt_sens = generate_pbc_reports(results, emin, emax, delta_ef, cwd=base_dir)
 
     print("\n" + "=" * 90)
-    print(f"[√] 完成！报告已生成:")
-    print(f"    • 总览     : {rpt_tot.resolve()}")
-    print(f"    • 轨道分解 : {rpt_orb.resolve()}")
-    print(f"    • 敏感性   : {rpt_sens.resolve()}")
+    print(f"[√] 分析大功告成！报告已导出:")
+    print(f"    • 总览报告     : {rpt_tot.resolve()}")
+    print(f"    • 轨道分解报告 : {rpt_orb.resolve()}")
+    print(f"    • 敏感性报告   : {rpt_sens.resolve()}")
     print("=" * 90)
 
-    print("\n📋 【预览】")
-    print(f"{'Target/Group':^16} | {'p-Center':^10} | {'N_p':^9} | {'Near-EF':^10} | {'Lability':^14} | {'Stability':^10}")
-    print("-" * 90)
+    print("\n📋 【计算结果预览】")
+    print(f"{'Target/Group':^16} | {'p-Center':^10} | {'N_p(int)':^10} | {'Near-EF':^10} | {'Redox Lability':^16} | {'Stability':^10}")
+    print("-" * 95)
     for r in results[:12]:
         p = r['total']
-        maxdiff = r['sensitivity']['variation'].get('max_diff', 0)
-        stab = "Stable" if maxdiff < 0.5 else ("Moderate" if maxdiff < 1.0 else "Sensitive")
+        maxdiff = r['sensitivity']['variation'].get('max_diff', 0.0)
+        stab = "Stable" if maxdiff < 0.4 else ("Moderate" if maxdiff < 0.8 else "Sensitive")
         if p['p_center'] >= -2.0 or (p['p_near_ef'] / max(delta_ef, 0.1)) >= 0.40:
             lab = "High (Active)"
         elif p['p_center'] >= -3.5:
             lab = "Moderate"
         else:
             lab = "Low (Inert)"
-        print(f"{r['tag']:^16} | {p['p_center']:^10.3f} | {p['p_int']:^9.3f} | {p['p_near_ef']:^10.3f} | "
-              f"{lab:^14} | {stab:^10}")
-    if len(results) > 12:
-        print(f"{'...':^90} (共 {len(results)} 个)")
-    print("-" * 90)
-    print("注：默认 E_max=0 适合阴离子氧化还原；敏感性见独立报告。\n")
+        print(f"{r['tag']:^16} | {p['p_center']:^10.3f} | {p['p_int']:^10.3f} | {p['p_near_ef']:^10.3f} | "
+              f"{lab:^16} | {stab:^10}")
+    print("-" * 95 + "\n")
 
 
 if __name__ == "__main__":
