@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """
-VASPFLOW CFS: 晶体场分裂 (10Dq)、稳定化能 (CFSE) 与八面体择位优先能 (OSPE) 分析
-基于 LOBSTER 实空间在位哈密顿矩阵本征化驱动
+VASPFLOW CFS: 过渡金属局域八面体晶体场分裂能 (10Dq) 与稳定化能 (CFSE) 分析引擎
+基于 LOBSTER 实空间在位哈密顿矩阵本征化驱动 (彻底消除八面体空间倾角伪影)
 """
 
 import os
@@ -11,27 +11,36 @@ import numpy as np
 from pathlib import Path
 
 
-def parse_poscar_elements(poscar_path="POSCAR"):
+def parse_poscar_full(poscar_path="POSCAR"):
     poscar_p = Path(poscar_path)
     if not poscar_p.exists():
-        return None, None
+        return None, None, {}
+
     with open(poscar_p, 'r', encoding='utf-8', errors='ignore') as f:
         lines = [line.strip() for line in f if line.strip()]
-    line5_parts = lines[5].split()
+
+    line5_parts = lines.split()
     if line5_parts[0].isalpha():
         elements = line5_parts
         counts = [int(x) for x in lines[6].split()]
     else:
         counts = [int(x) for x in line5_parts]
         elements = [f"X{i+1}" for i in range(len(counts))]
+
     atom_map = {el: [] for el in elements}
+    tag_to_global = {}
     current_idx = 1
     for el, count in zip(elements, counts):
         for local_i in range(1, count + 1):
-            tag = f"{el}{local_i}"
-            atom_map[el].append((current_idx, tag))
+            tag_local = f"{el}{local_i}"
+            tag_global = f"{el}{current_idx}"
+            atom_map[el].append((current_idx, tag_local))
+            tag_to_global[tag_local] = current_idx
+            tag_to_global[tag_global] = current_idx
+            tag_to_global[str(current_idx)] = current_idx
             current_idx += 1
-    return elements, atom_map
+
+    return elements, atom_map, tag_to_global
 
 
 def parse_incar_hubbard(incar_path="INCAR", poscar_path="POSCAR"):
@@ -40,7 +49,7 @@ def parse_incar_hubbard(incar_path="INCAR", poscar_path="POSCAR"):
     if not incar_p.exists() or not poscar_p.exists():
         return hubbard_map
 
-    elements, _ = parse_poscar_elements(poscar_p)
+    elements, _, _ = parse_poscar_full(poscar_p)
     if not elements:
         return hubbard_map
 
@@ -53,7 +62,7 @@ def parse_incar_hubbard(incar_path="INCAR", poscar_path="POSCAR"):
             if not clean:
                 continue
             if re.match(r'^LDAU\s*=', clean, re.IGNORECASE):
-                val = clean.split('=')[1].strip().upper()
+                val = clean.split('=').strip().upper()
                 if val in ['.TRUE.', 'TRUE', '.T.', 'T', '1']:
                     ldau_active = True
             elif re.match(r'^LDAUL\s*=', clean, re.IGNORECASE):
@@ -139,7 +148,7 @@ def parse_lobster_real_space_hamiltonian(file_path):
             if i >= total_lines:
                 break
             header_line = lines[i].strip()
-            basis_labels = header_line.split()[1:]
+            basis_labels = re.split(r'\s+', header_line)[1:]
             i += 1
             matrix_rows = []
             for _ in range(dim):
@@ -198,38 +207,29 @@ def compute_cfse_oh(n_d, state_str, ten_dq_oh, p_val):
     return cfse, cfse_per_d, n_t2g, n_eg
 
 
-def compute_cfse_td_and_ospe(n_d, ten_dq_oh, p_val, cfse_oh):
-    ten_dq_td = (4.0 / 9.0) * ten_dq_oh
-    base_pairs = max(0, n_d - 5)
-
-    if n_d <= 2:
-        n_e, n_t2 = n_d, 0
-    elif n_d <= 5:
-        n_e, n_t2 = 2, n_d - 2
-    elif n_d <= 7:
-        n_e, n_t2 = 2 + (n_d - 5), 3
-    else:
-        n_e, n_t2 = 4, n_d - 4
-
-    actual_pairs_td = max(0, n_e - 2) + max(0, n_t2 - 3)
-    delta_npair_td = max(0, actual_pairs_td - base_pairs)
-
-    cfse_td = (-0.6 * n_e + 0.4 * n_t2) * ten_dq_td + delta_npair_td * p_val
-    ospe = abs(cfse_oh) - abs(cfse_td)
-    return cfse_td, ospe, n_e, n_t2, ten_dq_td
-
-
 def suggest_initial_configuration(elem_symbol, mag, p_avg, ten_dq_oh):
-    valence_dict = {'Sc': 1, 'Ti': 2, 'V': 3, 'Cr': 4, 'Mn': 5, 'Fe': 6, 'Co': 7, 'Ni': 8, 'Cu': 9}
-    n_d_sugg = valence_dict.get(elem_symbol, 6)
+    valence_electrons = {
+        'Sc': 3, 'Ti': 4, 'V': 5, 'Cr': 6, 'Mn': 7,
+        'Fe': 8, 'Co': 9, 'Ni': 10, 'Cu': 11, 'Zn': 12
+    }
     unpaired = abs(mag)
+    tot_val = valence_electrons.get(elem_symbol, 8)
+
+    if elem_symbol == 'Fe':
+        ox_state = 2 if unpaired < 1.0 or unpaired > 3.5 else 3
+    elif elem_symbol == 'Co':
+        ox_state = 2 if unpaired > 2.0 else 3
+    else:
+        ox_state = 2 if unpaired >= 2.0 else 3
+
+    n_d_sugg = max(1, min(9, tot_val - ox_state))
 
     if ten_dq_oh > p_avg * 1.05 and unpaired < 1.6:
         state_sugg = "Low-Spin"
     else:
         state_sugg = "High-Spin"
 
-    return n_d_sugg, state_sugg
+    return n_d_sugg, state_sugg, ox_state
 
 
 def generate_cfs_lobster_reports(results, cwd="."):
@@ -238,43 +238,44 @@ def generate_cfs_lobster_reports(results, cwd="."):
     spin_rpt = cwd_path / "CFS_LOBSTER_REPORT_SPIN.txt"
 
     with open(total_rpt, 'w', encoding='utf-8') as f:
-        f.write("=" * 195 + "\n")
-        f.write("                 LOBSTER ON-SITE HAMILTONIAN CRYSTAL FIELD SPLITTING (10Dq), CFSE & OSPE REPORT\n")
-        f.write("=" * 195 + "\n")
-        f.write(f"{'Atom':^8} | {'t2g_Oh(eV)':^11} | {'eg_Oh(eV)':^11} | {'10Dq_Oh':^10} | {'10Dq_Td':^10} | {'P_avg':^8} | "
-                f"{'Spin State':^11} | {'n_d':^5} | {'Oh-Config':^11} | {'CFSE_Oh':^10} | {'CFSE_Td':^10} | {'OSPE(eV)':^10} | {'Mag(mu_B)':^10} | {'Config_Note':^16}\n")
-        f.write("-" * 195 + "\n")
+        f.write("=" * 182 + "\n")
+        f.write("                 LOBSTER ON-SITE HAMILTONIAN INTRINSIC OCTAHEDRAL CRYSTAL FIELD SPLITTING (10Dq) & CFSE REPORT\n")
+        f.write("=" * 182 + "\n")
+        f.write(f"{'Atom':^8} | {'Line#':^6} | {'t2g_mean(eV)':^13} | {'eg_mean(eV)':^13} | {'10Dq(Oh, eV)':^13} | {'P_avg(eV)':^10} | "
+                f"{'Spin State':^11} | {'n_d':^5} | {'Oh-Config':^11} | {'CFSE(Oh)':^11} | {'CFSE/d':^9} | {'Mag(mu_B)':^10} | {'Config_Note':^16}\n")
+        f.write("-" * 182 + "\n")
 
         for r in results:
             cfg_oh_str = f"t2g{r['n_t2g']} eg{r['n_eg']}"
-            f.write(f"{r['tag']:^8} | {r['t2g_up']:^11.4f} | {r['eg_up']:^11.4f} | {r['10Dq_Oh']:^10.4f} | {r['10Dq_Td']:^10.4f} | {r['P_avg']:^8.4f} | "
-                    f"{r['state_str']:^11} | {r['n_d']:^5d} | {cfg_oh_str:^11} | {r['cfse_oh']:^10.4f} | {r['cfse_td']:^10.4f} | {r['ospe']:^10.4f} | {r['mag']:^10.4f} | {r['config_note']:^16}\n")
+            f.write(f"{r['tag']:^8} | {r['global_num']:^6d} | {r['t2g_up']:^13.4f} | {r['eg_up']:^13.4f} | {r['10Dq_Oh']:^13.4f} | {r['P_avg']:^10.4f} | "
+                    f"{r['state_str']:^11} | {r['n_d']:^5d} | {cfg_oh_str:^11} | {r['cfse_oh']:^11.4f} | {r['cfse_oh_per_d']:^9.4f} | {r['mag']:^10.4f} | {r['config_note']:^16}\n")
 
-        f.write("=" * 195 + "\n")
+        f.write("=" * 182 + "\n")
         f.write(" [PHYSICAL DESCRIPTORS & THEORETICAL METHODOLOGY]\n")
         f.write("  1. Intrinsic 10Dq(Oh)  : Evaluated from on-site 5x5 d-manifold block diagonalization in RealSpaceHamiltonians.lobster.\n")
         f.write("                           Completely eliminates spatial tilt and rotation artifacts of coordination polyhedra.\n")
-        f.write("  2. Tetrahedral 10Dq(Td): 10Dq(Td) = (4/9) * 10Dq(Oh). Corresponds to tetrahedral transition state / interstitial sites.\n")
-        f.write("  3. CFSE(Oh) & CFSE(Td) : Crystal field stabilization energy evaluated under user-confirmed spin configuration.\n")
-        f.write("  4. OSPE (eV)           : Octahedral Site Preference Energy = |CFSE(Oh)| - |CFSE(Td)|.\n")
-        f.write("                           Quantifies the thermodynamic barrier against ion migration and site-inversion into Td cavities.\n")
-        f.write("=" * 195 + "\n")
+        f.write("  2. CFSE(Oh) & CFSE/d   : Octahedral crystal field stabilization energy evaluated under user-confirmed spin configuration.\n")
+        f.write("  3. Spin-Pairing P      : Average spin-pairing energy derived from exchange splitting across t2g and eg manifolds.\n")
+        f.write("  4. Geometric Rigidity  : Purely focuses on octahedral coordination ground states without assuming unphysical Td inversion.\n")
+        f.write("=" * 182 + "\n")
 
     with open(spin_rpt, 'w', encoding='utf-8') as f:
-        f.write("=" * 155 + "\n")
-        f.write("                      SPIN-RESOLVED LOBSTER ON-SITE MANIFOLD EIGENVALUES\n")
-        f.write("=" * 155 + "\n")
-        f.write(f"{'Atom':^8} | {'Spin':^5} | {'t2g_mean':^10} | {'eg_mean':^10} | {'10Dq_Oh':^10} | {'P_avg':^8} | {'Intrinsic d-Eigenvalues (eV)':^50}\n")
-        f.write("-" * 155 + "\n")
+        f.write("=" * 182 + "\n")
+        f.write("                      SPIN-RESOLVED LOBSTER ON-SITE MANIFOLD EIGENVALUES & LOCAL DISTORTION\n")
+        f.write("=" * 182 + "\n")
+        f.write(f"{'Atom':^8} | {'Line#':^6} | {'Spin':^5} | {'t2g_mean':^10} | {'eg_mean':^10} | {'10Dq_Oh':^10} | {'Delta_t2g':^10} | {'Delta_eg':^10} | {'Intrinsic d-Eigenvalues (eV)':^50}\n")
+        f.write("-" * 182 + "\n")
 
         for r in results:
             ev1_str = ", ".join(f"{x:.3f}" for x in r['evals_up'])
-            f.write(f"{r['tag']:^8} | {'UP':^5} | {r['t2g_up']:^10.4f} | {r['eg_up']:^10.4f} | {r['10Dq_up']:^10.4f} | {r['P_avg']:^8.4f} | {ev1_str:^50}\n")
+            f.write(f"{r['tag']:^8} | {r['global_num']:^6d} | {'UP':^5} | {r['t2g_up']:^10.4f} | {r['eg_up']:^10.4f} | {r['10Dq_up']:^10.4f} | {r['spread_t2g_up']:^10.4f} | {r['spread_eg_up']:^10.4f} | {ev1_str:^50}\n")
             if r['evals_dw'] is not None:
                 ev2_str = ", ".join(f"{x:.3f}" for x in r['evals_dw'])
-                f.write(f"{r['tag']:^8} | {'DW':^5} | {r['t2g_dw']:^10.4f} | {r['eg_dw']:^10.4f} | {r['10Dq_dw']:^10.4f} | {r['P_avg']:^8.4f} | {ev2_str:^50}\n")
-            f.write("-" * 155 + "\n")
-        f.write("=" * 155 + "\n")
+                f.write(f"{r['tag']:^8} | {r['global_num']:^6d} | {'DW':^5} | {r['t2g_dw']:^10.4f} | {r['eg_dw']:^10.4f} | {r['10Dq_dw']:^10.4f} | {r['spread_t2g_dw']:^10.4f} | {r['spread_eg_dw']:^10.4f} | {ev2_str:^50}\n")
+            f.write("-" * 182 + "\n")
+        f.write("=" * 182 + "\n")
+        f.write(" Note: Delta_t2g = eps3 - eps1, Delta_eg = eps5 - eps4. Quantifies intrinsic internal polyhedral distortion.\n")
+        f.write("=" * 182 + "\n")
 
     return total_rpt, spin_rpt
 
@@ -282,8 +283,8 @@ def generate_cfs_lobster_reports(results, cwd="."):
 def run_cfs_workflow(args=None):
     base_dir = Path(".")
     print("\n" + "=" * 90)
-    print(" 🧭 VASPFLOW CFS: 晶体场分裂 (10Dq)、稳定化能 (CFSE) 与八面体择位优先能 (OSPE) 分析")
-    print("    • 纯 LOBSTER 实空间在位哈密顿矩阵本征化驱动 (消去坐标倾角)")
+    print(" 🧭 VASPFLOW CFS: 局域八面体晶体场分裂能 (10Dq) 与稳定化能 (CFSE) 分析")
+    print("    • 纯 LOBSTER 实空间在位哈密顿矩阵本征化驱动 (消去空间倾角伪影)")
     print("=" * 90)
 
     ham_file = locate_lobster_hamiltonian(base_dir)
@@ -291,7 +292,7 @@ def run_cfs_workflow(args=None):
         print("\n" + "!" * 90)
         print("[-] 错误: 当前目录下未检测到 LOBSTER 计算完成的实空间哈密顿矩阵文件！")
         print("    未找到: RealSpaceHamiltonians.lobster (或 realSpaceHamiltonians.lobster)")
-        print("    [说明] 新版 CFS 模块完全建立在 LOBSTER 严密的实空间哈密顿在位特征值对角化上，")
+        print("    [说明] CFS 模块完全建立在 LOBSTER 严密的实空间哈密顿在位特征值对角化上，")
         print("           以彻底消除八面体几何倾斜造成的坐标混叠伪影。")
         print("    [建议] 请先执行 LOBSTER 计算生成哈密顿矩阵后，再运行本分析流程。程序退出。")
         print("!" * 90 + "\n")
@@ -302,10 +303,10 @@ def run_cfs_workflow(args=None):
     incar_f = base_dir / "INCAR"
 
     if not poscar_f.exists():
-        print("[-] 错误: 当前目录下未检测到 POSCAR，无法进行元素映射！")
+        print("[-] 错误: 当前目录下未检测到 POSCAR，无法进行元素与序号映射！")
         return
 
-    elem_order, atom_map = parse_poscar_elements(poscar_f)
+    elem_order, atom_map, tag_to_global = parse_poscar_full(poscar_f)
     mag_moments = parse_outcar_last_magnetic_moments(outcar_f) if outcar_f.exists() else {}
     hubbard_info = parse_incar_hubbard(incar_f, poscar_f)
 
@@ -361,21 +362,25 @@ def run_cfs_workflow(args=None):
 
         indices = [x[0] for x in orb_entries]
 
-        H1 = spin_blocks[1]['H'][np.ix_(indices, indices)]
+        H1 = spin_blocks['H'][np.ix_(indices, indices)]
         evals1, _ = np.linalg.eigh(H1)
         evals1 = np.sort(evals1)
 
         t2g_1 = float(np.mean(evals1[:3]))
         eg_1 = float(np.mean(evals1[3:]))
         ten_dq_1 = eg_1 - t2g_1
+        spread_t2g_1 = float(evals1 - evals1[0])
+        spread_eg_1 = float(evals1 - evals1)
 
         if has_spin2:
-            H2 = spin_blocks[2]['H'][np.ix_(indices, indices)]
+            H2 = spin_blocks['H'][np.ix_(indices, indices)]
             evals2, _ = np.linalg.eigh(H2)
             evals2 = np.sort(evals2)
             t2g_2 = float(np.mean(evals2[:3]))
             eg_2 = float(np.mean(evals2[3:]))
             ten_dq_2 = eg_2 - t2g_2
+            spread_t2g_2 = float(evals2 - evals2[0])
+            spread_eg_2 = float(evals2 - evals2)
 
             p_t2g = t2g_2 - t2g_1
             p_eg = eg_2 - eg_1
@@ -383,19 +388,26 @@ def run_cfs_workflow(args=None):
             ten_dq_oh = (ten_dq_1 + ten_dq_2) / 2.0
         else:
             t2g_2, eg_2, ten_dq_2, evals2 = t2g_1, eg_1, ten_dq_1, None
+            spread_t2g_2, spread_eg_2 = spread_t2g_1, spread_eg_1
             p_avg = 0.0
             ten_dq_oh = ten_dq_1
 
         m_elem = re.match(r'([A-Za-z]+)', atom_tag).group(1)
-        m_num = int(re.search(r'\d+', atom_tag).group()) if re.search(r'\d+', atom_tag) else 1
-        atom_mag = mag_moments.get(m_num, 0.0)
+        if atom_tag in tag_to_global:
+            g_num = tag_to_global[atom_tag]
+        else:
+            raw_digits = re.search(r'\d+', atom_tag)
+            g_num = int(raw_digits.group()) if raw_digits else 1
 
-        n_d_sugg, state_sugg = suggest_initial_configuration(m_elem, atom_mag, p_avg, ten_dq_oh)
+        atom_mag = mag_moments.get(g_num, 0.0)
 
-        print(f"\n--- 位点 【{atom_tag}】 (Global #{m_num}) ---")
+        n_d_sugg, state_sugg, ox_guess = suggest_initial_configuration(m_elem, atom_mag, p_avg, ten_dq_oh)
+
+        print(f"\n--- 位点 【{atom_tag}】 (Global #{g_num}) ---")
         print(f"  对角化能级: t2g(Oh) = {t2g_1:.3f} eV | eg(Oh) = {eg_1:.3f} eV")
         print(f"  局域 10Dq(Oh) = {ten_dq_oh:.3f} eV | P_avg ≈ {p_avg:.3f} eV | 局域磁矩 = {atom_mag:.3f} μB")
-        print(f"  初猜建议: n_d = {n_d_sugg}, {state_sugg}")
+        print(f"  畸变极差: Δt2g = {spread_t2g_1:.3f} eV, Δeg = {spread_eg_1:.3f} eV")
+        print(f"  初猜建议: n_d = {n_d_sugg} (~{m_elem}^{ox_guess}+), {state_sugg}")
 
         user_in = input("  [?] 接受建议？直接回车接受，或指定组态 'n_d,HS/LS' (例如 '6,LS' 或 '5,HS'): ").strip()
         if not user_in:
@@ -406,63 +418,61 @@ def run_cfs_workflow(args=None):
             try:
                 parts = re.split(r'[,;\s]+', user_in)
                 n_d = int(parts[0])
-                state_str = "High-Spin" if "H" in parts[1].upper() else "Low-Spin"
+                state_str = "High-Spin" if "H" in parts.upper() else "Low-Spin"
                 config_note = "user-confirmed"
             except Exception:
                 n_d, state_str = n_d_sugg, state_sugg
                 config_note = "auto-suggested (fallback)"
 
         cfse_oh, cfse_oh_per_d, n_t2g, n_eg = compute_cfse_oh(n_d, state_str, ten_dq_oh, p_avg)
-        cfse_td, ospe, n_e, n_t2, ten_dq_td = compute_cfse_td_and_ospe(n_d, ten_dq_oh, p_avg, cfse_oh)
 
         print(f"  → 最终采纳: n_d={n_d}, {state_str} (Oh: t2g{n_t2g} eg{n_eg})")
-        print(f"  → CFSE(Oh) = {cfse_oh:.3f} eV | CFSE(Td) = {cfse_td:.3f} eV | OSPE = {ospe:.3f} eV ({config_note})")
+        print(f"  → CFSE(Oh) = {cfse_oh:.3f} eV (CFSE/d = {cfse_oh_per_d:.3f} eV, {config_note})")
 
         results.append({
             'tag': atom_tag,
-            'global_num': m_num,
+            'global_num': g_num,
             'mag': atom_mag,
             'evals_up': evals1,
             't2g_up': t2g_1,
             'eg_up': eg_1,
             '10Dq_up': ten_dq_1,
+            'spread_t2g_up': spread_t2g_1,
+            'spread_eg_up': spread_eg_1,
             'evals_dw': evals2,
             't2g_dw': t2g_2,
             'eg_dw': eg_2,
             '10Dq_dw': ten_dq_2,
+            'spread_t2g_dw': spread_t2g_2,
+            'spread_eg_dw': spread_eg_2,
             '10Dq_Oh': ten_dq_oh,
-            '10Dq_Td': ten_dq_td,
             'P_avg': p_avg,
             'n_d': n_d,
             'state_str': state_str,
             'n_t2g': n_t2g,
             'n_eg': n_eg,
-            'n_e': n_e,
-            'n_t2': n_t2,
             'cfse_oh': cfse_oh,
             'cfse_oh_per_d': cfse_oh_per_d,
-            'cfse_td': cfse_td,
-            'ospe': ospe,
             'config_note': config_note
         })
 
     rpt_tot, rpt_spin = generate_cfs_lobster_reports(results, cwd=base_dir)
 
     print("\n" + "=" * 90)
-    print(f"[√] 分析大功告成！报告已导出至当前同级目录:")
-    print(f"    • 晶体场分裂与八面体优先能总览报告 : {rpt_tot.resolve()}")
-    print(f"    • 自旋轨道对角化本征能级明细表     : {rpt_spin.resolve()}")
+    print(f"[√] 🎉 分析大功告成！报告已导出至当前同级目录:")
+    print(f"    • 八面体晶体场与稳定化能总览报告 : {rpt_tot.resolve()}")
+    print(f"    • 自旋轨道本征能级与微观畸变明细 : {rpt_spin.resolve()}")
     print("=" * 90)
 
-    print("\n📋 【计算结果预览 (本征消倾角 - 晶体场稳态与 OSPE 择位能)】:")
-    print(f"{'Atom':^8} | {'10Dq_Oh':^10} | {'10Dq_Td':^10} | {'Spin':^10} | {'CFSE_Oh':^10} | {'CFSE_Td':^10} | {'OSPE(eV)':^10} | {'Mag(mu_B)':^10}")
-    print("-" * 92)
+    print("\n📋 【计算结果预览 (本征消倾角 - 局域八面体晶体场稳定态)】:")
+    print(f"{'Atom':^8} | {'Line#':^6} | {'10Dq_Oh':^10} | {'Spin':^10} | {'CFSE(Oh)':^11} | {'CFSE/d':^9} | {'Mag(mu_B)':^10}")
+    print("-" * 75)
     for r in results[:12]:
-        print(f"{r['tag']:^8} | {r['10Dq_Oh']:^10.3f} | {r['10Dq_Td']:^10.3f} | {r['state_str']:^10} | "
-              f"{r['cfse_oh']:^10.3f} | {r['cfse_td']:^10.3f} | {r['ospe']:^10.3f} | {r['mag']:^10.3f}")
+        print(f"{r['tag']:^8} | {r['global_num']:^6d} | {r['10Dq_Oh']:^10.3f} | {r['state_str']:^10} | "
+              f"{r['cfse_oh']:^11.3f} | {r['cfse_oh_per_d']:^9.3f} | {r['mag']:^10.3f}")
     if len(results) > 12:
-        print(f"{'...':^92} (共 {len(results)} 个位点，完整明细详见 CFS_LOBSTER_REPORT_TOTAL.txt)")
-    print("-" * 92 + "\n")
+        print(f"{'...':^75} (共 {len(results)} 个位点，完整明细详见 CFS_LOBSTER_REPORT_TOTAL.txt)")
+    print("-" * 75 + "\n")
 
 
 if __name__ == "__main__":
