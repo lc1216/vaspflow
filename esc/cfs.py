@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """
-VASPFLOW CFS: 基于 LOBSTER 实空间哈密顿本征场矩阵的晶体场分裂、
-八面体稳定化能 (CFSE_Oh)、四面体稳定化能 (CFSE_Td) 与八面体择位优先能 (OSPE) 自动化分析引擎
+VASPFLOW CFS: 晶体场分裂 (10Dq)、稳定化能 (CFSE) 与八面体择位优先能 (OSPE) 分析
+基于 LOBSTER 实空间在位哈密顿矩阵本征化驱动
 """
 
 import os
@@ -113,7 +113,7 @@ def parse_lobster_real_space_hamiltonian(file_path):
 
     dim = None
     for line in lines[:30]:
-        m = re.search(r'dimensions of\s+(\d+)\s+x\s+(\d+)', line, re.IGNORECASE)[cite: 6]
+        m = re.search(r'dimensions of\s+(\d+)\s+x\s+(\d+)', line, re.IGNORECASE)
         if m:
             dim = int(m.group(1))
             break
@@ -128,18 +128,18 @@ def parse_lobster_real_space_hamiltonian(file_path):
 
     while i < total_lines:
         line = lines[i]
-        spin_m = re.search(r'Real-space Hamiltonian for spin\s+(\d+)', line, re.IGNORECASE)[cite: 6]
+        spin_m = re.search(r'Real-space Hamiltonian for spin\s+(\d+)', line, re.IGNORECASE)
         if spin_m:
             current_spin = int(spin_m.group(1))
 
-        if "Real parts" in line or "real parts" in line.lower():[cite: 6]
+        if "Real parts" in line or "real parts" in line.lower():
             i += 1
-            while i < total_lines and not lines[i].strip().lower().startswith("basisfunction"):[cite: 6]
+            while i < total_lines and not lines[i].strip().lower().startswith("basisfunction"):
                 i += 1
             if i >= total_lines:
                 break
             header_line = lines[i].strip()
-            basis_labels = header_line.split()[1:][cite: 6]
+            basis_labels = header_line.split()[1:]
             i += 1
             matrix_rows = []
             for _ in range(dim):
@@ -164,7 +164,6 @@ def parse_lobster_real_space_hamiltonian(file_path):
 
 
 def get_tm_d_orbitals_from_basis(basis_labels):
-    """提取所有具有 5 个 d 轨道的过渡金属原子及其矩阵行/列索引"""
     tm_atoms = {}
     for idx, b in enumerate(basis_labels):
         parts = b.split('_')
@@ -178,40 +177,31 @@ def get_tm_d_orbitals_from_basis(basis_labels):
 
 
 def compute_cfse_oh(n_d, state_str, ten_dq_oh, p_val):
-    """八面体配位场 CFSE(Oh) 严格计算"""
-    base_pairs = max(0, n_d - 5)[cite: 7]
+    base_pairs = max(0, n_d - 5)
     if state_str == "Low-Spin":
-        n_t2g = min(6, n_d)[cite: 7]
-        n_eg = max(0, n_d - 6)[cite: 7]
-    else:  # High-Spin
+        n_t2g = min(6, n_d)
+        n_eg = max(0, n_d - 6)
+    else:
         if n_d <= 3:
-            n_t2g, n_eg = n_d, 0[cite: 7]
+            n_t2g, n_eg = n_d, 0
         elif n_d <= 5:
-            n_t2g, n_eg = 3, n_d - 3[cite: 7]
+            n_t2g, n_eg = 3, n_d - 3
         elif n_d <= 7:
-            n_t2g, n_eg = 3 + (n_d - 5), 2[cite: 7]
+            n_t2g, n_eg = 3 + (n_d - 5), 2
         else:
-            n_t2g, n_eg = 6, n_d - 6[cite: 7]
+            n_t2g, n_eg = 6, n_d - 6
 
-    actual_pairs = max(0, n_t2g - 3) + max(0, n_eg - 2)[cite: 7]
-    delta_npair = max(0, actual_pairs - base_pairs)[cite: 7]
-    cfse = (-0.4 * n_t2g + 0.6 * n_eg) * ten_dq_oh + delta_npair * p_val[cite: 7]
-    cfse_per_d = cfse / float(n_d) if n_d > 0 else 0.0[cite: 7]
+    actual_pairs = max(0, n_t2g - 3) + max(0, n_eg - 2)
+    delta_npair = max(0, actual_pairs - base_pairs)
+    cfse = (-0.4 * n_t2g + 0.6 * n_eg) * ten_dq_oh + delta_npair * p_val
+    cfse_per_d = cfse / float(n_d) if n_d > 0 else 0.0
     return cfse, cfse_per_d, n_t2g, n_eg
 
 
 def compute_cfse_td_and_ospe(n_d, ten_dq_oh, p_val, cfse_oh):
-    """
-    四面体配位场 CFSE(Td) 与八面体择位优先能 (OSPE) 计算:
-    10Dq(Td) = (4/9) * 10Dq(Oh)
-    能级反转: 下层 e (二重), 上层 t2 (三重)
-    四面体几乎均为高自旋弱场
-    OSPE = |CFSE(Oh)| - |CFSE(Td)|
-    """
     ten_dq_td = (4.0 / 9.0) * ten_dq_oh
     base_pairs = max(0, n_d - 5)
 
-    # 四面体高自旋排布规则 (e 下, t2 上)
     if n_d <= 2:
         n_e, n_t2 = n_d, 0
     elif n_d <= 5:
@@ -225,8 +215,6 @@ def compute_cfse_td_and_ospe(n_d, ten_dq_oh, p_val, cfse_oh):
     delta_npair_td = max(0, actual_pairs_td - base_pairs)
 
     cfse_td = (-0.6 * n_e + 0.4 * n_t2) * ten_dq_td + delta_npair_td * p_val
-
-    # OSPE 定义为八面体相较于四面体的相对稳定化净增益
     ospe = abs(cfse_oh) - abs(cfse_td)
     return cfse_td, ospe, n_e, n_t2, ten_dq_td
 
@@ -249,7 +237,6 @@ def generate_cfs_lobster_reports(results, cwd="."):
     total_rpt = cwd_path / "CFS_LOBSTER_REPORT_TOTAL.txt"
     spin_rpt = cwd_path / "CFS_LOBSTER_REPORT_SPIN.txt"
 
-    # 1. 综合总览与 OSPE 择位报告
     with open(total_rpt, 'w', encoding='utf-8') as f:
         f.write("=" * 195 + "\n")
         f.write("                 LOBSTER ON-SITE HAMILTONIAN CRYSTAL FIELD SPLITTING (10Dq), CFSE & OSPE REPORT\n")
@@ -273,7 +260,6 @@ def generate_cfs_lobster_reports(results, cwd="."):
         f.write("                           Quantifies the thermodynamic barrier against ion migration and site-inversion into Td cavities.\n")
         f.write("=" * 195 + "\n")
 
-    # 2. 自旋通道与本征能级明细表
     with open(spin_rpt, 'w', encoding='utf-8') as f:
         f.write("=" * 155 + "\n")
         f.write("                      SPIN-RESOLVED LOBSTER ON-SITE MANIFOLD EIGENVALUES\n")
@@ -300,7 +286,6 @@ def run_cfs_workflow(args=None):
     print("    • 纯 LOBSTER 实空间在位哈密顿矩阵本征化驱动 (消去坐标倾角)")
     print("=" * 90)
 
-    # 1. 严格前置检查：若无 LOBSTER 计算结果，立即终止退出
     ham_file = locate_lobster_hamiltonian(base_dir)
     if not ham_file:
         print("\n" + "!" * 90)
@@ -330,7 +315,6 @@ def run_cfs_workflow(args=None):
             if info['LDAUU'] > 0:
                 print(f"    • {el:<4s}: U = {info['LDAUU']:.2f} eV (l = {info['LDAUL']})")
 
-    # 2. 解析 LOBSTER 哈密顿文件
     print(f"\n[+] 正在载入并解析 LOBSTER 矩阵: {ham_file.name} ...")
     basis_labels, spin_blocks = parse_lobster_real_space_hamiltonian(ham_file)
     if not spin_blocks:
@@ -346,7 +330,6 @@ def run_cfs_workflow(args=None):
     print(f"[+] 成功识别到哈密顿矩阵包含的过渡金属位点 ({len(available_metals)} 个):")
     print(f"    {', '.join(available_metals[:16])}" + ("..." if len(available_metals) > 16 else ""))
 
-    # 3. 目标筛选
     raw_in = input("\n[?] 请输入待分析的目标过渡金属 (回车默认全部分析, 或输入元素如 'Fe' / 'Fe, Co'): ").strip()
     if raw_in:
         tokens = [x.strip().lower() for x in re.split(r'[,;\s]+', raw_in) if x.strip()]
@@ -378,7 +361,6 @@ def run_cfs_workflow(args=None):
 
         indices = [x[0] for x in orb_entries]
 
-        # 1. 多数自旋通道 (Spin 1) 局域 5x5 子块对角化
         H1 = spin_blocks[1]['H'][np.ix_(indices, indices)]
         evals1, _ = np.linalg.eigh(H1)
         evals1 = np.sort(evals1)
@@ -387,7 +369,6 @@ def run_cfs_workflow(args=None):
         eg_1 = float(np.mean(evals1[3:]))
         ten_dq_1 = eg_1 - t2g_1
 
-        # 2. 少数自旋通道 (Spin 2) 局域对角化与自旋成对能 P 估计
         if has_spin2:
             H2 = spin_blocks[2]['H'][np.ix_(indices, indices)]
             evals2, _ = np.linalg.eigh(H2)
@@ -405,7 +386,6 @@ def run_cfs_workflow(args=None):
             p_avg = 0.0
             ten_dq_oh = ten_dq_1
 
-        # 3. 组态初始建议
         m_elem = re.match(r'([A-Za-z]+)', atom_tag).group(1)
         m_num = int(re.search(r'\d+', atom_tag).group()) if re.search(r'\d+', atom_tag) else 1
         atom_mag = mag_moments.get(m_num, 0.0)
@@ -432,7 +412,6 @@ def run_cfs_workflow(args=None):
                 n_d, state_str = n_d_sugg, state_sugg
                 config_note = "auto-suggested (fallback)"
 
-        # 4. 严密计算 CFSE(Oh), CFSE(Td) 与 OSPE
         cfse_oh, cfse_oh_per_d, n_t2g, n_eg = compute_cfse_oh(n_d, state_str, ten_dq_oh, p_avg)
         cfse_td, ospe, n_e, n_t2, ten_dq_td = compute_cfse_td_and_ospe(n_d, ten_dq_oh, p_avg, cfse_oh)
 
@@ -467,11 +446,10 @@ def run_cfs_workflow(args=None):
             'config_note': config_note
         })
 
-    # 4. 导出报告文件
     rpt_tot, rpt_spin = generate_cfs_lobster_reports(results, cwd=base_dir)
 
     print("\n" + "=" * 90)
-    print(f"[√] 🎉 分析大功告成！报告已导出至当前同级目录:")
+    print(f"[√] 分析大功告成！报告已导出至当前同级目录:")
     print(f"    • 晶体场分裂与八面体优先能总览报告 : {rpt_tot.resolve()}")
     print(f"    • 自旋轨道对角化本征能级明细表     : {rpt_spin.resolve()}")
     print("=" * 90)
