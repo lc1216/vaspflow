@@ -1,4 +1,9 @@
 # -*- coding: utf-8 -*-
+"""
+VASPFLOW DBC: 过渡金属 d-带中心与流形分裂分析引擎
+专用于过渡金属 d 轨道，支持基于平谷认定标准 (态密度阈值 + 最小能宽) 自适应划分物理能区并分块输出报告
+"""
+
 import os
 import sys
 import re
@@ -65,16 +70,12 @@ def parse_incar_hubbard(incar_path="INCAR", poscar_path="POSCAR"):
 
             if tag_part == 'LDAU':
                 val = val_part.strip().upper()
-                if val in ['.TRUE.', 'TRUE', '.T.', 'T', '1']:
+                if any(v in val for v in ['.TRUE.', 'TRUE', '.T.', 'T', '1']):
                     ldau_active = True
             elif tag_part == 'LDAUL':
-                # 仅匹配正负整数，自动规避 (Orbitals... 等非数字注释
-                raw_ints = re.findall(r'[-+]?\b\d+\b', val_part)
-                lda_l_list = [int(x) for x in raw_ints]
+                lda_l_list = [int(x) for x in re.findall(r'[-+]?\b\d+\b', val_part)]
             elif tag_part == 'LDAUU':
-                # 仅匹配浮点数和整数
-                raw_floats = re.findall(r'[-+]?(?:\d*\.\d+|\d+)(?:[eE][-+]?\d+)?', val_part)
-                lda_u_list = [float(x) for x in raw_floats]
+                lda_u_list = [float(x) for x in re.findall(r'[-+]?(?:\d*\.\d+|\d+)(?:[eE][-+]?\d+)?', val_part)]
 
     if ldau_active and len(lda_l_list) == len(elements) and len(lda_u_list) == len(elements):
         for el, l_val, u_val in zip(elements, lda_l_list, lda_u_list):
@@ -162,170 +163,126 @@ def find_d_orbital_cols(col_names, g_idx, orb_name):
     return up_idx, dw_idx
 
 
-def calc_moments_segmented(energy, dos, emin_occ, emin_cfs, emax_cfs, delta_ef=1.0):
-    mask_occ = (energy >= emin_occ) & (energy <= 0.0)
-    sub_e_occ = energy[mask_occ]
-    sub_dos_occ = np.abs(dos[mask_occ])
-    int_occ = integrate_curve(sub_dos_occ, sub_e_occ)
-    center_occ = (integrate_curve(sub_e_occ * sub_dos_occ, sub_e_occ) / int_occ) if int_occ > 1e-5 else 0.0
-
-    mask_cfs = (energy >= emin_cfs) & (energy <= emax_cfs)
-    sub_e_cfs = energy[mask_cfs]
-    sub_dos_cfs = np.abs(dos[mask_cfs])
-    int_cfs = integrate_curve(sub_dos_cfs, sub_e_cfs)
-    center_cfs = (integrate_curve(sub_e_cfs * sub_dos_cfs, sub_e_cfs) / int_cfs) if int_cfs > 1e-5 else center_occ
-
-    near_mask = (energy >= max(emin_occ, -delta_ef)) & (energy <= 0.0)
-    n_near = integrate_curve(np.abs(dos[near_mask]), energy[near_mask]) if np.any(near_mask) else 0.0
-
-    return center_occ, center_cfs, int_occ, n_near
+def calc_band_moments(energy, dos, e_min, e_max):
+    mask = (energy >= e_min) & (energy <= e_max)
+    sub_e = energy[mask]
+    sub_dos = np.abs(dos[mask])
+    int_val = integrate_curve(sub_dos, sub_e)
+    center = (integrate_curve(sub_e * sub_dos, sub_e) / int_val) if int_val > 1e-5 else 0.0
+    return center, int_val
 
 
-def band_center_sensitivity(energy, dos, emin_base=-10.0):
-    windows = [
-        (emin_base, 0.0),
-        (emin_base + 2.0, 0.0),
-        (emin_base + 4.0, 0.0),
-        (-5.0, 0.0),
-        (-4.0, 0.0),
-    ]
-    results = {}
-    centers = []
-    for emin, emax in windows:
-        mask = (energy >= emin) & (energy <= emax)
-        sub_e = energy[mask]
-        sub_dos = np.abs(dos[mask])
-        integ = integrate_curve(sub_dos, sub_e)
-        c = (integrate_curve(sub_e * sub_dos, sub_e) / integ) if integ > 1e-5 else 0.0
-        key = f"[{emin:.1f},0.0]"
-        results[key] = c
-        centers.append(c)
-    centers = np.array(centers)
-    variation = {
-        'mean': float(np.mean(centers)),
-        'std': float(np.std(centers)),
-        'max_diff': float(np.max(centers) - np.min(centers)),
-        'min': float(np.min(centers)),
-        'max': float(np.max(centers))
-    }
-    return results, variation
+def detect_zero_dos_midpoints(energy, total_dos, tol=0.05, min_gap_width=0.15):
+    is_zero = (total_dos <= tol)
+    zero_regions = []
+    in_gap = False
+    start_idx = 0
+
+    for i, z in enumerate(is_zero):
+        if z and not in_gap:
+            in_gap = True
+            start_idx = i
+        elif not z and in_gap:
+            in_gap = False
+            e_start = energy[start_idx]
+            e_end = energy[i - 1]
+            if (e_end - e_start) >= min_gap_width:
+                zero_regions.append((e_start, e_end, (e_start + e_end) / 2.0, float(np.min(total_dos[start_idx:i]))))
+
+    if in_gap:
+        e_start = energy[start_idx]
+        e_end = energy[-1]
+        if (e_end - e_start) >= min_gap_width:
+            zero_regions.append((e_start, e_end, (e_start + e_end) / 2.0, float(np.min(total_dos[start_idx:]))))
+
+    return zero_regions
 
 
-def classify_eg_filling(n_eg_occ):
-    if n_eg_occ < 0.40:
-        return "eg << 1 (Very Low)"
-    elif n_eg_occ < 0.75:
-        return "eg < 1 (Low)"
-    elif 0.75 <= n_eg_occ <= 1.35:
-        return "eg ~ 1 (Optimal)"
-    elif 1.35 < n_eg_occ <= 2.30:
-        return "eg ~ 2 (Filled)"
-    else:
-        return "eg > 2 (High)"
+def construct_d_subband_windows(energy, total_dos, tol=0.05, min_gap_width=0.15):
+    zero_regions = detect_zero_dos_midpoints(energy, total_dos, tol=tol, min_gap_width=min_gap_width)
+    valleys = [r[2] for r in zero_regions]
+    e_min_total = float(np.min(energy))
+
+    deep_zeros = [r for r in zero_regions if r[1] < -5.0]
+    val_bottom = deep_zeros[-1][2] if deep_zeros else max(-10.0, e_min_total)
+
+    internal_val_valleys = [v for v in valleys if -3.8 < v < -1.5]
+
+    windows = []
+    windows.append({
+        'label': 'Full Occupied d-Band (完整已占据 d-带)',
+        'type': 'd-Full',
+        'e_min': val_bottom,
+        'e_max': 0.00
+    })
+
+    if internal_val_valleys:
+        split_pt = internal_val_valleys[0]
+        windows.append({
+            'label': f'Frontier Occupied d-Band (前线活性 d 态，截断于平谷中点 {split_pt:.2f} eV)',
+            'type': 'd-Frontier',
+            'e_min': split_pt,
+            'e_max': 0.00
+        })
+        windows.append({
+            'label': f'Deep Covalent Bonding d-Band (深层配位成键杂化带)',
+            'type': 'd-Deep',
+            'e_min': val_bottom,
+            'e_max': split_pt
+        })
+
+    conduction_zeros = [r for r in zero_regions if r[0] > 0.5]
+    if conduction_zeros:
+        cond_split = conduction_zeros[0][2]
+        windows.append({
+            'label': f'Frontier Conduction d-Band (前线导带反键 eg* / t2g* 流形)',
+            'type': 'd-Conduction',
+            'e_min': 0.00,
+            'e_max': cond_split
+        })
+
+    return windows, zero_regions
 
 
-def classify_activity(d_center, d_near, delta_ef):
-    density = d_near / max(delta_ef, 0.1)
-    if d_center >= -1.5 or density >= 0.50:
-        return "Very High"
-    elif d_center >= -2.5:
-        return "High"
-    elif d_center >= -4.0:
-        return "Moderate"
-    else:
-        return "Deep (Inert)"
-
-
-def check_occupation_magnetism(n_occ_d, n_occ_eg, n_occ_t2g, mag_moment):
-    report = {'n_occ_d': n_occ_d, 'mag': mag_moment, 'warnings': []}
-    if abs(n_occ_d - round(n_occ_d)) > 0.35:
-        report['warnings'].append(f"n_d={n_occ_d:.2f}非整数(共价杂化与RWIGS球截断共同导致)")
-    return report
-
-
-def generate_dbc_reports(results, emin_occ, emin_cfs, emax_cfs, delta_ef, cwd="."):
+def generate_dbc_dynamic_reports(window_results, cwd="."):
     cwd_path = Path(cwd)
     total_rpt_path = cwd_path / "DBC_REPORT_TOTAL.txt"
-    orb_rpt_path = cwd_path / "DBC_REPORT_ORBITAL.txt"
-    sens_rpt_path = cwd_path / "DBC_REPORT_SENSITIVITY.txt"
-    near_col_header = f"N_d(EF-{delta_ef:.2f}eV)"
 
     with open(total_rpt_path, 'w', encoding='utf-8') as f:
-        f.write("=" * 205 + "\n")
-        f.write("                  TRANSITION METAL d-BAND CENTER & eg OCCUPATION REPORT - TOTAL DOS\n")
-        f.write(f" Nørskov Occupied Window: [{emin_occ:.2f}, 0.00] eV | CFS Manifold Window: [{emin_cfs:.2f}, {emax_cfs:.2f}] eV (Includes Antibonding eg*)\n")
-        f.write("=" * 205 + "\n")
-        f.write(f"{'Atom':^8} | {'Line#':^6} | {'d-Center(occ)':^13} | {'eg-Center(cfs)':^14} | {'t2g-Center(cfs)':^16} | {'10Dq_approx':^12} | "
-                f"{'N_d(occ)':^9} | {near_col_header:^14} | {'n_eg(occ)':^10} | {'eg_Filling':^16} | {'Mag':^7} | {'Activity':^11} | {'Stability':^10}\n")
-        f.write("-" * 205 + "\n")
+        f.write("=" * 175 + "\n")
+        f.write("              TRANSITION METAL d-BAND CENTER REPORT (ZERO-DOS SUB-BAND PARTITION)\n")
+        f.write("=" * 175 + "\n")
 
-        for r in results:
-            d_tot = r['total']
-            ten_dq_approx = d_tot['eg_center_cfs'] - d_tot['t2g_center_cfs']
-            eg_fill = classify_eg_filling(d_tot['eg_occ'])
-            act = classify_activity(d_tot['d_center_occ'], d_tot['d_near_ef'], delta_ef)
-            maxdiff = r['sensitivity']['variation'].get('max_diff', 0.0)
-            stab = "Stable" if maxdiff < 0.4 else ("Moderate" if maxdiff < 0.8 else "Sensitive")
+        for win in window_results:
+            info = win['info']
+            res = win['results']
+            f.write("\n" + "#" * 175 + "\n")
+            f.write(f"  [SUB-BAND REGION]: {info['label']}\n")
+            f.write(f"  [INTEGRATION RANGE]: E_min = {info['e_min']:.3f} eV  --->  E_max = {info['e_max']:.3f} eV\n")
+            f.write("#" * 175 + "\n")
+            f.write(f"{'Atom':^8} | {'Line#':^6} | {'d-Center(eV)':^14} | {'eg-Center':^12} | {'t2g-Center':^12} | "
+                    f"{'10Dq_split':^12} | {'N_d(int)':^10} | {'n_eg(int)':^10} | {'Mag':^8}\n")
+            f.write("-" * 175 + "\n")
 
-            f.write(f"{r['tag']:^8} | {r['global_idx']:^6d} | {d_tot['d_center_occ']:^13.3f} | {d_tot['eg_center_cfs']:^14.3f} | "
-                    f"{d_tot['t2g_center_cfs']:^16.3f} | {ten_dq_approx:^12.3f} | {d_tot['d_occ']:^9.3f} | "
-                    f"{d_tot['d_near_ef']:^14.3f} | {d_tot['eg_occ']:^10.3f} | {eg_fill:^16} | {r['mag']:^7.3f} | "
-                    f"{act:^11} | {stab:^10}\n")
+            for r in res:
+                ten_dq = r['eg_center'] - r['t2g_center']
+                f.write(f"{r['tag']:^8} | {r['global_idx']:^6d} | {r['d_center']:^14.3f} | {r['eg_center']:^12.3f} | "
+                        f"{r['t2g_center']:^12.3f} | {ten_dq:^12.3f} | {r['d_int']:^10.3f} | {r['eg_int']:^10.3f} | {r['mag']:^8.3f}\n")
 
-        f.write("=" * 205 + "\n")
-        f.write(" [EXPLANATION & LIMITATIONS]\n")
-        f.write("  1. d-Center(occ)       : First-moment center strictly integrated over occupied valence states [E_min, 0.00 eV] (Nørskov model).\n")
-        f.write("  2. eg/t2g-Center(cfs)  : Manifold centers integrated over [E_min_cfs, E_max_cfs] including conduction antibonding eg* states.\n")
-        f.write("  3. 10Dq_approx         : eg_center(cfs) - t2g_center(cfs). Represents ligand-field splitting inclusive of hybridization.\n")
-        f.write("  4. N_d(occ) & n_eg(occ): Strictly occupied electron counts below Fermi level. Non-integer deviations originate from\n")
-        f.write("                           both covalent hybridization and Wigner-Seitz sphere projection cutoff (RWIGS).\n")
-        f.write("  5. Stability           : Energy window sensitivity exclusively tested across occupied bands (see DBC_REPORT_SENSITIVITY.txt).\n")
-        f.write("=" * 205 + "\n")
+            f.write("-" * 175 + "\n")
 
-    with open(orb_rpt_path, 'w', encoding='utf-8') as f:
-        f.write("=" * 165 + "\n")
-        f.write("                  d-ORBITAL RESOLVED BAND CENTERS & SPIN SPLITTING\n")
-        f.write(f" CFS Window: [{emin_cfs:.2f}, {emax_cfs:.2f}] eV | Occupied d-Window: [{emin_occ:.2f}, 0.00] eV\n")
-        f.write("=" * 165 + "\n")
-        f.write(f"{'Atom':^8} | {'Line#':^6} | {'Spin':^5} | {'dz2':^8} | {'dx2-y2':^8} | {'dxy':^8} | {'dxz':^8} | {'dyz':^8} | "
-                f"{'eg_cfs':^9} | {'t2g_cfs':^9} | {'d_occ':^9} | {'Δex(d)':^10}\n")
-        f.write("-" * 165 + "\n")
-        for r in results:
-            delta_ex = r['DW']['d_center_occ'] - r['UP']['d_center_occ']
-            for spin in ['UP', 'DW']:
-                s = r[spin]
-                dex = f"{delta_ex:.3f}" if spin == 'DW' else "-"
-                f.write(f"{r['tag']:^8} | {r['global_idx']:^6d} | {spin:^5} | {s['dz2'][1]:^8.3f} | {s['dx2-y2'][1]:^8.3f} | "
-                        f"{s['dxy'][1]:^8.3f} | {s['dxz'][1]:^8.3f} | {s['dyz'][1]:^8.3f} | "
-                        f"{s['eg_center_cfs']:^9.3f} | {s['t2g_center_cfs']:^9.3f} | {s['d_center_occ']:^9.3f} | {dex:^10}\n")
-            f.write("-" * 165 + "\n")
-        f.write("=" * 165 + "\n")
+        f.write("\n" + "=" * 175 + "\n")
+        f.write(" Note: Boundaries are mathematically extracted from zero-DOS midpoints to isolate sub-band physics.\n")
+        f.write("=" * 175 + "\n")
 
-    with open(sens_rpt_path, 'w', encoding='utf-8') as f:
-        f.write("=" * 125 + "\n")
-        f.write("                  OCCUPIED d-BAND CENTER ENERGY-WINDOW SENSITIVITY ANALYSIS\n")
-        f.write("=" * 125 + "\n")
-        f.write(f"{'Atom':^8} | {'Primary(occ)':^13} | {'Mean':^9} | {'Std':^8} | {'MaxDiff':^9} | {'Min':^9} | {'Max':^9} | {'Stability':^12}\n")
-        f.write("-" * 125 + "\n")
-        for r in results:
-            var = r['sensitivity']['variation']
-            primary = r['total']['d_center_occ']
-            maxdiff = var.get('max_diff', 0.0)
-            stability = "Stable" if maxdiff < 0.4 else ("Moderate" if maxdiff < 0.8 else "Sensitive")
-            f.write(f"{r['tag']:^8} | {primary:^13.3f} | {var.get('mean',0):^9.3f} | {var.get('std',0):^8.3f} | "
-                    f"{maxdiff:^9.3f} | {var.get('min',0):^9.3f} | {var.get('max',0):^9.3f} | {stability:^12}\n")
-        f.write("=" * 125 + "\n")
-        f.write(" Note: Stability tested purely on occupied windows [-X, 0.0] eV to evaluate Hammer-Nørskov robustness.\n")
-        f.write("=" * 125 + "\n")
-
-    return total_rpt_path, orb_rpt_path, sens_rpt_path
+    return total_rpt_path
 
 
 def run_dbc_workflow(args=None):
     base_dir = Path(".")
-    print("\n" + "=" * 90)
-    print(" 🧭 VASPFLOW DBC: 过渡金属 d-带中心与前线活性分析（物理完全解耦版）")
-    print("=" * 90)
+    print("\n" + "=" * 95)
+    print(" 🧭 VASPFLOW DBC: 过渡金属 d-带中心与动态平谷自适应分析")
+    print("=" * 95)
 
     poscar_f = base_dir / "POSCAR"
     doscar_f = base_dir / "DOSCAR"
@@ -357,14 +314,11 @@ def run_dbc_workflow(args=None):
         matched = next((k for k in elem_order if k.lower() == t.lower()), None)
         if matched:
             element_groups.append((matched, atom_map[matched]))
-        else:
-            print(f"[-] 警告: '{t}' 不在 POSCAR 中，已跳过")
 
     if not element_groups:
         print("[-] 无有效目标原子，退出。")
         return
 
-    # 阶段一：提取 PDOS
     atom_file_tasks = []
     for el, atoms in element_groups:
         el_folder = base_dir / f"{el}_pdos"
@@ -377,36 +331,10 @@ def run_dbc_workflow(args=None):
                 continue
             extract_single_atom_d_dos(g_idx, tag, dest, cwd=base_dir)
 
-    # 阶段二：配置能量窗口
-    actual_min, actual_max = -10.0, 6.0
-    for _, _, dat in atom_file_tasks:
-        if dat.exists():
-            e, _, _ = parse_pdos_file(dat)
-            if e is not None and len(e) > 0:
-                actual_min, actual_max = float(np.min(e)), float(np.max(e))
-                break
-
-    rec_emin_occ = max(-10.0, actual_min)
-    rec_emin_cfs = -2.50
-    rec_emax_cfs = min(6.0, actual_max)
-
-    print("\n" + "=" * 90)
-    print(" 💡 【能带积分区间选型指引】:")
-    print(f"    1. 催化价电子已占 d-Center 固化在 [{rec_emin_occ:.2f}, 0.00] eV (Nørskov 纯占有态理论)")
-    print(f"    2. 晶体场 10Dq 流形重心推荐窗口 [{rec_emin_cfs:.2f}, {rec_emax_cfs:.2f}] eV (覆盖导带反键态并避开深能级成键带)")
-    print("=" * 90)
-
-    e_occ_in = input(f"  [?] 价带 d-Center 下限 (eV, 回车默认 {rec_emin_occ:.2f}): ").strip()
-    emin_occ = float(e_occ_in) if e_occ_in else rec_emin_occ
-    e_cfs_min_in = input(f"  [?] CFS 裂分下限 (eV, 回车默认 {rec_emin_cfs:.2f}): ").strip()
-    emin_cfs = float(e_cfs_min_in) if e_cfs_min_in else rec_emin_cfs
-    e_cfs_max_in = input(f"  [?] CFS 裂分上限 (eV, 必须覆盖导带, 回车默认 {rec_emax_cfs:.2f}): ").strip()
-    emax_cfs = float(e_cfs_max_in) if e_cfs_max_in else rec_emax_cfs
-    delta_ef_in = input("  [?] 前线活性窗口 ΔE (eV, 回车默认 1.0 eV): ").strip()
-    delta_ef = float(delta_ef_in) if delta_ef_in else 1.0
-
     d_orbitals = ['dz2', 'dx2-y2', 'dxy', 'dxz', 'dyz']
-    results = []
+    atom_data_cache = []
+    sum_total_dos = None
+    common_energy = None
 
     for g_idx, tag, dat_file in atom_file_tasks:
         if not dat_file.exists():
@@ -415,72 +343,111 @@ def run_dbc_workflow(args=None):
         if energy is None:
             continue
 
-        atom_mag = mag_moments.get(g_idx, 0.0)
-        atom_res = {'tag': tag, 'global_idx': g_idx, 'mag': atom_mag, 'total': {}, 'UP': {}, 'DW': {}}
-        dos_dict = {'UP': {}, 'DW': {}, 'TOTAL': {}}
+        if common_energy is None:
+            common_energy = energy
+            sum_total_dos = np.zeros_like(energy)
 
+        dos_up_map = {}
+        dos_dw_map = {}
         for orb in d_orbitals:
             up_col, dw_col = find_d_orbital_cols(col_names, g_idx, orb)
-            dos_up = np.abs(data[:, up_col]) if up_col is not None else np.zeros_like(energy)
-            dos_dw = np.abs(data[:, dw_col]) if dw_col is not None else np.zeros_like(energy)
-            dos_tot = dos_up + dos_dw
-            dos_dict['UP'][orb] = dos_up
-            dos_dict['DW'][orb] = dos_dw
-            dos_dict['TOTAL'][orb] = dos_tot
+            dos_up_map[orb] = np.abs(data[:, up_col]) if up_col is not None else np.zeros_like(energy)
+            dos_dw_map[orb] = np.abs(data[:, dw_col]) if dw_col is not None else np.zeros_like(energy)
 
-            for spin_key, dos in [('total', dos_tot), ('UP', dos_up), ('DW', dos_dw)]:
-                c_occ, c_cfs, int_occ, _ = calc_moments_segmented(energy, dos, emin_occ, emin_cfs, emax_cfs, delta_ef)
-                atom_res[spin_key][orb] = (c_occ, c_cfs, int_occ)
+        eg_tot = (dos_up_map['dz2'] + dos_dw_map['dz2']) + (dos_up_map['dx2-y2'] + dos_dw_map['dx2-y2'])
+        t2g_tot = (dos_up_map['dxy'] + dos_dw_map['dxy']) + (dos_up_map['dxz'] + dos_dw_map['dxz']) + (dos_up_map['dyz'] + dos_dw_map['dyz'])
+        all_d = eg_tot + t2g_tot
 
-        for spin_key in ['total', 'UP', 'DW']:
-            target = dos_dict['TOTAL'] if spin_key == 'total' else dos_dict[spin_key]
-            eg_dos = target['dz2'] + target['dx2-y2']
-            t2g_dos = target['dxy'] + target['dxz'] + target['dyz']
-            all_d = eg_dos + t2g_dos
+        sum_total_dos += all_d
+        atom_data_cache.append({
+            'tag': tag,
+            'global_idx': g_idx,
+            'mag': mag_moments.get(g_idx, 0.0),
+            'eg_dos': eg_tot,
+            't2g_dos': t2g_tot,
+            'd_dos': all_d
+        })
 
-            _, eg_cfs, eg_occ, _ = calc_moments_segmented(energy, eg_dos, emin_occ, emin_cfs, emax_cfs, delta_ef)
-            _, t2g_cfs, t2g_occ, _ = calc_moments_segmented(energy, t2g_dos, emin_occ, emin_cfs, emax_cfs, delta_ef)
-            d_occ_c, d_cfs_c, d_occ, d_near = calc_moments_segmented(energy, all_d, emin_occ, emin_cfs, emax_cfs, delta_ef)
+    max_d = float(np.max(sum_total_dos)) if len(sum_total_dos) > 0 else 1.0
+    rec_tol = max(0.05, round(max_d * 0.008, 4))
+    rec_width = 0.15
 
-            atom_res[spin_key]['eg_center_cfs'] = eg_cfs
-            atom_res[spin_key]['t2g_center_cfs'] = t2g_cfs
-            atom_res[spin_key]['d_center_occ'] = d_occ_c
-            atom_res[spin_key]['d_center_cfs'] = d_cfs_c
-            atom_res[spin_key]['eg_occ'] = eg_occ
-            atom_res[spin_key]['t2g_occ'] = t2g_occ
-            atom_res[spin_key]['d_occ'] = d_occ
-            atom_res[spin_key]['d_near_ef'] = d_near
+    print("\n" + "=" * 95)
+    print(" 🔍 【平谷判定标准控制 (Zero-DOS Valley Parameter Control)】:")
+    print(f"    • 当前金属综合态密度最大峰值: {max_d:.2f} states/eV")
+    print(f"    • 推荐平谷判定态密度阈值    : {rec_tol:.4f} states/eV (约占峰高 0.8%)")
+    print(f"    • 推荐平谷最小连续能量宽度  : {rec_width:.2f} eV")
+    print("=" * 95)
 
-        all_d_tot = dos_dict['TOTAL']['dz2'] + dos_dict['TOTAL']['dx2-y2'] + \
-                    dos_dict['TOTAL']['dxy'] + dos_dict['TOTAL']['dxz'] + dos_dict['TOTAL']['dyz']
-        sens_results, sens_var = band_center_sensitivity(energy, all_d_tot, emin_base=emin_occ)
-        atom_res['sensitivity'] = {'windows': sens_results, 'variation': sens_var}
-        atom_res['occ_check'] = check_occupation_magnetism(
-            atom_res['total']['d_occ'], atom_res['total']['eg_occ'], atom_res['total']['t2g_occ'], atom_mag
-        )
-        results.append(atom_res)
+    tol_in = input(f"  [?] 输入平谷判定态密度阈值 (states/eV, 回车默认 {rec_tol:.4f}): ").strip()
+    tol = float(tol_in) if tol_in else rec_tol
 
-    rpt_total, rpt_orb, rpt_sens = generate_dbc_reports(results, emin_occ, emin_cfs, emax_cfs, delta_ef, cwd=base_dir)
+    width_in = input(f"  [?] 输入平谷最小连续能量宽度 (eV, 回车默认 {rec_width:.2f}): ").strip()
+    min_gap_width = float(width_in) if width_in else rec_width
 
-    print("\n" + "=" * 90)
-    print(f"[√] 分析大功告成！报告已导出:")
-    print(f"    • 总览报告     : {rpt_total.resolve()}")
-    print(f"    • 轨道分解报告 : {rpt_orb.resolve()}")
-    print(f"    • 敏感性报告   : {rpt_sens.resolve()}")
-    print("=" * 90)
+    auto_windows, zero_regions = construct_d_subband_windows(common_energy, sum_total_dos, tol=tol, min_gap_width=min_gap_width)
 
-    print("\n📋 【计算结果预览 (物理完全解耦版)】")
-    print(f"{'Atom':^8} | {'d-Center(occ)':^13} | {'eg(cfs)':^9} | {'t2g(cfs)':^9} | {'10Dq_approx':^12} | {'n_eg(occ)':^10} | {'eg_Filling':^16} | {'Stability':^10}")
-    print("-" * 105)
-    for r in results[:12]:
-        d = r['total']
-        ten_dq = d['eg_center_cfs'] - d['t2g_center_cfs']
-        eg_fill = classify_eg_filling(d['eg_occ'])
-        maxdiff = r['sensitivity']['variation'].get('max_diff', 0.0)
-        stab = "Stable" if maxdiff < 0.4 else ("Moderate" if maxdiff < 0.8 else "Sensitive")
-        print(f"{r['tag']:^8} | {d['d_center_occ']:^13.3f} | {d['eg_center_cfs']:^9.3f} | {d['t2g_center_cfs']:^9.3f} | "
-              f"{ten_dq:^12.3f} | {d['eg_occ']:^10.3f} | {eg_fill:^16} | {stab:^10}")
-    print("-" * 105 + "\n")
+    print("\n" + "=" * 95)
+    print(f" 🔍 【根据阈值 (DOS <= {tol:.4f}) 探测到的物理平谷/能隙】:")
+    for idx, r in enumerate(zero_regions, 1):
+        print(f"    [{idx}] 区间: [{r[0]:.3f}, {r[1]:.3f}] eV (跨度 {r[1]-r[0]:.3f} eV, 谷底极小 {r[3]:.4f})  -->  中点: {r[2]:.3f} eV")
+    print("=" * 95)
+
+    print("\n📋 自动规划的子带积分方案:")
+    for i, w in enumerate(auto_windows, 1):
+        print(f"    方案 {i}: {w['label']:<65} | [{w['e_min']:.2f}, {w['e_max']:.2f}] eV")
+
+    raw_user = input("\n[?] 直接回车执行全部物理子带分段计算，或输入自定义范围 (如 '-2.5, 0.0'): ").strip()
+    if raw_user:
+        try:
+            parts = [float(x) for x in re.split(r'[,;\s]+', raw_user) if x]
+            active_windows = [{'label': f'User [{parts[0]:.2f}, {parts[1]:.2f}] eV', 'type': 'User', 'e_min': parts[0], 'e_max': parts[1]}]
+        except Exception:
+            active_windows = auto_windows
+    else:
+        active_windows = auto_windows
+
+    window_results = []
+    for win in active_windows:
+        w_min, w_max = win['e_min'], win['e_max']
+        sub_res = []
+        for a in atom_data_cache:
+            cd, intd = calc_band_moments(common_energy, a['d_dos'], w_min, w_max)
+            ceg, integ = calc_band_moments(common_energy, a['eg_dos'], w_min, w_max)
+            ct2g, intt2g = calc_band_moments(common_energy, a['t2g_dos'], w_min, w_max)
+            sub_res.append({
+                'tag': a['tag'],
+                'global_idx': a['global_idx'],
+                'mag': a['mag'],
+                'd_center': cd,
+                'd_int': intd,
+                'eg_center': ceg,
+                'eg_int': integ,
+                't2g_center': ct2g,
+                't2g_int': intt2g
+            })
+        window_results.append({'info': win, 'results': sub_res})
+
+    rpt_path = generate_dbc_dynamic_reports(window_results, cwd=base_dir)
+
+    print("\n" + "=" * 95)
+    print(f"[√] 分析大功告成！报告已导出至: {rpt_path.resolve()}")
+    print("=" * 95)
+
+    for win in window_results:
+        info = win['info']
+        res = win['results']
+        print("\n" + "-" * 95)
+        print(f" 📌 区域: {info['label']}  |  窗口: [{info['e_min']:.3f}, {info['e_max']:.3f}] eV")
+        print("-" * 95)
+        print(f"{'Atom':^8} | {'Line#':^6} | {'d-Center':^12} | {'eg-Center':^12} | {'t2g-Center':^12} | {'10Dq_split':^12} | {'N_d(int)':^10}")
+        print("-" * 95)
+        for r in res[:8]:
+            ten_dq = r['eg_center'] - r['t2g_center']
+            print(f"{r['tag']:^8} | {r['global_idx']:^6d} | {r['d_center']:^12.3f} | {r['eg_center']:^12.3f} | {r['t2g_center']:^12.3f} | {ten_dq:^12.3f} | {r['d_int']:^10.3f}")
+        if len(res) > 8:
+            print(f"{'...':^95} (共 {len(res)} 条数据，完整见 DBC_REPORT_TOTAL.txt)")
+    print("-" * 95 + "\n")
 
 
 if __name__ == "__main__":

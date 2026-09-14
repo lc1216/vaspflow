@@ -1,4 +1,9 @@
 # -*- coding: utf-8 -*-
+"""
+VASPFLOW PBC: 配体/聚阴离子 p-带中心与阴离子活性分析引擎
+专用于配体 p 轨道，支持基于平谷认定标准 (态密度阈值 + 最小能宽) 自适应划分物理能区并分块输出报告
+"""
+
 import os
 import sys
 import re
@@ -248,124 +253,122 @@ def merge_group_pdos_file(constituent_entries, out_file, tag_str, line_label):
     return out_file
 
 
-def calc_p_band_center(energy, dos, emin, emax, delta_ef=1.0):
-    mask = (energy >= emin) & (energy <= emax)
+def calc_band_moments(energy, dos, e_min, e_max):
+    mask = (energy >= e_min) & (energy <= e_max)
     sub_e = energy[mask]
     sub_dos = np.abs(dos[mask])
     integral = integrate_curve(sub_dos, sub_e)
-
-    near_mask = (energy >= max(emin, -delta_ef)) & (energy <= min(emax, 0.0))
-    n_near = integrate_curve(np.abs(dos[near_mask]), energy[near_mask]) if np.any(near_mask) else 0.0
-
     if integral < 1e-4:
-        return 0.0, 0.0, n_near
+        return 0.0, 0.0
     center = integrate_curve(sub_e * sub_dos, sub_e) / integral
-    return center, integral, n_near
+    return center, integral
 
 
-def band_center_sensitivity(energy, dos, emax_target=0.0):
-    windows = [
-        (-10.0, emax_target),
-        (-8.0, emax_target),
-        (-6.0, emax_target),
-        (-5.0, emax_target),
-        (-4.0, emax_target),
-    ]
-    results = {}
-    centers = []
-    for emin, emax in windows:
-        c, _, _ = calc_p_band_center(energy, dos, emin, emax)
-        key = f"[{emin:.1f},{emax:.1f}]"
-        results[key] = c
-        centers.append(c)
-    centers = np.array(centers)
-    variation = {
-        'mean': float(np.mean(centers)),
-        'std': float(np.std(centers)),
-        'max_diff': float(np.max(centers) - np.min(centers)),
-        'min': float(np.min(centers)),
-        'max': float(np.max(centers))
-    }
-    return results, variation
+def detect_zero_dos_midpoints(energy, total_dos, tol=0.05, min_gap_width=0.15):
+    is_zero = (total_dos <= tol)
+    zero_regions = []
+    in_gap = False
+    start_idx = 0
+
+    for i, z in enumerate(is_zero):
+        if z and not in_gap:
+            in_gap = True
+            start_idx = i
+        elif not z and in_gap:
+            in_gap = False
+            e_start = energy[start_idx]
+            e_end = energy[i - 1]
+            if (e_end - e_start) >= min_gap_width:
+                zero_regions.append((e_start, e_end, (e_start + e_end) / 2.0, float(np.min(total_dos[start_idx:i]))))
+
+    if in_gap:
+        e_start = energy[start_idx]
+        e_end = energy[-1]
+        if (e_end - e_start) >= min_gap_width:
+            zero_regions.append((e_start, e_end, (e_start + e_end) / 2.0, float(np.min(total_dos[start_idx:]))))
+
+    return zero_regions
 
 
-def generate_pbc_reports(results, emin, emax, delta_ef, cwd="."):
+def construct_p_subband_windows(energy, total_dos, tol=0.05, min_gap_width=0.15):
+    zero_regions = detect_zero_dos_midpoints(energy, total_dos, tol=tol, min_gap_width=min_gap_width)
+    valleys = [r[2] for r in zero_regions]
+    e_min_total = float(np.min(energy))
+
+    deep_zeros = [r for r in zero_regions if r[1] < -5.0]
+    val_bottom = deep_zeros[-1][2] if deep_zeros else max(-10.0, e_min_total)
+
+    internal_val_valleys = [v for v in valleys if -3.8 < v < -1.5]
+
+    windows = []
+    windows.append({
+        'label': 'Full Occupied p-Band (完整已占据 p-带)',
+        'type': 'p-Full',
+        'e_min': val_bottom,
+        'e_max': 0.00
+    })
+
+    if internal_val_valleys:
+        split_pt = internal_val_valleys[0]
+        windows.append({
+            'label': f'Frontier p-Band (前线高活性态，截断于平谷中点 {split_pt:.2f} eV)',
+            'type': 'p-Frontier',
+            'e_min': split_pt,
+            'e_max': 0.00
+        })
+        windows.append({
+            'label': f'Deep p-Bonding Band (深层配位成键骨架带)',
+            'type': 'p-Deep',
+            'e_min': val_bottom,
+            'e_max': split_pt
+        })
+
+    return windows, zero_regions
+
+
+def generate_pbc_dynamic_reports(window_results, cwd="."):
     cwd_path = Path(cwd)
     total_rpt = cwd_path / "PBC_REPORT_TOTAL.txt"
-    orb_rpt = cwd_path / "PBC_REPORT_ORBITAL.txt"
-    sens_rpt = cwd_path / "PBC_REPORT_SENSITIVITY.txt"
-    near_header = f"N_p(EF-{delta_ef:.2f}eV)"
 
     with open(total_rpt, 'w', encoding='utf-8') as f:
-        f.write("=" * 155 + "\n")
-        f.write("                   LIGAND / POLYANION p-BAND CENTER & ANIONIC REDOX REPORT\n")
-        f.write(f" Integration Window: [{emin:.3f}, {emax:.3f}] eV | Front-Line Window: [{-delta_ef:.2f}, 0.00] eV\n")
-        f.write("=" * 155 + "\n")
-        f.write(f"{'Target/Group':^16} | {'Line#':^14} | {'p-Center':^10} | {'N_p(int)':^10} | {near_header:^14} | "
-                f"{'Mag':^8} | {'Redox Lability':^16} | {'Stability':^10}\n")
-        f.write("-" * 155 + "\n")
-        for r in results:
-            p = r['total']
-            if p['p_center'] >= -2.0 or (p['p_near_ef'] / max(delta_ef, 0.1)) >= 0.40:
-                lab = "High (Active)"
-            elif p['p_center'] >= -3.5:
-                lab = "Moderate"
-            else:
-                lab = "Low (Inert)"
-            maxdiff = r.get('sensitivity', {}).get('variation', {}).get('max_diff', 0.0)
-            stab = "Stable" if maxdiff < 0.4 else ("Moderate" if maxdiff < 0.8 else "Sensitive")
-            f.write(f"{r['tag']:^16} | {r['line_label']:^14} | {p['p_center']:^10.3f} | {p['p_int']:^10.3f} | "
-                    f"{p['p_near_ef']:^14.3f} | {r.get('mag',0):^8.3f} | {lab:^16} | {stab:^10}\n")
-        f.write("=" * 155 + "\n")
-        f.write(" [PHYSICAL EXPLANATION & GUIDANCE]\n")
-        f.write("  1. p-Center          : First-moment center of p-states within the specified window.\n")
-        f.write("  2. E_max = 0.00 eV   : Rigorous setting for anionic-redox and anion oxidation lability (occupied valence only).\n")
-        f.write("  3. E_max > 0.00 eV   : Only suitable when evaluating overall bonding-antibonding covalent manifold centers.\n")
-        f.write("  4. Stability         : Quantifies window cutoff robustness across [-10, 0] to [-4, 0] eV.\n")
-        f.write("=" * 155 + "\n")
+        f.write("=" * 165 + "\n")
+        f.write("              LIGAND / POLYANION p-BAND CENTER REPORT (ZERO-DOS SUB-BAND PARTITION)\n")
+        f.write("=" * 165 + "\n")
 
-    with open(orb_rpt, 'w', encoding='utf-8') as f:
-        f.write("=" * 140 + "\n")
-        f.write("                  p-ORBITAL RESOLVED CENTERS & SPIN SPLITTING\n")
-        f.write(f" Window: [{emin:.3f}, {emax:.3f}] eV\n")
-        f.write("=" * 140 + "\n")
-        f.write(f"{'Target/Group':^16} | {'Line#':^12} | {'Spin':^5} | {'px':^9} | {'py':^9} | {'pz':^9} | "
-                f"{'p-Center':^10} | {'Δex(p)':^10}\n")
-        f.write("-" * 140 + "\n")
-        for r in results:
-            delta_ex = r['DW']['p_center'] - r['UP']['p_center']
-            for spin in ['UP', 'DW']:
-                s = r[spin]
-                dex = f"{delta_ex:.3f}" if spin == 'DW' else "-"
-                f.write(f"{r['tag']:^16} | {r['line_label']:^12} | {spin:^5} | {s['px'][0]:^9.3f} | "
-                        f"{s['py'][0]:^9.3f} | {s['pz'][0]:^9.3f} | {s['p_center']:^10.3f} | {dex:^10}\n")
-            f.write("-" * 140 + "\n")
-        f.write("=" * 140 + "\n")
+        for win in window_results:
+            info = win['info']
+            res = win['results']
+            f.write("\n" + "#" * 165 + "\n")
+            f.write(f"  [REGION]: {info['label']}\n")
+            f.write(f"  [WINDOW]: E_min = {info['e_min']:.3f} eV  --->  E_max = {info['e_max']:.3f} eV (Zero-DOS Midpoint Boundary)\n")
+            f.write("#" * 165 + "\n")
+            f.write(f"{'Target/Group':^16} | {'Line#':^14} | {'p-Center(eV)':^14} | {'N_p(int)':^12} | {'Mag':^8} | {'Redox Lability':^25}\n")
+            f.write("-" * 165 + "\n")
 
-    with open(sens_rpt, 'w', encoding='utf-8') as f:
-        f.write("=" * 115 + "\n")
-        f.write("                  p-BAND CENTER ENERGY-WINDOW SENSITIVITY\n")
-        f.write("=" * 115 + "\n")
-        f.write(f"{'Target/Group':^16} | {'Primary':^10} | {'Mean':^9} | {'Std':^8} | {'MaxDiff':^9} | "
-                f"{'Min':^9} | {'Max':^9} | {'Stability':^10}\n")
-        f.write("-" * 115 + "\n")
-        for r in results:
-            var = r.get('sensitivity', {}).get('variation', {})
-            primary = r['total']['p_center']
-            maxdiff = var.get('max_diff', 0.0)
-            stab = "Stable" if maxdiff < 0.4 else ("Moderate" if maxdiff < 0.8 else "Sensitive")
-            f.write(f"{r['tag']:^16} | {primary:^10.3f} | {var.get('mean',0):^9.3f} | {var.get('std',0):^8.3f} | "
-                    f"{maxdiff:^9.3f} | {var.get('min',0):^9.3f} | {var.get('max',0):^9.3f} | {stab:^10}\n")
-        f.write("=" * 115 + "\n")
+            for r in res:
+                pc = r['p_center']
+                if pc >= -1.60:
+                    lab = "High (Active / Frontier)"
+                elif pc >= -2.80:
+                    lab = "Moderate"
+                else:
+                    lab = "Deep / Inert"
+                f.write(f"{r['tag']:^16} | {r['line_label']:^14} | {pc:^14.3f} | {r['p_int']:^12.3f} | {r.get('mag',0):^8.3f} | {lab:^25}\n")
 
-    return total_rpt, orb_rpt, sens_rpt
+            f.write("-" * 165 + "\n")
+
+        f.write("\n" + "=" * 165 + "\n")
+        f.write(" Note: Boundaries are strictly auto-detected from DOS zero-valleys to isolate genuine physical sub-bands.\n")
+        f.write("=" * 165 + "\n")
+
+    return total_rpt
 
 
 def run_pbc_workflow(args=None):
     base_dir = Path(".")
-    print("\n" + "=" * 90)
-    print(" 🧭 VASPFLOW PBC: 配体/聚阴离子 p-带中心与阴离子活性分析")
-    print("=" * 90)
+    print("\n" + "=" * 95)
+    print(" 🧭 VASPFLOW PBC: 配体/聚阴离子 p-带中心与动态平谷自适应分析")
+    print("=" * 95)
 
     poscar_f = base_dir / "POSCAR"
     doscar_f = base_dir / "DOSCAR"
@@ -391,8 +394,7 @@ def run_pbc_workflow(args=None):
     hints = list(detected.keys()) if detected else []
     hints += [e for e in ['C', 'N', 'O', 'S', 'P', 'F', 'Cl'] if e in elem_order]
     default_str = ", ".join(hints[:3]) if hints else "O"
-    print(f"\n[示例] 单原子 'O, N' | 基团 'CN, PO' | 混合 'C, N, CN'")
-    raw = input(f"[?] 请输入计算目标 (回车默认 '{default_str}'): ").strip() or default_str
+    raw = input(f"\n[?] 请输入计算目标 (回车默认 '{default_str}'): ").strip() or default_str
 
     tokens = [x.strip() for x in re.split(r'[,;\s]+', raw) if x.strip()]
     calc_singles, calc_groups = [], []
@@ -406,14 +408,11 @@ def run_pbc_workflow(args=None):
             matched_el = next((k for k in elem_order if k.lower() == t.lower()), None)
             if matched_el:
                 calc_singles.append((matched_el, atom_map[matched_el]))
-            else:
-                print(f"[-] '{t}' 无法识别，跳过")
 
     if not calc_singles and not calc_groups:
         print("[-] 无有效目标。")
         return
 
-    # 提取单原子 p-DOS
     needed = {}
     for el, atoms in calc_singles:
         for a in atoms:
@@ -455,104 +454,100 @@ def run_pbc_workflow(args=None):
                 'file': dest, 'global_idx': g['line_label'], 'mag': gmag
             })
 
-    # 能量窗口
-    actual_min = -12.0
-    for t in tasks:
-        if t['file'].exists():
-            e, _, _ = parse_pdos_file(t['file'])
-            if e is not None and len(e) > 0:
-                actual_min = float(np.min(e))
-                break
-    rec_emin = max(-10.0, actual_min)
-
-    print("\n" + "=" * 90)
-    print(" 💡 【配体 p-带积分物理规范】:")
-    print("    1. 阴离子氧化还原 (Anionic Redox) 分析必须严格锁定 E_max = 0.00 eV (仅考量已占据价电子)")
-    print("    2. 考察共价基团 (如 CN, PO4) 整体反键态时，才建议将 E_max 提高至导带")
-    print("=" * 90)
-
-    emin_in = input(f"  [?] E_min (eV, 回车默认 {rec_emin:.2f}): ").strip()
-    emax_in = input(f"  [?] E_max (eV, 氧化还原建议回车默认 0.00): ").strip()
-    emin = float(emin_in) if emin_in else rec_emin
-    emax = float(emax_in) if emax_in else 0.00
-    delta_in = input("  [?] 前线活性窗口 ΔE (eV, 回车默认 1.00): ").strip()
-    delta_ef = float(delta_in) if delta_in else 1.0
-
     p_orbs = ['px', 'py', 'pz']
-    results = []
+    target_data_cache = []
+    sum_total_dos = None
+    common_energy = None
 
-    for task in tasks:
-        if not task['file'].exists():
-            continue
-        energy, col_names, data = parse_pdos_file(task['file'])
+    for t in tasks:
+        energy, col_names, data = parse_pdos_file(t['file'])
         if energy is None:
             continue
+        if common_energy is None:
+            common_energy = energy
+            sum_total_dos = np.zeros_like(energy)
 
-        res = {'tag': task['tag'], 'line_label': task['line_label'], 'mag': task['mag'],
-               'total': {}, 'UP': {}, 'DW': {}}
-        dos_dict = {'UP': {}, 'DW': {}, 'TOTAL': {}}
-
-        if task['type'] == 'single':
-            gnum = task['global_idx']
+        tot_p = np.zeros_like(energy)
+        if t['type'] == 'single':
             for orb in p_orbs:
-                u_c, d_c = find_p_orbital_cols(col_names, gnum, orb)
-                dos_up = np.abs(data[:, u_c]) if u_c is not None else np.zeros_like(energy)
-                dos_dw = np.abs(data[:, d_c]) if d_c is not None else np.zeros_like(energy)
-                dos_dict['UP'][orb] = dos_up
-                dos_dict['DW'][orb] = dos_dw
-                dos_dict['TOTAL'][orb] = dos_up + dos_dw
+                u_c, d_c = find_p_orbital_cols(col_names, t['global_idx'], orb)
+                if u_c is not None: tot_p += np.abs(data[:, u_c])
+                if d_c is not None: tot_p += np.abs(data[:, d_c])
         else:
             col_map = {'px': (1, 2), 'py': (3, 4), 'pz': (5, 6)}
             for orb in p_orbs:
                 u_c, d_c = col_map[orb]
-                dos_up = np.abs(data[:, u_c])
-                dos_dw = np.abs(data[:, d_c])
-                dos_dict['UP'][orb] = dos_up
-                dos_dict['DW'][orb] = dos_dw
-                dos_dict['TOTAL'][orb] = dos_up + dos_dw
+                tot_p += np.abs(data[:, u_c]) + np.abs(data[:, d_c])
 
-        for orb in p_orbs:
-            for sk, dkey in [('total', 'TOTAL'), ('UP', 'UP'), ('DW', 'DW')]:
-                c, integ, nnear = calc_p_band_center(energy, dos_dict[dkey][orb], emin, emax, delta_ef)
-                res[sk][orb] = (c, integ, nnear)
+        target_data_cache.append({'tag': t['tag'], 'line_label': t['line_label'], 'mag': t['mag'], 'dos': tot_p})
+        sum_total_dos += tot_p
 
-        for sk in ['total', 'UP', 'DW']:
-            target = dos_dict['TOTAL'] if sk == 'total' else dos_dict[sk]
-            all_p = target['px'] + target['py'] + target['pz']
-            pc, pint, pnear = calc_p_band_center(energy, all_p, emin, emax, delta_ef)
-            res[sk]['p_center'] = pc
-            res[sk]['p_int'] = pint
-            res[sk]['p_near_ef'] = pnear
+    max_d = float(np.max(sum_total_dos)) if len(sum_total_dos) > 0 else 1.0
+    rec_tol = max(0.05, round(max_d * 0.008, 4))
+    rec_width = 0.15
 
-        all_p_dos = dos_dict['TOTAL']['px'] + dos_dict['TOTAL']['py'] + dos_dict['TOTAL']['pz']
-        sens_res, sens_var = band_center_sensitivity(energy, all_p_dos, emax_target=emax)
-        res['sensitivity'] = {'windows': sens_res, 'variation': sens_var}
-        results.append(res)
+    print("\n" + "=" * 95)
+    print(" 🔍 【平谷判定标准控制 (Zero-DOS Valley Parameter Control)】:")
+    print(f"    • 当前配体综合态密度最大峰值: {max_d:.2f} states/eV")
+    print(f"    • 推荐平谷判定态密度阈值    : {rec_tol:.4f} states/eV (约占峰高 0.8%)")
+    print(f"    • 推荐平谷最小连续能量宽度  : {rec_width:.2f} eV")
+    print("=" * 95)
 
-    rpt_tot, rpt_orb, rpt_sens = generate_pbc_reports(results, emin, emax, delta_ef, cwd=base_dir)
+    tol_in = input(f"  [?] 输入平谷判定态密度阈值 (states/eV, 回车默认 {rec_tol:.4f}): ").strip()
+    tol = float(tol_in) if tol_in else rec_tol
 
-    print("\n" + "=" * 90)
-    print(f"[√] 分析大功告成！报告已导出:")
-    print(f"    • 总览报告     : {rpt_tot.resolve()}")
-    print(f"    • 轨道分解报告 : {rpt_orb.resolve()}")
-    print(f"    • 敏感性报告   : {rpt_sens.resolve()}")
-    print("=" * 90)
+    width_in = input(f"  [?] 输入平谷最小连续能量宽度 (eV, 回车默认 {rec_width:.2f}): ").strip()
+    min_gap_width = float(width_in) if width_in else rec_width
 
-    print("\n📋 【计算结果预览】")
-    print(f"{'Target/Group':^16} | {'p-Center':^10} | {'N_p(int)':^10} | {'Near-EF':^10} | {'Redox Lability':^16} | {'Stability':^10}")
-    print("-" * 95)
-    for r in results[:12]:
-        p = r['total']
-        maxdiff = r['sensitivity']['variation'].get('max_diff', 0.0)
-        stab = "Stable" if maxdiff < 0.4 else ("Moderate" if maxdiff < 0.8 else "Sensitive")
-        if p['p_center'] >= -2.0 or (p['p_near_ef'] / max(delta_ef, 0.1)) >= 0.40:
-            lab = "High (Active)"
-        elif p['p_center'] >= -3.5:
-            lab = "Moderate"
-        else:
-            lab = "Low (Inert)"
-        print(f"{r['tag']:^16} | {p['p_center']:^10.3f} | {p['p_int']:^10.3f} | {p['p_near_ef']:^10.3f} | "
-              f"{lab:^16} | {stab:^10}")
+    auto_windows, zero_regions = construct_p_subband_windows(common_energy, sum_total_dos, tol=tol, min_gap_width=min_gap_width)
+
+    print("\n" + "=" * 95)
+    print(f" 🔍 【根据阈值 (DOS <= {tol:.4f}) 探测到的物理平谷/能隙】:")
+    for idx, r in enumerate(zero_regions, 1):
+        print(f"    [{idx}] 区间: [{r[0]:.3f}, {r[1]:.3f}] eV (跨度 {r[1]-r[0]:.3f} eV, 谷底极小 {r[3]:.4f})  -->  中点: {r[2]:.3f} eV")
+    print("=" * 95)
+
+    print("\n📋 自动规划的子带积分方案:")
+    for i, w in enumerate(auto_windows, 1):
+        print(f"    方案 {i}: {w['label']:<60} | [{w['e_min']:.2f}, {w['e_max']:.2f}] eV")
+
+    raw_user = input("\n[?] 直接回车执行全部物理子带分段计算，或输入自定义范围 (如 '-2.5, 0.0'): ").strip()
+    if raw_user:
+        try:
+            parts = [float(x) for x in re.split(r'[,;\s]+', raw_user) if x]
+            active_windows = [{'label': f'User [{parts[0]:.2f}, {parts[1]:.2f}] eV', 'type': 'User', 'e_min': parts[0], 'e_max': parts[1]}]
+        except Exception:
+            active_windows = auto_windows
+    else:
+        active_windows = auto_windows
+
+    window_results = []
+    for win in active_windows:
+        w_min, w_max = win['e_min'], win['e_max']
+        sub_res = []
+        for d in target_data_cache:
+            pc, pint = calc_band_moments(common_energy, d['dos'], w_min, w_max)
+            sub_res.append({'tag': d['tag'], 'line_label': d['line_label'], 'mag': d['mag'], 'p_center': pc, 'p_int': pint})
+        window_results.append({'info': win, 'results': sub_res})
+
+    rpt_path = generate_pbc_dynamic_reports(window_results, cwd=base_dir)
+
+    print("\n" + "=" * 95)
+    print(f"[√] 分析大功告成！报告已导出至: {rpt_path.resolve()}")
+    print("=" * 95)
+
+    for win in window_results:
+        info = win['info']
+        res = win['results']
+        print("\n" + "-" * 95)
+        print(f" 📌 区域: {info['label']}  |  窗口: [{info['e_min']:.3f}, {info['e_max']:.3f}] eV")
+        print("-" * 95)
+        print(f"{'Target/Group':^16} | {'Line#':^14} | {'p-Center(eV)':^14} | {'N_p(int)':^12} | {'Mag':^8}")
+        print("-" * 95)
+        for r in res[:8]:
+            print(f"{r['tag']:^16} | {r['line_label']:^14} | {r['p_center']:^14.3f} | {r['p_int']:^12.3f} | {r.get('mag',0):^8.3f}")
+        if len(res) > 8:
+            print(f"{'...':^95} (共 {len(res)} 条数据，完整见 PBC_REPORT_TOTAL.txt)")
     print("-" * 95 + "\n")
 
 
