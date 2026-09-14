@@ -95,3 +95,197 @@ nm bin/vasp_std | grep -E "wannier_setup_|wannier_run_"
 ```
 
 只要 `nm` 打印出符号的具体内存地址（标志为 `T`），说明 VASP 6.6.0 已成功内置 Wannier90 支持，后续在 `INCAR` 中直接设置 `LWANNIER90 = .TRUE.` 即可启动紧束缚轨道映射与能带插值计算。
+
+
+
+**VASP 6.4.3 + vtst 6.4.3 (Intel OneAPI 2025.3) 编译与集成手册（CPU）**
+
+
+基于在 Intel OneAPI（`ifx` + `mpiifort` + MKL）环境下实操解决 `vtstcode6.4.3` 官方源码与 VASP 6.4.3 接口冲突及实验性模块（`ml_pyamff` / `dynamic`）报错的完整排坑记录，整理出以下可复现的完整编译安装流程。
+
+---
+
+**一、准备工作与环境确认**
+
+确保 OneAPI 环境变量已激活，并进入 VASP 源码根目录：
+
+```bash
+# 激活编译环境（根据集群实际安装路径）
+source /opt/intel/oneapi/setvars.sh
+
+# 检查编译器
+mpiifort -v
+ifx -v
+
+```
+
+---
+
+**二、配置 makefile.include**
+
+以官方模板为基础建立编译配置文件：
+
+```bash
+cd /home/user/conda3/vasp.6.4.3
+cp arch/makefile.include.intel makefile.include
+
+```
+
+使用 `ifx` 搭配 MKL 时，需确保包含 ScaLAPACK 与 C++ 支持库（`makefile.include` 关键配置项）：
+
+```makefile
+FC          = mpiifort -fc=ifx
+FCL         = mpiifort -fc=ifx -qmkl=sequential
+CC          = icx
+CXX         = icpx
+CFLAGS      = -fPIC -D_GNU_SOURCE -O2
+FFLAGS      = -assume byterecl -w -xHOST
+OFLAG       = -O2
+
+# 动态链接 MKL ScaLAPACK / BLACS
+LLIBS       = -lstdc++ \
+              -L$(MKLROOT)/lib/intel64 \
+              -lmkl_scalapack_lp64 \
+              -lmkl_blacs_intelmpi_lp64
+
+INCS        = -I$(MKLROOT)/include/fftw
+
+```
+
+---
+
+**三、植入 VTST 源码与适配修复**
+
+**1. 拷贝 VTST 核心代码到 `src/**`
+
+```bash
+cp /home/user/conda3/vtstcode-214/vtstcode6.4.3/*.F src/
+
+```
+
+**2. 移除带未完工语法/外部依赖的实验性模块**
+`vtstcode6.4.3` 中附带的 `dynamic.F`（语法错误多）与 `ml_pyamff.F`（强依赖未随包附带的 Python 库）并非核心过渡态功能，直接移除：
+
+```bash
+rm -f src/dynamic.F src/ml_pyamff.F
+
+```
+
+**3. 修复 `src/main.F` 接口调用**
+VASP 6.4.x 的 `CHAIN_FORCE` 新增了应力计算控制参数 `TSIF`，VTST 默认补丁未适配该形参，需手动补齐：
+
+```bash
+# 查找 CALL CHAIN_FORCE 位置并确保传入 TSIF
+sed -i 's/CALL CHAIN_FORCE(T_INFO%NIONS,DYN%POSION,TOTEN,TIFOR, &$/CALL CHAIN_FORCE(T_INFO%NIONS,DYN%POSION,TOTEN,TIFOR,TSIF, &/g' src/main.F
+
+```
+
+**4. 剥离 `src/opt.F` 中的 `ML_PyAMFF` 引用**
+
+```bash
+# 注释模块引用
+sed -i 's/^[ \t]*USE[ \t]\+ML_PyAMFF/!      USE ML_PyAMFF/gI' src/opt.F
+
+# 注释 opt_step 与 opt_init 内的 iopt==8 分支内容（保留外层 ENDIF）
+sed -i '69,80s/^/!/' src/opt.F
+sed -i '195,200s/^/!/' src/opt.F
+
+```
+
+**5. 剥离 `src/chain.F` 中的 `ML_PyAMFF` 与 `ml_pes` 引用**
+
+```bash
+# 注释模块引用
+sed -i 's/^[ \t]*USE[ \t]\+ML_PyAMFF/! &/' src/chain.F
+sed -i 's/^[ \t]*USE[ \t]\+PyAMFF/! &/' src/chain.F
+
+# 注释调用
+sed -i '298,309s/^/!/' src/chain.F
+sed -i '420,423s/^/!/' src/chain.F
+sed -i 's/.*CALL ML_PyAMFF_cleanup/! &/' src/chain.F
+sed -i '1215,1259s/^/!/' src/chain.F
+
+```
+
+---
+
+**四、配置编译依赖顺序 (`src/.objects`)**
+
+编辑 `src/.objects`，将 VTST 模块放置在 `hamil_rot.o` 之后、`chain.o` 之前：
+
+```make
+	hamil_rot.o \
+	bfgs.o \
+	dynmat.o \
+	instanton.o \
+	lbfgs.o \
+	sd.o \
+	cg.o \
+	dimer.o \
+	bbm.o \
+	fire.o \
+	lanczos.o \
+	neb.o \
+	qm.o \
+	opt.o \
+	chain.o \
+	dyna.o \
+
+```
+
+> **注意：** 列表中切勿加入 `ml_pyamff.o` 和 `dynamic.o`。
+
+---
+
+**五、清理与并行编译**
+
+在顶层目录执行全量清理并构建（以 `std` 和 `gam` 为例）：
+
+```bash
+cd /home/user/conda3/vasp.6.4.3
+
+# 清理各版本目录中的历史中间件和依赖关系
+rm -rf build/std build/gam
+
+# 启动自动依赖分析与多核编译
+make DEPS=1 std gam -j16
+
+```
+
+*(若后续需要包含自旋轨道耦合的版本，只需追加目标 `ncl`)*
+
+---
+
+**六、编译产物验收**
+
+**1. 检查二进制生成情况**
+
+```bash
+ls -lh bin/vasp_*
+
+```
+
+正常应生成大小在 60~90 MB 左右的 `vasp_std` 与 `vasp_gam`。
+
+**2. 验证 VTST 代码段符号**
+
+```bash
+nm bin/vasp_std | grep -iE "chain_force|neb_force"
+
+```
+
+终端输出包含代码段标记 `T` 即证明 VTST 核心算法已正确链接进二进制文件：
+
+```text
+0000000000b41e90 T chain_mp_chain_force_
+
+```
+
+**3. 运行基础自检**
+
+```bash
+./bin/vasp_std
+
+```
+
+屏幕正常输出 VASP 版本与 POSCAR 读取状态、无动态库未定义符号报错即代表安装完成。
