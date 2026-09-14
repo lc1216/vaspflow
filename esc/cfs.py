@@ -19,7 +19,7 @@ def parse_poscar_full(poscar_path="POSCAR"):
     with open(poscar_p, 'r', encoding='utf-8', errors='ignore') as f:
         lines = [line.strip() for line in f if line.strip()]
 
-    line5_parts = lines.split()
+    line5_parts = lines[5].split()
     if line5_parts[0].isalpha():
         elements = line5_parts
         counts = [int(x) for x in lines[6].split()]
@@ -58,17 +58,23 @@ def parse_incar_hubbard(incar_path="INCAR", poscar_path="POSCAR"):
 
     with open(incar_p, 'r', encoding='utf-8', errors='ignore') as f:
         for line in f:
-            clean = line.split('#')[0].split('!')[0].strip()
-            if not clean:
+            clean = line.split('#')[0].split('!')[0].split(';')[0].strip()
+            if not clean or '=' not in clean:
                 continue
-            if re.match(r'^LDAU\s*=', clean, re.IGNORECASE):
-                val = clean.split('=').strip().upper()
+
+            tag_part, val_part = clean.split('=', 1)
+            tag_part = tag_part.strip().upper()
+
+            if tag_part == 'LDAU':
+                val = val_part.strip().upper()
                 if val in ['.TRUE.', 'TRUE', '.T.', 'T', '1']:
                     ldau_active = True
-            elif re.match(r'^LDAUL\s*=', clean, re.IGNORECASE):
-                lda_l_list = [int(x) for x in clean.split('=')[1].strip().split()]
-            elif re.match(r'^LDAUU\s*=', clean, re.IGNORECASE):
-                lda_u_list = [float(x) for x in clean.split('=')[1].strip().split()]
+            elif tag_part == 'LDAUL':
+                raw_ints = re.findall(r'[-+]?\b\d+\b', val_part)
+                lda_l_list = [int(x) for x in raw_ints]
+            elif tag_part == 'LDAUU':
+                raw_floats = re.findall(r'[-+]?(?:\d*\.\d+|\d+)(?:[eE][-+]?\d+)?', val_part)
+                lda_u_list = [float(x) for x in raw_floats]
 
     if ldau_active and len(lda_l_list) == len(elements) and len(lda_u_list) == len(elements):
         for el, l_val, u_val in zip(elements, lda_l_list, lda_u_list):
@@ -362,25 +368,27 @@ def run_cfs_workflow(args=None):
 
         indices = [x[0] for x in orb_entries]
 
-        H1 = spin_blocks['H'][np.ix_(indices, indices)]
+        # 1. 多数自旋通道 (Spin 1) 局域 5x5 子块对角化
+        H1 = spin_blocks[1]['H'][np.ix_(indices, indices)]
         evals1, _ = np.linalg.eigh(H1)
         evals1 = np.sort(evals1)
 
         t2g_1 = float(np.mean(evals1[:3]))
         eg_1 = float(np.mean(evals1[3:]))
         ten_dq_1 = eg_1 - t2g_1
-        spread_t2g_1 = float(evals1 - evals1[0])
-        spread_eg_1 = float(evals1 - evals1)
+        spread_t2g_1 = float(evals1[2] - evals1[0])
+        spread_eg_1 = float(evals1[4] - evals1[3])
 
+        # 2. 少数自旋通道 (Spin 2) 局域对角化与自旋成对能 P 估计
         if has_spin2:
-            H2 = spin_blocks['H'][np.ix_(indices, indices)]
+            H2 = spin_blocks[2]['H'][np.ix_(indices, indices)]
             evals2, _ = np.linalg.eigh(H2)
             evals2 = np.sort(evals2)
             t2g_2 = float(np.mean(evals2[:3]))
             eg_2 = float(np.mean(evals2[3:]))
             ten_dq_2 = eg_2 - t2g_2
-            spread_t2g_2 = float(evals2 - evals2[0])
-            spread_eg_2 = float(evals2 - evals2)
+            spread_t2g_2 = float(evals2[2] - evals2[0])
+            spread_eg_2 = float(evals2[4] - evals2[3])
 
             p_t2g = t2g_2 - t2g_1
             p_eg = eg_2 - eg_1
@@ -392,6 +400,7 @@ def run_cfs_workflow(args=None):
             p_avg = 0.0
             ten_dq_oh = ten_dq_1
 
+        # 3. 稳健解析全局序号与对应局域磁矩
         m_elem = re.match(r'([A-Za-z]+)', atom_tag).group(1)
         if atom_tag in tag_to_global:
             g_num = tag_to_global[atom_tag]
@@ -401,6 +410,7 @@ def run_cfs_workflow(args=None):
 
         atom_mag = mag_moments.get(g_num, 0.0)
 
+        # 4. 组态启发建议
         n_d_sugg, state_sugg, ox_guess = suggest_initial_configuration(m_elem, atom_mag, p_avg, ten_dq_oh)
 
         print(f"\n--- 位点 【{atom_tag}】 (Global #{g_num}) ---")
@@ -418,7 +428,7 @@ def run_cfs_workflow(args=None):
             try:
                 parts = re.split(r'[,;\s]+', user_in)
                 n_d = int(parts[0])
-                state_str = "High-Spin" if "H" in parts.upper() else "Low-Spin"
+                state_str = "High-Spin" if len(parts) > 1 and "H" in parts[1].upper() else "Low-Spin"
                 config_note = "user-confirmed"
             except Exception:
                 n_d, state_str = n_d_sugg, state_sugg

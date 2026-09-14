@@ -56,17 +56,25 @@ def parse_incar_hubbard(incar_path="INCAR", poscar_path="POSCAR"):
 
     with open(incar_p, 'r', encoding='utf-8', errors='ignore') as f:
         for line in f:
-            clean = line.split('#')[0].split('!')[0].strip()
-            if not clean:
+            clean = line.split('#')[0].split('!')[0].split(';')[0].strip()
+            if not clean or '=' not in clean:
                 continue
-            if re.match(r'^LDAU\s*=', clean, re.IGNORECASE):
-                val = clean.split('=')[1].strip().upper()
+
+            tag_part, val_part = clean.split('=', 1)
+            tag_part = tag_part.strip().upper()
+
+            if tag_part == 'LDAU':
+                val = val_part.strip().upper()
                 if val in ['.TRUE.', 'TRUE', '.T.', 'T', '1']:
                     ldau_active = True
-            elif re.match(r'^LDAUL\s*=', clean, re.IGNORECASE):
-                lda_l_list = [int(x) for x in clean.split('=')[1].strip().split()]
-            elif re.match(r'^LDAUU\s*=', clean, re.IGNORECASE):
-                lda_u_list = [float(x) for x in clean.split('=')[1].strip().split()]
+            elif tag_part == 'LDAUL':
+                # 仅匹配正负整数，自动规避 (Orbitals... 等非数字注释
+                raw_ints = re.findall(r'[-+]?\b\d+\b', val_part)
+                lda_l_list = [int(x) for x in raw_ints]
+            elif tag_part == 'LDAUU':
+                # 仅匹配浮点数和整数
+                raw_floats = re.findall(r'[-+]?(?:\d*\.\d+|\d+)(?:[eE][-+]?\d+)?', val_part)
+                lda_u_list = [float(x) for x in raw_floats]
 
     if ldau_active and len(lda_l_list) == len(elements) and len(lda_u_list) == len(elements):
         for el, l_val, u_val in zip(elements, lda_l_list, lda_u_list):
