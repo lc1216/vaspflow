@@ -117,12 +117,18 @@ def main():
     elif cmd == 'cdd':
         esc.run_cdd_workflow(args)
 
-    elif cmd in ['elf', 'dos']:
-        esc.run_post_workflow(cmd, args)
+    elif cmd == 'elf':
+        esc.run_post_workflow(cmd, args)      # 仅处理 elf
+
+    elif cmd == 'dos':
+        esc.run_dos_workflow(args)            # 标准 DOS 模块
+
+    elif cmd in ['dos_90', 'dos90', 'wannier_dos']:
+        esc.run_dos_90_workflow(args)         # Wannier90 辅助 DOS 模块
 
     elif cmd == 'cohp':
         esc.run_cohp_workflow(args)
-
+        
     elif cmd in ['bca', 'band_coupling', 'coupling']:
         esc.run_bca_workflow(args)
 
@@ -142,13 +148,7 @@ def main():
         esc.run_wf_workflow(args)
 
     elif cmd == 'parchg':
-        if len(args) > 0 and args[0].lower() == 'batch':
-            esc.run_batch_parchg_workflow()
-        elif len(args) < 2:
-            print("[-] VASPFLOW 错误: PARCHG 参数不完整！\n    单轨示例: python vaspflow.py parchg t vbm\n    批量示例: python vaspflow.py parchg batch")
-            sys.exit(1)
-        else:
-            esc.run_post_workflow(cmd, args)
+        esc.run_parchg_workflow(args)         # 独立专属模块路由
 
     else:
         print(f"[-] VASPFLOW 路由错误: 未能识别的计算行为指令 '{cmd}'！")

@@ -2,12 +2,13 @@
 from .bader import run_bader_workflow, run_bader_vtst_workflow
 from .esc_core import (
     run_post_workflow,
-    run_batch_parchg_workflow,
     run_chgspin,
     run_mag_workflow,
     run_cdd_workflow,
     get_inherited_algo,
 )
+from .dos import run_dos_workflow, run_dos_90_workflow
+from .parchg import run_parchg_workflow
 from .cohp import run_cohp_workflow, LobsterinGenerator
 from .cfs import run_cfs_workflow
 from .pbc import run_pbc_workflow
@@ -20,7 +21,7 @@ __all__ = [
     'run_bader_workflow',
     'run_bader_vtst_workflow',
     'run_post_workflow',
-    'run_batch_parchg_workflow',
+    'run_parchg_workflow',
     'run_cohp_workflow',
     'run_cfs_workflow',
     'run_pbc_workflow',
@@ -28,6 +29,8 @@ __all__ = [
     'run_mag_workflow',
     'run_cdd_workflow',
     'get_inherited_algo',
+    'run_dos_workflow',
+    'run_dos_90_workflow',
     'LobsterinGenerator',
     'run_wf_workflow',
     'run_dbc_workflow',

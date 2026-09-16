@@ -47,6 +47,7 @@ def show_help():
  - python vaspflow.py bader_vtst [文件夹名]    : 全电子 VTST-Bader 高精电荷拆解 (自动识别/部署/提交 LAECHG 静态作业，实时监听并联动 chgsum.pl 求解)
  - python vaspflow.py elf [文件夹名]           : 建立电子定位函数静态分析子目录 (LELF=.TRUE. 静态计算环境一键切换并自动提交 sbatch)
  - python vaspflow.py dos [文件夹名]           : 态密度高密网格分析执行环境 (LORBIT=11 高阶投影、NEDOS 采样对齐、KPATH 自动重构并自动提交 sbatch)
+ - python vaspflow.py dos_90 [文件夹名]        : 🚀 Wannier90 辅助态密度前处理 (LWANNIER90=.TRUE. 接口激活)
  - python vaspflow.py cohp [文件夹名]          : 🚀 晶体轨道哈密顿布居分析 (支持点对点成键、单中心配体及类中心全配体搜索，生成 Fe1-O1 归属清单与 lobsterin)
  - python vaspflow.py wf [文件夹名]            : 🚀 表面静电势与功函数计算 (自动锁定真空层轴并开启 LVHAR/LVTOT 与 IDIPOL 偶极修正，默认目录 wf)
  - python vaspflow.py chgspin                 : 流式扫描精细剥离 CHGCAR (无损快速提取三维自旋密度区块并自动导出纯自旋分区 CHGCARspin 文件)
@@ -58,10 +59,10 @@ def show_help():
  - python vaspflow.py pbc                      : 🚀 配体 p-带中心与阴离子活性分析 (交互自选配体元素与近费米面前线窗口 ΔE，导出 TOTAL 与 ORBITAL 报告)
  - python vaspflow.py dbc                      : 🚀 金属 d-带中心与前线活性分析 (自动提取 5 个 d 轨道，计算总 d、eg、t2g 中心及费米面近邻占据量)
  - python vaspflow.py rsh                      : 🚀 LOBSTER 实空间哈密顿矩阵解析 (提取 t_dp/t_dd 轨间跳跃积分，解耦 sigma/pi 成键并模拟电子转移特征时间 tau)
- - python vaspflow.py bca                      : 🚀 能带中心耦合分析 (Band Coupling Analysis: 结合局域第一配位八面体，提取微观 d-p 能带重心差 Δ_dp、共价度指数 H_cov、ZSA 绝缘体分类与阴阳极氧化还原倾向)
+ - python vaspflow.py bca                      : 🚀 能带中心耦合分析 (Band Coupling Analysis)
  
  【🎵 FREQ 模块 - 振动频率与吉布斯自由能分析】
- - python vaspflow.py freq [文件夹名]          : 🚀 振动频率计算自动化环境组装 (自适应识别孤立分子 vs 表面吸附；表面模型自动定位吸附质，支持完全固定基底或放开表层成键原子，写入 IBRION=5 与精密 Hessian 标签，默认目录 freq)
+ - python vaspflow.py freq [文件夹名]          : 🚀 振动频率计算自动化环境组装 (自适应识别孤立分子 vs 表面吸附；表面模型自动定位吸附质，支持完全固定基底或放开表层成键原子)
 
 【帮助系统】
  - python vaspflow.py help / -h                : 唤醒此说明菜单
