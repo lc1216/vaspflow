@@ -289,3 +289,152 @@ nm bin/vasp_std | grep -iE "chain_force|neb_force"
 ```
 
 屏幕正常输出 VASP 版本与 POSCAR 读取状态、无动态库未定义符号报错即代表安装完成。
+
+
+# VASP 6.3.2 + VASPsol 完整编译与配置指南 (AMD CPU + Intel OneAPI)
+
+本文档记录在 **AMD CPU 架构** 下，使用 **Intel OneAPI (ifx / icx / MKL)** 编译器编译 **VASP 6.3.2** 并集成 **VASPsol 隐式溶剂化模型补丁** 的完整流程。
+
+---
+
+## 1. 源码与补丁文件准备
+
+确认工作目录（如 `/home/user/conda3`）下包含以下核心资产：
+
+* `vasp.6.3.2.tgz`（VASP 官方源码包）
+* `VASPsol-patch/`（包含针对 6.3.2 的补丁及编译器适配源码）
+* `vaspsol++-vasp_6.3.2.patch`
+* `solvation_intel.F`
+
+
+
+---
+
+## 2. 源码解压与打入补丁
+
+```bash
+cd /home/user/conda3
+
+# 1. 解压源码包
+tar -zxvf vasp.6.3.2.tgz
+cd /home/user/conda3/vasp.6.3.2
+
+# 2. 应用 VASPsol 针对 6.3.2 的功能补丁
+patch -p1 < /home/user/conda3/VASPsol-patch/vaspsol++-vasp_6.3.2.patch
+
+# 3. 覆盖 Intel 专用 solvation 源文件
+# 注：虽然 CPU 是 AMD，但编译器使用 Intel OneAPI (ifx)，必须使用该文件以修复 ifx 语法检查
+cp /home/user/conda3/VASPsol-patch/solvation_intel.F src/solvation.F
+
+```
+
+---
+
+## 3. 配置 makefile.include
+
+复制官方 Intel 模板，并针对 **AMD 指令集**、**OneAPI 新编译器** 以及 **VASPsol 宏定义** 进行适配：
+
+```bash
+cd /home/user/conda3/vasp.6.3.2
+cp arch/makefile.include.intel makefile.include
+
+# 1. 替换 -xHOST 为通用的架构原生指令集优化（避免 AMD 架构触发非法指令）
+sed -i 's/-xHOST/-march=native/g' makefile.include
+
+# 2. 追加 VASPsol 核心宏定义 -Dsol_compat（注意保留续行符语法规范）
+sed -i 's/CPP_OPTIONS = -DHOST=\\"LinuxIFC\\".*/CPP_OPTIONS = -DHOST=\\"LinuxIFC\\" -Dsol_compat \\/g' makefile.include
+
+# 3. 将废弃的旧编译器 (ifort, icc, icpc) 全面升级为 OneAPI 现行编译器 (ifx, icx, icpx)
+sed -i 's/^FC[ \t]*= mpiifort/FC          = mpiifort -fc=ifx/g' makefile.include
+sed -i 's/^FCL[ \t]*= mpiifort/FCL         = mpiifort -fc=ifx/g' makefile.include
+sed -i 's/^CC_LIB[ \t]*= icc/CC_LIB      = icx/g' makefile.include
+sed -i 's/^CXX_PARS[ \t]*= icpc/CXX_PARS    = icpx/g' makefile.include
+
+```
+
+### 关键配置核验 (`head -n 30 makefile.include`)
+
+确保前 30 行呈现如下结构：
+
+```makefile
+# Default precompiler options
+CPP_OPTIONS = -DHOST=\"LinuxIFC\" -Dsol_compat \
+              -DMPI -DMPI_BLOCK=8000 -Duse_collective \
+              -DscaLAPACK \
+              -DCACHE_SIZE=4000 \
+              -Davoidalloc \
+              -Dvasp6 \
+              -Duse_bse_te \
+              -Dtbdyn \
+              -Dfock_dblbuf
+
+CPP         = fpp -f_com=no -free -w0  $*$(FUFFIX) $*$(SUFFIX) $(CPP_OPTIONS)
+
+FC          = mpiifort -fc=ifx
+FCL         = mpiifort -fc=ifx
+
+FREE        = -free -names lowercase
+
+FFLAGS      = -assume byterecl -w
+
+OFLAG       = -O2
+OFLAG_IN    = $(OFLAG)
+DEBUG       = -O0
+
+OBJECTS     = fftmpiw.o fftmpi_map.o fftw3d.o fft3dlib.o
+OBJECTS_O1 += fftw3d.o fftmpi.o fftmpiw.o
+OBJECTS_O2 += fft3dlib.o
+
+# For what used to be vasp.5.lib
+CPP_LIB     = $(CPP)
+FC_LIB      = $(FC)
+CC_LIB      = icx
+CFLAGS_LIB  = -O
+FFLAGS_LIB  = -O1
+FREE_LIB    = $(FREE)
+
+OBJECTS_LIB = linpack_double.o
+
+# For the parser library
+CXX_PARS    = icpx
+LLIBS       = -lstdc++
+
+```
+
+---
+
+## 4. 并行编译
+
+```bash
+# 1. 激活 Intel OneAPI 环境变量
+source /opt/intel/oneapi/setvars.sh > /dev/null 2>&1
+
+# 2. 清理旧构建缓存
+make veryclean
+
+# 3. 启动多核编译（std 标准版与 gam 单点版）
+make DEPS=1 std gam -j16
+
+```
+
+---
+
+## 5. 二进制自检与符号验证
+
+编译完成后，执行以下命令验收产物：
+
+```bash
+# 1. 检查二进制产物文件
+ls -lh bin/vasp_*
+# 应看到约 24MB 的 bin/vasp_std 和 bin/vasp_gam
+
+# 2. 检查 VASPsol 符号表是否已成功编入
+nm bin/vasp_std | grep -i "solvation"
+# 正常应输出大量 solvation_、solvation_lpcm_、solvation_nlpcm_ 相关符号
+
+# 3. AMD 运行兼容性测试（直接无参数运行，验证是否报非法指令）
+export MKL_DEBUG_CPU_TYPE=5
+./bin/vasp_std
+# 出现“No INCAR found, STOPPING”的 VASP 字符框且未报 Illegal instruction 即代表构建成功
+
+```
