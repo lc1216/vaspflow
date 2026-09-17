@@ -10,7 +10,7 @@ from pathlib import Path
 from core import parse_poscar, TM_DATA, smart_modify_incar
 from .esc_core import get_inherited_algo
 
-LOBSTER_PATH_FALLBACK = "/home/user/conda3/lobster-5.1.1/lobster-5.1.1"
+LOBSTER_PATH_FALLBACK = "/home/user/conda3/lobster-6.0.0/lobster-6.0.0"
 
 
 def ensure_lobster_available():
