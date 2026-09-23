@@ -54,6 +54,7 @@ def show_help():
  - python vaspflow.py mag [文件夹名]           : 磁矩三维空间矢量造样与演化追踪 (全量捕获自洽前后磁矩分量，自动导出 VESTA/MCIF 矢量图件)
  - python vaspflow.py parchg <t|u|d> <vbm|cbm> : 解析 EIGENVAL 局部波函数精细造样 (智能能级切分，提取 VBM/CBM 轨道并自动提交 sbatch)
  - python vaspflow.py parchg batch             : 全自动批量并发计算 6 个轨道 (t/u/d x vbm/cbm)，后台独立静默守护，极速归档 PARCHG_all_orbitals.tar.gz
+ - python vaspflow.py f-band [文件夹名]        : 🚀 全自旋真禁带边缘电子态并发流水线 (引入 SIGMA 展宽判定双自旋共同禁带，提取各禁带左右边缘 4 通道电子密度，自动提交并守护打包)
  - python vaspflow.py cdd [文件夹名]           : 差分电荷密度高精度静态分析区构筑 (VASPKIT 自动重构匹配 POTCAR/KPOINTS，锁定格点并自动提交 sbatch)
  - python vaspflow.py cfs                      : 🚀 晶体场分裂能定量计算 (按元素建立独立归档仓库，批量提取 5 个 d 轨道并导出 TOTAL 与 SPIN 两份报告)
  - python vaspflow.py pbc                      : 🚀 配体 p-带中心与阴离子活性分析 (交互自选配体元素与近费米面前线窗口 ΔE，导出 TOTAL 与 ORBITAL 报告)

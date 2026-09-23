@@ -118,13 +118,13 @@ def main():
         esc.run_cdd_workflow(args)
 
     elif cmd == 'elf':
-        esc.run_post_workflow(cmd, args)      # 仅处理 elf
+        esc.run_post_workflow(cmd, args)
 
     elif cmd == 'dos':
-        esc.run_dos_workflow(args)            # 标准 DOS 模块
+        esc.run_dos_workflow(args)
 
     elif cmd in ['dos_90', 'dos90', 'wannier_dos']:
-        esc.run_dos_90_workflow(args)         # Wannier90 辅助 DOS 模块
+        esc.run_dos_90_workflow(args)
 
     elif cmd == 'cohp':
         esc.run_cohp_workflow(args)
@@ -148,7 +148,11 @@ def main():
         esc.run_wf_workflow(args)
 
     elif cmd == 'parchg':
-        esc.run_parchg_workflow(args)         # 独立专属模块路由
+        esc.run_parchg_workflow(args)
+
+    # --- 新增：禁带边电子态密度批量并发提取 ---
+    elif cmd in ['f-band', 'fband', 'forbidden_band']:
+        esc.run_fband_workflow(args)
 
     else:
         print(f"[-] VASPFLOW 路由错误: 未能识别的计算行为指令 '{cmd}'！")
