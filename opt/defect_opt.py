@@ -1,4 +1,8 @@
 # -*- coding: utf-8 -*-
+import os
+import re
+import random
+import subprocess
 from pathlib import Path
 import numpy as np
 
@@ -14,113 +18,138 @@ from core import get_kspacing_from_kpoints
 from .common import deploy_single_cell_calc
 
 
+def _parse_complete_incar(incar_path: Path):
+    """全量深度扫描 INCAR 中的所有有效键值对（彻底剔除 #、! 及括号行内注释）"""
+    params = {}
+    if not incar_path.exists():
+        return params
+    try:
+        with open(incar_path, 'r', encoding='utf-8', errors='ignore') as f:
+            for line in f:
+                clean = line.replace('\xa0', ' ').strip()
+                clean = clean.split('#')[0].split('!')[0].strip()
+                if not clean or '=' not in clean:
+                    continue
+                k, v = map(str.strip, clean.split('=', 1))
+                v_val = v.split('(')[0].strip()
+                if v_val:
+                    params[k.upper()] = v_val
+    except Exception:
+        pass
+    return params
+
+
 def run_defect_workflow(args=None):
     base_dir = Path(".")
     print("\n" + "=" * 90)
-    print(" 🧭 VASPFLOW DEFECT: 空间群引导型高通量缺陷与置换掺杂筛选控制台")
+    print(" 🧭 VASPFLOW DEFECT: 空间群引导与梯度随机次序缺陷筛选控制台 (全参数反演增强版)")
     print("=" * 90)
 
     if not ASE_SPGLIB_AVAILABLE:
-        print("[-] 核心缺陷: 对称性缺陷拓扑分拆强依赖 spglib 与 ase 模块！\n    请在超算 Python 环境中执行: pip install spglib ase")
+        print("[-] 核心依赖缺失: 对称性缺陷拓扑分拆依赖 spglib 与 ase 模块！\n    请在当前 Python 环境中执行: pip install spglib ase")
         return
 
     src_structure = base_dir / "CONTCAR" if (base_dir / "CONTCAR").exists() and (base_dir / "CONTCAR").stat().st_size > 0 else base_dir / "POSCAR"
     if not src_structure.exists() or src_structure.stat().st_size == 0:
-        print("[-] VASPFLOW 错误: 当前目录下未检测到任何有效的 CONTCAR 或 POSCAR 缺陷母版结构！")
+        print("[-] VASPFLOW 错误: 当前目录下未检测到任何有效的 CONTCAR 或 POSCAR 结构母版！")
         return
 
     master_folder_name = args[0] if args and len(args) > 0 else "defect"
     master_path = base_dir / master_folder_name
     master_path.mkdir(exist_ok=True)
 
+    incar_file = base_dir / "INCAR"
+    parsed_incar = _parse_complete_incar(incar_file)
+
     parent_ldauu_vals = None
-    if (base_dir / "INCAR").exists():
-        try:
-            with open(base_dir / "INCAR", 'r', encoding='utf-8', errors='ignore') as inf:
-                ilines = inf.readlines()
-            for iline in ilines:
-                iline_clean = iline.replace('\xa0', ' ').split('#')[0].split('!')[0].split('(')[0].strip()
-                if '=' in iline_clean:
-                    k, v = map(str.strip, iline_clean.split('=', 1))
-                    if k.upper() == 'LDAUU':
-                        parent_ldauu_vals = v.split()
-                        break
-        except Exception:
-            pass
+    if 'LDAUU' in parsed_incar:
+        parent_ldauu_vals = parsed_incar['LDAUU'].split()
 
     print(f"[*] 正在从母版文件【{src_structure.name}】中解耦点阵拓扑结构...")
     atoms = ase_read(str(src_structure))
 
     print("-" * 90)
     user_inputs = {
-        'algo': "Normal", 'nelm': "200", 'nsw': "200", 'ediff': "1E-05",
-        'ediffg': "-3E-02", 'isym': "0", 'lreal': "Auto", 'kspace': "0"
+        'algo': parsed_incar.get('ALGO', "Normal"),
+        'nelm': parsed_incar.get('NELM', "200"),
+        'nelmin': parsed_incar.get('NELMIN', "4"),
+        'nsw': parsed_incar.get('NSW', "200"),
+        'ibrion': parsed_incar.get('IBRION', "2"),
+        'isif': parsed_incar.get('ISIF', "2"),
+        'ediff': parsed_incar.get('EDIFF', "1E-05"),
+        'ediffg': parsed_incar.get('EDIFFG', "-3E-02"),
+        'isym': parsed_incar.get('ISYM', "0"),
+        'lreal': parsed_incar.get('LREAL', "Auto"),
+        'kspace': "0",
+        'encut': parsed_incar.get('ENCUT', "520"),
+        'ismear': parsed_incar.get('ISMEAR', "0"),
+        'sigma': parsed_incar.get('SIGMA', "0.05"),
+        'prec': parsed_incar.get('PREC', "Accurate"),
+        'amix': parsed_incar.get('AMIX', "0.2"),
+        'bmix': parsed_incar.get('BMIX', "0.0001"),
+        'amix_mag': parsed_incar.get('AMIX_MAG', "0.8"),
+        'bmix_mag': parsed_incar.get('BMIX_MAG', "0.0001"),
+        'voskown': parsed_incar.get('VOSKOWN', "1"),
+        'lasph': parsed_incar.get('LASPH', ".TRUE."),
+        'addgrid': parsed_incar.get('ADDGRID', ".TRUE.")
     }
-    spin_choice = 'y'
 
-    inherit_choice = input("[?] 是否直接读取并自动继承当前路径下的 INCAR/KPOINTS 齐次性与自旋参数? (y/n, 默认 y): ").strip().lower() or 'y'
+    ispin_raw = parsed_incar.get('ISPIN', '2')
+    spin_choice = 'y' if ispin_raw == '2' else 'n'
+
+    k_space_val = get_kspacing_from_kpoints("KPOINTS")
+    if k_space_val:
+        user_inputs['kspace'] = k_space_val
+
+    inherit_choice = input("[?] 是否直接读取并继承母版 INCAR/KPOINTS 的全量收敛、混杂与自旋参数矩阵? (y/n, 默认 y): ").strip().lower() or 'y'
 
     if inherit_choice == 'y':
-        print("[*] 正在自动流式反演当前目录下的输入资产参数...")
-        k_space_val = get_kspacing_from_kpoints("KPOINTS")
-        if k_space_val:
-            user_inputs['kspace'] = k_space_val
-
-        if (base_dir / "INCAR").exists():
-            try:
-                with open(base_dir / "INCAR", 'r', encoding='utf-8', errors='ignore') as inf:
-                    lines = inf.readlines()
-                for line in lines:
-                    line_clean = line.replace('\xa0', ' ').split('#')[0].split('!')[0].split('(')[0].strip()
-                    if '=' in line_clean:
-                        k, v = map(str.strip, line_clean.split('=', 1))
-                        v_clean = v.split()[0] if v else ""
-                        if not v_clean:
-                            continue
-
-                        k_upper = k.upper()
-                        if k_upper == 'ALGO': user_inputs['algo'] = v_clean
-                        elif k_upper == 'NELM': user_inputs['nelm'] = v_clean
-                        elif k_upper == 'NSW': user_inputs['nsw'] = v_clean
-                        elif k_upper == 'EDIFF': user_inputs['ediff'] = v_clean
-                        elif k_upper == 'EDIFFG': user_inputs['ediffg'] = v_clean
-                        elif k_upper == 'ISYM': user_inputs['isym'] = v_clean
-                        elif k_upper == 'LREAL': user_inputs['lreal'] = v_clean
-                        elif k_upper == 'ISPIN': spin_choice = 'y' if v_clean == '2' else 'n'
-
-                print(f"  [√] 成功自动反演并继承当前路径参数矩阵:")
-                print(f"      -> 自旋极化激活 (ISPIN)   : {spin_choice}")
-                print(f"      -> 电子步优化器 (ALGO)    : {user_inputs['algo']}")
-                print(f"      -> 最大电子步数 (NELM)    : {user_inputs['nelm']}")
-                print(f"      -> 最大离子步数 (NSW)     : {user_inputs['nsw']}")
-                print(f"      -> 电子收敛阈值 (EDIFF)   : {user_inputs['ediff']}")
-                print(f"      -> 力学收敛阈值 (EDIFFG)  : {user_inputs['ediffg']}")
-                print(f"      -> 对称性控制   (ISYM)    : {user_inputs['isym']}")
-                print(f"      -> 真实空间投影 (LREAL)   : {user_inputs['lreal']}")
-                print(f"      -> 网格精细度   (KSpacing): {user_inputs['kspace']}")
-            except Exception as e:
-                print(f"  [-] 提示: 解析现有 INCAR 失败 ({e})，启用系统标准默认值。")
-        else:
-            print("  [-] 提示: 未在当前目录下检测到 INCAR 文件，自动加载标准默认值。")
+        print(f"\n  [√] 成功全量反演并继承当前路径参数大表:")
+        print(f"      • 自旋极化激活 (ISPIN)   : {spin_choice} (ISPIN={ispin_raw})")
+        print(f"      • 截断能与网格精细度     : ENCUT={user_inputs['encut']} eV | PREC={user_inputs['prec']} | KSpacing={user_inputs['kspace']}")
+        print(f"      • 电子步优化器与步数     : ALGO={user_inputs['algo']} | NELM={user_inputs['nelm']} | NELMIN={user_inputs['nelmin']}")
+        print(f"      • 电子态展宽设置         : ISMEAR={user_inputs['ismear']} | SIGMA={user_inputs['sigma']} eV")
+        print(f"      • 电荷/自旋混合参数      : AMIX={user_inputs['amix']} | BMIX={user_inputs['bmix']} | AMIX_MAG={user_inputs['amix_mag']} | BMIX_MAG={user_inputs['bmix_mag']}")
+        print(f"      • 非球形电荷与精细格点   : LASPH={user_inputs['lasph']} | ADDGRID={user_inputs['addgrid']} | VOSKOWN={user_inputs['voskown']}")
+        print(f"      • 能量/受力收敛标准      : EDIFF={user_inputs['ediff']} eV | EDIFFG={user_inputs['ediffg']} eV/Å")
+        print(f"      • 空间投影与对称性       : LREAL={user_inputs['lreal']} | ISYM={user_inputs['isym']}")
     else:
         print("-" * 90)
         spin_choice = input("[?] 是否为后续所有派生的缺陷/掺杂子环境激活自旋极化? (y/n, 默认 y): ").strip().lower() or 'y'
         print("-" * 90)
-        print(" 🕹️  高通量缺陷子环境参数齐次性控制矩阵")
+        print(" 🕹️  高通量缺陷子环境基础控制矩阵配置")
         print("-" * 90)
-        user_inputs = {
-            'algo': input("  -> 输入电子步电子优化器 ALGO (Normal/Fast/VeryFast, 默认 Normal): ").strip() or "Normal",
-            'nelm': input("  -> 输入最大电子步 SCF 迭代步数 NELM (默认 200): ").strip() or "200",
-            'nsw': input("  -> 输入最大离子步弛豫步数 NSW (默认 200): ").strip() or "200",
-            'ediff': input("  -> 输入电子步能量收敛阈值 EDIFF (默认 1E-05): ").strip() or "1E-05",
-            'ediffg': input("  -> 输入离子步力学收敛阈值 EDIFFG (负值代表力, 默认 -3E-02): ").strip() or "-3E-02",
-            'isym': input("  -> 输入对称性控制开关 ISYM (0=none, 2=GGA, 3=hybrids, 默认 0): ").strip() or "0",
-            'lreal': input("  -> 输入真实空间投影算符 LREAL (Auto/.FALSE./.TRUE., 默认 Auto): ").strip() or "Auto",
-            'kspace': input("  -> 输入 Gamma 方案下的 K-Spacing 步长 (键入 0 代表锁定单 Gamma 点 1x1x1, 默认 0): ").strip() or "0"
-        }
+        user_inputs['algo'] = input(f"  -> 输入电子步优化器 ALGO (默认 {user_inputs['algo']}): ").strip() or user_inputs['algo']
+        user_inputs['nelm'] = input(f"  -> 输入最大电子步 SCF 迭代步数 NELM (默认 {user_inputs['nelm']}): ").strip() or user_inputs['nelm']
+        user_inputs['ediff'] = input(f"  -> 输入电子步能量收敛阈值 EDIFF (默认 {user_inputs['ediff']}): ").strip() or user_inputs['ediff']
+        user_inputs['ediffg'] = input(f"  -> 输入离子步力学收敛阈值 EDIFFG (默认 {user_inputs['ediffg']}): ").strip() or user_inputs['ediffg']
+        user_inputs['isym'] = input(f"  -> 输入对称性控制开关 ISYM (默认 {user_inputs['isym']}): ").strip() or user_inputs['isym']
+        user_inputs['lreal'] = input(f"  -> 输入真实空间投影算符 LREAL (默认 {user_inputs['lreal']}): ").strip() or user_inputs['lreal']
+        user_inputs['kspace'] = input(f"  -> 输入 Gamma 方案下的 K-Spacing 步长 (默认 {user_inputs['kspace']}): ").strip() or user_inputs['kspace']
 
+    # 离子步与晶胞弛豫自由度配置
     print("-" * 90)
-    seq_del_choice = input("[?] 是否执行指定元素的链式次序继承性滚雪球式切除? (y/n, 默认 n): ").strip().lower() or 'n'
+    print(" 🛠️  离子步与晶胞弛豫自由度配置:")
+    cur_nsw = user_inputs['nsw']
+    custom_nsw = input(f"  [?] 最大离子步数 NSW (回车默认读取值: {cur_nsw}): ").strip()
+    if custom_nsw:
+        user_inputs['nsw'] = custom_nsw
+
+    cur_isif = user_inputs['isif']
+    custom_isif = input(f"  [?] 晶胞受力优化模式 ISIF (2=固定晶胞仅弛豫原子, 3=全放开变胞优化, 回车默认: {cur_isif}): ").strip()
+    if custom_isif:
+        user_inputs['isif'] = custom_isif
+
+    cur_ibrion = user_inputs['ibrion']
+    custom_ibrion = input(f"  [?] 离子弛豫算法 IBRION (1=准牛顿, 2=共轭梯度CG, 回车默认: {cur_ibrion}): ").strip()
+    if custom_ibrion:
+        user_inputs['ibrion'] = custom_ibrion
+
+    print(f"  [√] 最终弛豫动力学锁定: NSW={user_inputs['nsw']} | ISIF={user_inputs['isif']} | IBRION={user_inputs['ibrion']}")
+
+    # 链式梯度次序剥离
+    print("-" * 90)
+    seq_del_choice = input("[?] 是否执行指定元素的链式梯度次序剥离? (y/n, 默认 n): ").strip().lower() or 'n'
     print("-" * 90)
 
     if seq_del_choice == 'y':
@@ -128,21 +157,52 @@ def run_defect_workflow(args=None):
         print(f"当前超胞拓扑内包含的可用元素列表: {', '.join(unique_elements)}")
 
         while True:
-            chosen_el = input("  -> 请输入准备实施链式切除的目标元素化学符号 (严格限制仅允许输入一种元素): ").strip()
+            chosen_el = input("  -> 请输入准备实施剥离的目标元素化学符号: ").strip()
             if chosen_el in unique_elements:
                 break
-            print(f"[-] 交互错误: 元素 '{chosen_el}' 并不存在于当前晶格中，请重新输入。")
+            print(f"[-] 交互错误: 元素 '{chosen_el}' 不在当前结构中，请重新输入。")
 
         tgt_indices = [idx for idx, atom in enumerate(atoms) if atom.symbol == chosen_el]
         total_el_atoms = len(tgt_indices)
-        print(f"[*] 成功锁定元素 '{chosen_el}' 的全部原子资产（共计 {total_el_atoms} 个）。正在推进次序继承性剥离...")
+        print(f"[*] 锁定元素 '{chosen_el}' 的全部原子资产（共计 {total_el_atoms} 个）。")
 
-        for k in range(1, total_el_atoms + 1):
+        step_in = input("  -> 请输入每次扣取原子的梯度步长 (如 1 为每次扣 1 个, 2 为每次扣 2 个, 默认 1): ").strip()
+        step = int(step_in) if (step_in.isdigit() and int(step_in) > 0) else 1
+
+        max_in = input(f"  -> 请输入扣取原子的上限数 (1 ~ {total_el_atoms}, 回车默认全量 {total_el_atoms}): ").strip()
+        max_del = int(max_in) if (max_in.isdigit() and 1 <= int(max_in) <= total_el_atoms) else total_el_atoms
+
+        seed_in = input("  -> 请输入随机种子 Seed (留空代表按晶格原始次序; 输入整数如 42 可复现相同乱序): ").strip()
+        ordered_indices = list(tgt_indices)
+        if seed_in:
+            try:
+                seed_val = int(seed_in)
+                random.seed(seed_val)
+                random.shuffle(ordered_indices)
+                print(f"      [√] 随机种子 【{seed_val}】 已激活，原子剥离次序已重置锁定。")
+            except ValueError:
+                print("      [-] 警告: 随机种子非整数，维持晶格原始次序。")
+        else:
+            print("      [*] 未启用随机乱序，按晶格中原子全局索引先后依次剥离。")
+
+        submit_in = input("  -> 是否在组装完成后，按扣取先后顺序自动向 Slurm 派发计算作业? (y/n, 默认 y): ").strip().lower() or 'y'
+        auto_submit = (submit_in == 'y')
+
+        del_counts = list(range(step, max_del + 1, step))
+        if not del_counts or (del_counts[-1] != max_del and max_del not in del_counts):
+            append_max = input(f"  [?] 步长累加未正好到达上限 {max_del}，是否将上限 {max_del} 作为最终梯度节点? (y/n, 默认 y): ").strip().lower() or 'y'
+            if append_max == 'y':
+                del_counts.append(max_del)
+
+        print(f"\n[*] 规划生成的扣取原子数序列: {del_counts} (共计 {len(del_counts)} 个结构梯度)")
+        generated_dirs = []
+
+        for k in del_counts:
             rem_atoms = total_el_atoms - k
-            folder_name_seq = f"{chosen_el}{rem_atoms}"
+            folder_name_seq = f"{chosen_el}{rem_atoms}_del{k}"
 
             mutated_atoms = atoms.copy()
-            indices_to_del = sorted(tgt_indices[:k], reverse=True)
+            indices_to_del = sorted(ordered_indices[:k], reverse=True)
             for idx in indices_to_del:
                 del mutated_atoms[idx]
 
@@ -150,15 +210,34 @@ def run_defect_workflow(args=None):
             sub_calc_dir.mkdir(parents=True, exist_ok=True)
 
             ase_write(str(sub_calc_dir / "POSCAR"), mutated_atoms, format="vasp", direct=True)
-            deploy_single_cell_calc(sub_calc_dir, base_dir, spin_choice, user_inputs, parent_ldauu_vals)
-            print(f"  [√] 次序缺陷子空间组装完毕: ./{master_folder_name}/{folder_name_seq}/ (剩余该种原子数: {rem_atoms})")
+            deploy_single_cell_calc(sub_calc_dir, base_dir, spin_choice, user_inputs, parent_ldauu_vals, inherit_parent_incar=True)
+            generated_dirs.append((folder_name_seq, sub_calc_dir, k))
+            print(f"  [√] 子环境装配就绪: ./{master_folder_name}/{folder_name_seq}/ (扣除 {k:2d} 个, 剩余 {rem_atoms:2d} 个)")
+
+        if auto_submit:
+            print("\n" + "-" * 90)
+            print("  🚀 正在按扣取原子数由少到多的次序，向 Slurm 调度器流水线派发任务...")
+            print("-" * 90)
+            for f_name, c_dir, k_val in generated_dirs:
+                slurm_script = c_dir / "vasp_slurm.sh"
+                if slurm_script.exists():
+                    res = subprocess.run(["sbatch", "vasp_slurm.sh"], cwd=c_dir, capture_output=True, text=True)
+                    if res.returncode == 0:
+                        job_id_match = re.search(r'Submitted\s+batch\s+job\s+(\d+)', res.stdout.strip(), re.IGNORECASE)
+                        jid = job_id_match.group(1) if job_id_match else res.stdout.strip()
+                        print(f"      [+] 梯度 [扣除 {k_val:2d} 个] ({f_name:<16s}) -> 提交成功！Job ID: {jid}")
+                    else:
+                        print(f"      [-] 梯度 [扣除 {k_val:2d} 个] ({f_name:<16s}) -> 提交失败: {res.stderr.strip()}")
+                else:
+                    print(f"      [-] 梯度 [扣除 {k_val:2d} 个] 未检测到 vasp_slurm.sh，跳过自动派发。")
 
         print("\n" + "=" * 90)
-        print(f"[√] 🎉 链式次序缺陷衍生矩阵全面铺设大功告成！全量资产已完美分发至: ./{master_folder_name}/")
+        print(f"[√] 🎉 链式梯度缺陷工程全面铺设完成！全量数据存留至: ./{master_folder_name}/")
         print("=" * 90 + "\n")
         return
 
-    symprec_input = input("[?] 请输入空间群几何寻址容忍度偏差 symprec (支持 0.02, 0.001 等, 回车默认 0.01): ").strip()
+    # 空间群等效位点单点缺陷分支
+    symprec_input = input("[?] 请输入空间群几何寻址容忍度偏差 symprec (回车默认 0.01): ").strip()
     symprec_val = float(symprec_input) if symprec_input else 0.01
     print(f"[*] 正在以精度 【{symprec_val}】 激活 spglib 对称性群反演...")
     print("-" * 90)
@@ -195,10 +274,10 @@ def run_defect_workflow(args=None):
         elem_idx_map[idx] = elem
         print(f" [{idx}] 元素化学符号: {elem:2s} -> 当前超胞内共包含 {len(site_matrix[elem]):d} 个不等效晶格占位:")
         for site_num, s_data in enumerate(site_matrix[elem], 1):
-            print(f"      📍 位点 Site {site_num}: 轴向代表原子全局编号 #{s_data['rep_idx'] + 1:<3d} | 该对称点位多重度 (Multiplicity): {s_data['mult']}")
+            print(f"      📍 位点 Site {site_num}: 轴向代表原子全局编号 #{s_data['rep_idx'] + 1:<3d} | 该对称点位多重度: {s_data['mult']}")
     print("-" * 50)
 
-    chosen_input = input("\n[?] 请选择准备施加缺陷手术的目标元素序号或名称 (支持多选，用空格分隔，如 1 2 或 Na): ").strip()
+    chosen_input = input("\n[?] 请选择准备施加缺陷的目标元素序号或名称 (支持多选，用空格分隔，如 1 2 或 Na): ").strip()
     chosen_elements = []
 
     for token in chosen_input.split():
@@ -223,6 +302,9 @@ def run_defect_workflow(args=None):
             print("[-] 交互错误: 客体取代元素化学符号不能为空！")
             return
 
+    submit_single_in = input("\n[?] 组装就绪后是否自动提交 Slurm 任务? (y/n, 默认 y): ").strip().lower() or 'y'
+    auto_submit_single = (submit_single_in == 'y')
+
     print(f"\n>>> 正在全自动向目标总收纳域 ./{master_folder_name}/ 派发缺陷子计算大阵列...")
 
     for elem in chosen_elements:
@@ -244,8 +326,17 @@ def run_defect_workflow(args=None):
             sub_calc_dir.mkdir(parents=True, exist_ok=True)
 
             ase_write(str(sub_calc_dir / "POSCAR"), mutated_atoms, format="vasp", direct=True)
-            deploy_single_cell_calc(sub_calc_dir, base_dir, spin_choice, user_inputs, parent_ldauu_vals)
+            deploy_single_cell_calc(sub_calc_dir, base_dir, spin_choice, user_inputs, parent_ldauu_vals, inherit_parent_incar=True)
             print(f"  [√] 缺陷/掺杂子环境装配就绪: ./{master_folder_name}/{defect_label}/")
+
+            if auto_submit_single:
+                slurm_script = sub_calc_dir / "vasp_slurm.sh"
+                if slurm_script.exists():
+                    res = subprocess.run(["sbatch", "vasp_slurm.sh"], cwd=sub_calc_dir, capture_output=True, text=True)
+                    if res.returncode == 0:
+                        m = re.search(r'Submitted\s+batch\s+job\s+(\d+)', res.stdout.strip(), re.IGNORECASE)
+                        jid = m.group(1) if m else res.stdout.strip()
+                        print(f"      🚀 已自动提交作业 -> Job ID: {jid}")
 
     print("\n" + "=" * 90)
     print(f"[√] 🎉 空间群点阵高通量缺陷矩阵分发大获成功！全量环境均妥善保留至 ./{master_folder_name}/ 目录下。")

@@ -13,41 +13,74 @@ def apply_vaspkit_kpoints(target_dir, kspace_val):
         subprocess.run(['vaspkit'], cwd=target_dir, input=f"102\n2\n{kspace_val}\n", text=True, capture_output=True)
 
 
-def deploy_single_cell_calc(target_dir, base_dir, spin_choice, user_inputs, parent_ldauu_vals=None):
-    subprocess.run(['vaspkit'], cwd=target_dir, input="01\n101\nMGPUSR\n", text=True, capture_output=True)
-    subprocess.run(['vaspkit'], cwd=target_dir, input="103\n", text=True, capture_output=True)
-    apply_vaspkit_kpoints(target_dir, user_inputs['kspace'])
+def deploy_single_cell_calc(target_dir, base_dir, spin_choice, user_inputs, parent_ldauu_vals=None, inherit_parent_incar=False):
+    """
+    通用单胞计算环境装配（保持完全解耦）:
+    - inherit_parent_incar=False: 原版标准逻辑，由 vaspkit 101 全新生成 INCAR (供 cell_opt, geo_opt 等调用)
+    - inherit_parent_incar=True : 深度克隆模式，直接继承 base_dir 的 INCAR (供 defect_opt 高通量调用，保留 AMIX/NELMIN/混合参数)
+    """
+    target_dir.mkdir(parents=True, exist_ok=True)
 
+    # 1. 组装 POTCAR 与 KPOINTS
+    subprocess.run(['vaspkit'], cwd=target_dir, input="103\n", text=True, capture_output=True)
+    apply_vaspkit_kpoints(target_dir, user_inputs.get('kspace', '0'))
+
+    # 2. 拷贝集群 Slurm 作业脚本
     if (base_dir / "vasp_slurm.sh").exists() and base_dir.resolve() != target_dir.resolve():
         shutil.copy2(base_dir / "vasp_slurm.sh", target_dir / "vasp_slurm.sh")
 
+    # 3. 处理 INCAR：继承母版 vs 全新模板
+    parent_incar = base_dir / "INCAR"
+    target_incar = target_dir / "INCAR"
+
+    if inherit_parent_incar and parent_incar.exists() and parent_incar.stat().st_size > 0:
+        shutil.copy2(parent_incar, target_incar)
+    else:
+        subprocess.run(['vaspkit'], cwd=target_dir, input="01\n101\nMGPUSR\n", text=True, capture_output=True)
+
+    # 4. 解析目标 POSCAR 结构
     p_elements, p_counts, p_has_tm, _, p_only_metals = parse_poscar(target_dir / "POSCAR")
 
+    # 5. 组装动力学覆盖参数
     overrides = {
-        'IBRION': 2,
-        'ISIF': 3,
-        'ALGO': user_inputs['algo'],
-        'NELM': int(user_inputs['nelm']),
-        'NSW': int(user_inputs['nsw']),
-        'EDIFF': user_inputs['ediff'],
-        'EDIFFG': user_inputs['ediffg'],
-        'ISYM': int(user_inputs['isym']),
-        'LREAL': user_inputs['lreal']
+        'IBRION': int(user_inputs.get('ibrion', 2)),
+        'ISIF': int(user_inputs.get('isif', 3)),
+        'ALGO': user_inputs.get('algo', 'Fast'),
+        'NELM': int(user_inputs.get('nelm', 400)),
+        'NSW': int(user_inputs.get('nsw', 400)),
+        'EDIFF': user_inputs.get('ediff', '1E-05'),
+        'EDIFFG': user_inputs.get('ediffg', '-3E-02'),
+        'ISYM': int(user_inputs.get('isym', 0)),
+        'LREAL': user_inputs.get('lreal', 'Auto')
     }
+
+    # 继承模式下，同步对齐细节物理标签（确保强制激活并取消原版可能存在的注释）
+    if inherit_parent_incar:
+        extra_keys = [
+            'encut', 'ismear', 'sigma', 'prec', 'amix', 'bmix', 
+            'amix_mag', 'bmix_mag', 'voskown', 'nelmin', 'lasph', 'addgrid'
+        ]
+        for k in extra_keys:
+            if k in user_inputs:
+                overrides[k.upper()] = user_inputs[k]
+
     to_disable = []
 
-    potcar_path = target_dir / "POTCAR"
-    if potcar_path.exists():
-        enmax_vals = []
-        with open(potcar_path, 'r', encoding='utf-8', errors='ignore') as f:
-            for line in f:
-                if "ENMAX" in line:
-                    match = re.search(r"ENMAX\s*=\s*([\d\.]+)", line)
-                    if match:
-                        enmax_vals.append(float(match.group(1)))
-        if enmax_vals:
-            overrides['ENCUT'] = int(max(enmax_vals) * 1.3)
+    # POTCAR ENMAX 动态修正（若未显式指定 ENCUT）
+    if 'encut' not in user_inputs:
+        potcar_path = target_dir / "POTCAR"
+        if potcar_path.exists():
+            enmax_vals = []
+            with open(potcar_path, 'r', encoding='utf-8', errors='ignore') as f:
+                for line in f:
+                    if "ENMAX" in line:
+                        match = re.search(r"ENMAX\s*=\s*([\d\.]+)", line)
+                        if match:
+                            enmax_vals.append(float(match.group(1)))
+            if enmax_vals:
+                overrides['ENCUT'] = int(max(enmax_vals) * 1.3)
 
+    # 6. 处理自旋极化与 MAGMOM 重排
     if spin_choice == 'y':
         if p_only_metals:
             overrides['ISPIN'] = 1
@@ -70,4 +103,4 @@ def deploy_single_cell_calc(target_dir, base_dir, spin_choice, user_inputs, pare
         overrides['ISPIN'] = 1
         to_disable.extend(['MAGMOM', 'LDAU', 'LDAUTYPE', 'LDAUL', 'LDAUU', 'LDAUJ'])
 
-    smart_modify_incar(target_dir / "INCAR", overrides, to_disable=to_disable)
+    smart_modify_incar(target_incar, overrides, to_disable=to_disable)

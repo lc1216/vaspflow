@@ -22,10 +22,10 @@ ORBITAL_NUM_MAP = {
     'sp3': 4, 'sp2': 3, 'sp': 2
 }
 
-def get_inherited_algo():
-    """继承当前工作目录下 INCAR 中的 ALGO 设置"""
+def get_inherited_algo(work_dir="."):
+    """继承指定工作目录下 INCAR 中的 ALGO 设置"""
     algo_val = "Normal"
-    incar_path = Path("INCAR")
+    incar_path = Path(work_dir) / "INCAR"
     if incar_path.exists():
         try:
             with open(incar_path, 'r', encoding='utf-8', errors='ignore') as f:
@@ -40,41 +40,57 @@ def get_inherited_algo():
             pass
     return algo_val
 
+def _is_calc_finished(path: Path) -> tuple[bool, list]:
+    """
+    严格检查计算是否已完整收敛完成：
+    必须同时拥有 CONTCAR, INCAR, POTCAR, CHGCAR, KPOINTS, OUTCAR, WAVECAR
+    """
+    required_files = ["CONTCAR", "INCAR", "POTCAR", "CHGCAR", "KPOINTS", "OUTCAR", "WAVECAR"]
+    missing = []
+    for f in required_files:
+        f_path = path / f
+        if not f_path.exists() or f_path.stat().st_size == 0:
+            missing.append(f)
+    return (len(missing) == 0), missing
+
+def _extract_del_count(dir_name: str) -> int:
+    """从文件夹名称中提取 del 数量 (如 Na15_del1 -> 1)，用于升序排序"""
+    m = re.search(r'del(\d+)', dir_name, re.IGNORECASE)
+    if m:
+        return int(m.group(1))
+    # 尝试匹配末尾纯数字作为次级方案
+    m2 = re.search(r'(\d+)$', dir_name)
+    if m2:
+        return int(m2.group(1))
+    return 999999
+
 
 # =========================================================================
-# 1. 经典 DOS 模式 (保持原版逻辑完全不变)
+# 1. 经典 DOS 核心单目录构建函数
 # =========================================================================
 
-def run_dos_workflow(args):
-    """🚀 原标准常规 DOS 态密度静态计算流程 (纯 vaspkit + VASP 原生 LORBIT)"""
-    target_dir = args[0] if len(args) > 0 else 'dos'
-    print(f"=== [VASPFLOW MODE: DOS] 建立态密度计算子目录: {target_dir} ===")
-    tp = Path(target_dir)
+def _execute_single_dos(source_dir: Path, target_folder_name='dos'):
+    """在指定的单个计算目录下构建 DOS 静态环境并提交 Slurm 任务"""
+    tp = source_dir / target_folder_name
     tp.mkdir(exist_ok=True)
 
     # 1. 复制静态计算基础资产
     for f in ["KPOINTS", "WAVECAR", "CHGCAR", "INCAR", "vasp_slurm.sh", "POTCAR"]:
-        if Path(f).exists() and Path(f).stat().st_size > 0:
-            shutil.copy2(f, tp / f)
+        src_f = source_dir / f
+        if src_f.exists() and src_f.stat().st_size > 0:
+            shutil.copy2(src_f, tp / f)
 
-    # 2. 结构文件优先选用 CONTCAR
-    if Path("CONTCAR").exists() and Path("CONTCAR").stat().st_size > 0:
-        shutil.copy2("CONTCAR", tp / "POSCAR")
-    elif Path("POSCAR").exists() and Path("POSCAR").stat().st_size > 0:
-        shutil.copy2("POSCAR", tp / "POSCAR")
-    else:
-        print("[-] 错误: 未检测到有效的 POSCAR 或 CONTCAR 结构文件！")
-        sys.exit(1)
+    # 2. 结构文件优先选用已收敛的 CONTCAR
+    shutil.copy2(source_dir / "CONTCAR", tp / "POSCAR")
 
     # 3. 调用 vaspkit 生成高密 DOS K 网格 (03 -> 302)
-    print("  [*] 正在调用 vaspkit 生成高密 DOS K 网格...")
     subprocess.run(['vaspkit'], cwd=tp, input="03\n302\n", text=True, capture_output=True)
     if (tp / "KPATH.in").exists():
         shutil.move(tp / "KPATH.in", tp / "KPOINTS")
 
     # 4. 组装并修改 INCAR 静态参数
-    grid = get_fft_grid_from_outcar(".")
-    inherited_algo = get_inherited_algo()
+    grid = get_fft_grid_from_outcar(str(source_dir))
+    inherited_algo = get_inherited_algo(source_dir)
     targets = {
         "LWAVE": ".FALSE.",
         "LCHARG": ".FALSE.",
@@ -87,19 +103,98 @@ def run_dos_workflow(args):
         targets.update(grid)
 
     smart_modify_incar(tp / "INCAR", targets, ["NSW", "ISIF", "IBRION", "EDIFFG"])
-    print(f"[√] DOS 静态计算环境配置就绪（已同步继承母版 ALGO = {inherited_algo}，设置 NEDOS = 2001, LORBIT = 11）。")
 
     # 5. Slurm 自动派发
     slurm_script = tp / "vasp_slurm.sh"
     if slurm_script.exists():
-        print(f"  🚀 正在向 Slurm 调度器自动派发作业: cd ./{target_dir} && sbatch vasp_slurm.sh ...")
         submit_res = subprocess.run(["sbatch", "vasp_slurm.sh"], cwd=tp, capture_output=True, text=True)
         if submit_res.returncode == 0:
-            print(f"  [√] 提交成功！调度器反馈: {submit_res.stdout.strip()}")
+            m = re.search(r'Submitted\s+batch\s+job\s+(\d+)', submit_res.stdout.strip(), re.IGNORECASE)
+            jid = m.group(1) if m else submit_res.stdout.strip()
+            print(f"      [√] 成功生成并提交 -> Job ID: {jid}")
+            return True
         else:
-            print(f"  [-] 自动提交失败，请进入目录手动检查: {submit_res.stderr.strip()}")
+            print(f"      [-] 自动提交失败: {submit_res.stderr.strip()}")
+            return False
     else:
-        print("  [-] 提示: 未检测到 vasp_slurm.sh 脚本，跳过自动提交。")
+        print(f"      [!] 提示: {tp.name}/ 目录下未检测到 vasp_slurm.sh 脚本，跳过自动提交。")
+        return True
+
+
+def run_dos_workflow(args):
+    """🚀 标准常规 DOS 态密度工作流 (支持单目录与母目录下已收敛子目录按 del 升序批量提交)"""
+    base_dir = Path(".")
+    target_dir_name = args[0] if len(args) > 0 else 'dos'
+
+    # -------------------------------------------------------------
+    # 模式 A: 当前目录本身就是合规且已收敛的计算目录
+    # -------------------------------------------------------------
+    is_finished_current, _ = _is_calc_finished(base_dir)
+    if is_finished_current:
+        print(f"=== [VASPFLOW MODE: DOS] 当前目录自洽已完成: 建立态密度计算子目录 ./{target_dir_name} ===")
+        print("  [*] 正在调用 vaspkit 生成高密 DOS K 网格...")
+        _execute_single_dos(base_dir, target_dir_name)
+        return
+
+    # -------------------------------------------------------------
+    # 模式 B: 当前为母容器目录 (如 defect/，需扫描子文件夹完成状态)
+    # -------------------------------------------------------------
+    print(f"=== [VASPFLOW MODE: DOS] 未检测到当前目录完整自洽资产，启动高通量完成态巡检 ===")
+    all_sub_dirs = [d for d in base_dir.iterdir() if d.is_dir() and not d.name.startswith(".") and d.name != target_dir_name]
+
+    if not all_sub_dirs:
+        print("[-] 错误: 当前目录下未发现任何可检查的子计算目录！")
+        sys.exit(1)
+
+    # 按 del 扣取原子数升序排序 (扣除 1 个的排在最前)
+    all_sub_dirs.sort(key=lambda d: (_extract_del_count(d.name), d.name))
+
+    ready_dirs = []
+    unready_dirs = []
+
+    for d in all_sub_dirs:
+        finished, missing = _is_calc_finished(d)
+        if finished:
+            ready_dirs.append(d)
+        else:
+            unready_dirs.append((d, missing))
+
+    print(f"\n[+] 扫描完成统计 (共检索 {len(all_sub_dirs)} 个子目录):")
+    print(f"    • 已完成优化并就绪 (Ready)   : {len(ready_dirs)} 个")
+    print(f"    • 未完成/缺少收敛输出 (Unready) : {len(unready_dirs)} 个")
+
+    if unready_dirs:
+        print("\n[-] 以下子目录尚未算完 (缺少必要收敛资产，将自动跳过):")
+        for d, missing in unready_dirs:
+            print(f"    × {d.name:<20s} -> 缺失: {', '.join(missing)}")
+
+    if not ready_dirs:
+        print("\n[-] 提示: 未发现任何同时具备 [CONTCAR, INCAR, POTCAR, CHGCAR, KPOINTS, OUTCAR, WAVECAR] 的就绪子目录，流程中止。")
+        return
+
+    print("\n[√] 以下已就绪子目录将按扣除原子数升序 (del 由小到大) 依次提交:")
+    for idx, d in enumerate(ready_dirs, 1):
+        del_num = _extract_del_count(d.name)
+        del_tag = f"扣除 {del_num} 个原子" if del_num != 999999 else "默认次序"
+        print(f"  [{idx:2d}] {d.name:<22s} ({del_tag})")
+
+    print("-" * 80)
+    confirm = input(f"[?] 是否确认按上述顺序逐一创建 ./{target_dir_name} 并提交 Slurm 任务? [Y/n]: ").strip().lower()
+    if confirm in ['n', 'no']:
+        print("[-] 操作已取消。")
+        return
+
+    print("\n🚀 开始按次序流水线创建并提交 DOS 计算任务...")
+    success_count = 0
+    for d in ready_dirs:
+        del_num = _extract_del_count(d.name)
+        print(f"\n  ⚙️  正在处理: {d.name}/ (del: {del_num}) -> {d.name}/{target_dir_name}/")
+        if _execute_single_dos(d, target_dir_name):
+            success_count += 1
+
+    print("\n" + "=" * 80)
+    print(f"[√] 🎉 高通量 DOS 任务提交完毕！成功调度: {success_count}/{len(ready_dirs)} 个计算。")
+    print("=" * 80 + "\n")
 
 
 # =========================================================================
@@ -317,7 +412,7 @@ def _interactive_generate_wannier_win(win_path, element_counts, total_nbands=Non
 
 
 # =========================================================================
-# 3. DOS_90 专属模式 (全部改良特性生效于此)
+# 3. DOS_90 专属模式
 # =========================================================================
 
 def run_dos_90_workflow(args):
