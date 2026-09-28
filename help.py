@@ -17,7 +17,7 @@ def show_help():
  - python vaspflow.py geo [文件夹名]           : 固定单胞几何优化 (ISIF=2，固定晶格参数与体积，仅优化原子内部坐标)
  - python vaspflow.py surf [文件夹名]          : 🚀 表面平板模型定向固定与弛豫 (自动检测真空层指向轴，支持厚度区间选择性固定，自适应对齐自旋与 Hubbard U，默认目录 surf)
  - python vaspflow.py cont [文件夹名]          : 无损接续计算 (提取 CONTCAR 转化为 POSCAR，继承 WAVECAR/CHGCAR 并配置 ISTART/ICHARG)
- - python vaspflow.py defect [文件夹名]        : 空间群引导高通量点缺陷/掺杂矩阵引擎 (支持 Spglib 空间群反演、单/多元素等效点位自动分拆)
+ - python vaspflow.py defect [文件夹名]        : 🚀 缺陷/掺杂与梯度剥离高通量引擎 (支持 Spglib 空间群位点反演、链式梯度与可复现随机 Seed 剥离，全量深度继承母版 INCAR/U/混合参数并按 del 升序自动提交)
  - python vaspflow.py sym [POSCAR名]           : 晶体对称性与 Wyckoff 位点深度解析 (流式反演点阵质心，输出占位对称性并支持抑制 SCF 震荡的定向造样)
 
 【🔥 MD 模块 - 分子动力学与热力学退火】(母版 INCAR 泛函/自洽参数无损继承，严格控制 NVT 动力学参数)
@@ -26,9 +26,8 @@ def show_help():
  - python vaspflow.py aimd dp [目录名]         : 🚀 神经网络力场 (NN/DP) 高通量造样矩阵 (多浓度 × 各浓度多组独立无序 × 多温区笛卡尔积采样，目录格式为 浓度_无序_温度)
  - python vaspflow.py anneal [文件夹名]        : 升温熔融-降温退火全自动控温流水线 (后台静默双阶段自动衔接，生成连续 XDATCAR_anneal 与 AIMD_THERMO.dat)
  
-【🔋 VOLT 模块 - 开路电压与脱嵌平台分析】
- - python vaspflow.py voltage [文件夹名]       : 自动化生成脱嵌中间相矩阵 (支持 ISIF=2 固定单胞内部弛豫与 ISIF=3 变胞优化)
- - python vaspflow.py voltage calc [文件夹名]  : 自动流式提取各中间态 TOTEN 能量，求解相邻台阶与全脱嵌理论开路电压大表
+【🔋 VOLT 模块 - 开路电压与晶格形变后处理分析】(深度联动 defect 梯度优化结果)
+ - python vaspflow.py volt [目录名, 默认defect]: 🚀 脱嵌理论电压台阶与晶格演化求解 (自动比对母相与子相 CONTCAR/OUTCAR，自适应跳过未收敛子目录，输出晶格形变大表 LATTICE_PARAMETERS.dat 与理论开路电压曲线 VOLTAGE_PROFILE.dat)
 
 【🧭 NEB 模块 - 过渡态橡皮筋能带寻径】
  - python vaspflow.py neb                      : NEB 全自动流水线 (串联 neb1 与 neb2，支持 linear/idpp 插值自选，后台静默守护，收敛后导出报告及轨迹)

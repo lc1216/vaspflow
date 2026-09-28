@@ -67,13 +67,11 @@ def main():
     elif cmd == 'anneal':
         aimd.run_anneal_workflow(args)
 
-    # --- VOLT 开路电压 ---
-    elif cmd in ['voltage', 'volt']:
-        if len(args) > 0 and args[0].lower() == 'calc':
-            voltage.run_voltage_calc(args[1:])
-        else:
-            prep_args = args[1:] if (len(args) > 0 and args[0].lower() == 'prep') else args
-            voltage.run_voltage_prep(prep_args)
+    # --- VOLT 开路电压与晶格演化后处理分析 ---
+    elif cmd in ['voltage', 'volt', 'voltage_calc']:
+        # 兼容: python vaspflow.py volt [目录名] 或 python vaspflow.py volt calc [目录名]
+        calc_args = args[1:] if (len(args) > 0 and args[0].lower() == 'calc') else args
+        voltage.run_voltage_calc(calc_args)
 
     # --- NEB 过渡态 ---
     elif cmd == 'neb':
@@ -150,7 +148,6 @@ def main():
     elif cmd == 'parchg':
         esc.run_parchg_workflow(args)
 
-    # --- 新增：禁带边电子态密度批量并发提取 ---
     elif cmd in ['f-band', 'fband', 'forbidden_band']:
         esc.run_fband_workflow(args)
 

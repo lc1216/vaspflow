@@ -2,334 +2,303 @@
 import os
 import sys
 import re
-import shutil
-import subprocess
+import math
 import numpy as np
 from pathlib import Path
 
-try:
-    from ase import Atoms
-    from ase.io import read as ase_read
-    from ase.io import write as ase_write
-    ASE_AVAILABLE = True
-except ImportError:
-    ASE_AVAILABLE = False
+DEFAULT_BULK_ENERGIES = {
+    'Li': -1.90,
+    'Na': -1.31,
+    'K':  -1.02,
+    'Mg': -1.52,
+    'Zn': -1.25,
+    'Al': -3.67,
+    'Ca': -1.97
+}
 
-from core import parse_poscar, setup_magmom_and_u, get_fft_grid_from_outcar, TM_DATA, smart_modify_incar, get_kspacing_from_kpoints
 
-
-def deploy_voltage_subcalc(target_dir, base_dir, spin_choice, isif_mode, user_inputs, parent_ldauu_vals=None):
-    """分发计算环境并严谨锁定所有脱嵌态任务的参数齐次性"""
-    subprocess.run(['vaspkit'], cwd=target_dir, input="103\n", text=True, capture_output=True)
-    
-    k_val = user_inputs['kspace']
-    if str(k_val).strip() in ["0", "0.0", ""]:
-        subprocess.run(['vaspkit'], cwd=target_dir, input="102\n1\n1 1 1\n", text=True, capture_output=True)
-    else:
-        subprocess.run(['vaspkit'], cwd=target_dir, input=f"102\n2\n{k_val}\n", text=True, capture_output=True)
-    
-    if (base_dir / "vasp_slurm.sh").exists() and base_dir.resolve() != target_dir.resolve():
-        shutil.copy2(base_dir / "vasp_slurm.sh", target_dir / "vasp_slurm.sh")
-        
-    p_elements, p_counts, p_has_tm, _, p_only_metals = parse_poscar(target_dir / "POSCAR")
-    
-    overrides = {
-        'IBRION': 2,
-        'ISIF': isif_mode,  # 2 为固定单胞内部弛豫，3 为变胞完全优化
-        'ALGO': user_inputs['algo'],
-        'NELM': int(user_inputs['nelm']),
-        'NSW': int(user_inputs['nsw']),
-        'EDIFF': user_inputs['ediff'],
-        'EDIFFG': user_inputs['ediffg'],
-        'ISYM': int(user_inputs['isym']),
-        'LREAL': user_inputs['lreal']
-    }
-    to_disable = []
-    
-    # 锁定高截断能防范 Pulay 应力
-    potcar_path = target_dir / "POTCAR"
-    if potcar_path.exists():
-        enmax_vals = []
-        with open(potcar_path, 'r', encoding='utf-8', errors='ignore') as f:
+def _extract_last_toten_from_outcar(outcar_path: Path):
+    """从 OUTCAR 中流式倒序读取最后一个收敛的 TOTEN 能量"""
+    if not outcar_path.exists() or outcar_path.stat().st_size == 0:
+        return None
+    toten = None
+    try:
+        with open(outcar_path, 'r', encoding='utf-8', errors='ignore') as f:
             for line in f:
-                if "ENMAX" in line:
-                    match = re.search(r"ENMAX\s*=\s*([\d\.]+)", line)
-                    if match: enmax_vals.append(float(match.group(1)))
-        if enmax_vals:
-            overrides['ENCUT'] = int(max(enmax_vals) * 1.3)
-            
-    if spin_choice == 'y':
-        if p_only_metals:
-            overrides['ISPIN'] = 1
-            to_disable.extend(['MAGMOM', 'LDAU', 'LDAUTYPE', 'LDAUL', 'LDAUU', 'LDAUJ'])
-        else:
-            shared_u_dict = {el: data['u_default'] for el, data in TM_DATA.items()}
-            if parent_ldauu_vals and len(parent_ldauu_vals) == len(p_elements):
-                for el, u_val_str in zip(p_elements, parent_ldauu_vals):
-                    try: shared_u_dict[el] = float(u_val_str)
-                    except ValueError: pass
-                    
-            mag_str, ldaul, ldauu, ldauj = setup_magmom_and_u(p_elements, p_counts, p_has_tm, context_name="Voltage", u_dict=shared_u_dict)
-            overrides['ISPIN'] = 2
-            overrides['MAGMOM'] = mag_str
-            if p_has_tm:
-                overrides.update({'LDAU': ".TRUE.", 'LDAUTYPE': 2, 'LDAUL': ldaul, 'LDAUU': ldauu, 'LDAUJ': ldauj})
-    else:
-        overrides['ISPIN'] = 1
-        to_disable.extend(['MAGMOM', 'LDAU', 'LDAUTYPE', 'LDAUL', 'LDAUU', 'LDAUJ'])
-        
-    grid = get_fft_grid_from_outcar(".")
-    if grid: overrides.update(grid)
-    
-    smart_modify_incar(target_dir / "INCAR", overrides, to_disable=to_disable)
+                if "free  energy   TOTEN" in line:
+                    m = re.search(r"TOTEN\s*=\s*([-\d\.]+)", line)
+                    if m:
+                        toten = float(m.group(1))
+    except Exception:
+        pass
+    return toten
 
 
-def run_voltage_prep(args):
-    """🚀 VASPFLOW VOLTAGE PREP: 自动化组装多阶梯脱嵌离子结构矩阵并自动提交"""
+def _parse_lattice_from_contcar(contcar_path: Path):
+    """
+    解析 CONTCAR 提取单胞参数：
+    返回 a, b, c, alpha, beta, gamma, Volume
+    """
+    if not contcar_path.exists() or contcar_path.stat().st_size == 0:
+        return None
+    try:
+        with open(contcar_path, 'r', encoding='utf-8', errors='ignore') as f:
+            lines = [l.strip() for l in f if l.strip()]
+
+        scale = float(lines[1])
+        # 读取 3 个晶格基矢
+        v1 = np.array([float(x) for x in lines[2].split()[:3]]) * scale
+        v2 = np.array([float(x) for x in lines[3].split()[:3]]) * scale
+        v3 = np.array([float(x) for x in lines[4].split()[:3]]) * scale
+
+        # 晶格边长 a, b, c
+        a = np.linalg.norm(v1)
+        b = np.linalg.norm(v2)
+        c = np.linalg.norm(v3)
+
+        # 晶格夹角 alpha (b 与 c), beta (a 与 c), gamma (a 与 b)
+        def calc_angle(u, v):
+            cos_val = np.dot(u, v) / (np.linalg.norm(u) * np.linalg.norm(v))
+            cos_val = np.clip(cos_val, -1.0, 1.0)
+            return math.degrees(math.acos(cos_val))
+
+        alpha = calc_angle(v2, v3)
+        beta  = calc_angle(v1, v3)
+        gamma = calc_angle(v1, v2)
+
+        # 单胞体积 V = |v1 · (v2 × v3)|
+        volume = abs(np.dot(v1, np.cross(v2, v3)))
+
+        return {
+            'a': a, 'b': b, 'c': c,
+            'alpha': alpha, 'beta': beta, 'gamma': gamma,
+            'volume': volume
+        }
+    except Exception:
+        return None
+
+
+def _parse_phase_dir(d_path: Path):
+    """
+    解析子目录名称，提取元素、剩余数及扣除数：
+    优先匹配如 Na14_del2 结构，次级兼容纯数字或纯名称
+    """
+    name = d_path.name
+    m1 = re.match(r'^([A-Za-z]+)(\d+)_del(\d+)$', name, re.IGNORECASE)
+    if m1:
+        elem = m1.group(1)
+        rem = int(m1.group(2))
+        del_count = int(m1.group(3))
+        return elem, rem, del_count
+
+    m2 = re.match(r'^([A-Za-z]+)(\d+)$', name)
+    if m2:
+        elem = m2.group(1)
+        rem = int(m2.group(2))
+        return elem, rem, None
+
+    return None, None, None
+
+
+def run_voltage_calc(args=None):
+    """📊 VASPFLOW VOLTAGE: 纯后处理单胞形变与开路电压计算中心"""
     base_dir = Path(".")
-    target_folder = args[0] if len(args) > 0 else "voltage_curve"
+    target_folder = args[0] if (args and len(args) > 0) else "defect"
     master_path = base_dir / target_folder
-    
-    print("\n" + "="*90)
-    print(f" 🔋 VASPFLOW VOLTAGE: 脱嵌离子平台计算前置矩阵部署 ➡️ [ 目标域: ./{target_folder}/ ]")
-    print("="*90)
 
-    if not ASE_AVAILABLE:
-        print("[-] 核心错误: 结构拆解功能强依赖 ase 模块！请执行: pip install ase")
-        return
-
-    src_structure = base_dir / "CONTCAR" if (base_dir / "CONTCAR").exists() and (base_dir / "CONTCAR").stat().st_size > 0 else base_dir / "POSCAR"
-    if not src_structure.exists() or src_structure.stat().st_size == 0:
-        print("[-] 错误: 当前目录下缺失有效的 CONTCAR 或 POSCAR 文件！")
-        return
-
-    print(f"[*] 正在从母版资产 【{src_structure.name}】 中解耦晶格拓扑...")
-    atoms = ase_read(str(src_structure))
-    
-    unique_elements = sorted(list(set(atoms.get_chemical_symbols())))
-    print(f"  -> 当前晶格包含的可用元素列表: {', '.join(unique_elements)}")
-
-    while True:
-        target_ion = input("\n1. 请输入脱嵌的工作离子种类 (例如 Na 或 Li, 默认 Na): ").strip() or "Na"
-        if target_ion in unique_elements: break
-        print(f"[-] 错误: 元素 '{target_ion}' 并不存在于当前超胞中，请重新输入。")
-
-    ion_indices = [idx for idx, atom in enumerate(atoms) if atom.symbol == target_ion]
-    total_ions = len(ion_indices)
-    print(f"  [√] 成功锁定工作离子 【{target_ion}】，当前结构中共计包含 {total_ions} 个该原子。")
-
-    print("\n2. 单胞体积形变控制模式 (ISIF 模式选择):")
-    print("  [1] 固定单胞几何内部弛豫 (ISIF = 2, 推荐用于低应变/聚阴离子材料, 体积变化<5%)")
-    print("  [2] 完全变胞全晶格弛豫   (ISIF = 3, 晶胞体积/形状与原子位置全放开)")
-    mode_choice = input("  请输入选项序号 (默认 1): ").strip() or "1"
-    isif_mode = 2 if mode_choice == "1" else 3
-
-    print("\n3. 结构脱嵌梯度模式:")
-    print("  [1] 自定义梯度步长逐级剥离 (例如设为 1 则逐个扣去，设为 4 则每次扣去 4 个)")
-    print("  [2] 仅计算完全脱嵌初末态两端 (例如从满嵌直接扣至 0)")
-    grad_choice = input("  请输入选项序号 (默认 1): ").strip() or "1"
-
-    if grad_choice == "1":
-        while True:
-            step_in = input(f"  [?] 请输入每次扣除离子的步长 Step (整数 1 ~ {total_ions}, 回车默认 1): ").strip() or "1"
-            if step_in.isdigit() and int(step_in) > 0:
-                ion_step = int(step_in)
-                break
-            print("  [-] 请输入合法的正整数步长！")
-
-        remaining_counts = list(range(total_ions, -1, -ion_step))
-        # 确保末态 0 (完全脱嵌相) 始终被包含在计算链条中
-        if remaining_counts[-1] != 0:
-            remaining_counts.append(0)
-    else:
-        remaining_counts = [total_ions, 0]
-
-    chain_repr = " -> ".join([f"{target_ion}{c}" for c in remaining_counts])
-    print(f"  [√] 脱嵌状态链已生成: 【 {chain_repr} 】")
-
-    spin_choice = input("\n[?] 是否开启自旋极化与 DFT+U 计算? (y/n, 默认 y): ").strip().lower() or 'y'
-
-    # 反演并继承母版参数 (精准继承 ALGO 与 LDAUU)
-    k_space_val = get_kspacing_from_kpoints("KPOINTS") or "0.04"
-    inherited_algo = "Normal"
-    parent_ldauu_vals = None
-
-    if (base_dir / "INCAR").exists():
-        try:
-            with open(base_dir / "INCAR", 'r', encoding='utf-8', errors='ignore') as inf:
-                for iline in inf:
-                    iline_clean = iline.replace('\xa0', ' ').split('#')[0].split('!')[0].strip()
-                    if '=' in iline_clean:
-                        k, v = map(str.strip, iline_clean.split('=', 1))
-                        if k.upper() == 'ALGO':
-                            inherited_algo = v
-                        elif k.upper() == 'LDAUU':
-                            parent_ldauu_vals = v.split()
-        except Exception:
-            pass
-
-    print(f"  [+] 成功从母版 INCAR 继承电子步算法: ALGO = {inherited_algo}")
-
-    user_inputs = {
-        'algo': inherited_algo, 'nelm': "200", 'nsw': "500", 'ediff': "1E-05",
-        'ediffg': "-3E-02", 'isym': "0", 'lreal': "Auto", 'kspace': k_space_val
-    }
-
-    master_path.mkdir(parents=True, exist_ok=True)
-    deployed_dirs = []
-
-    print(f"\n>>> 正在向总工作域 ./{target_folder}/ 派发各脱嵌中间相计算子目录...")
-
-    for rem in remaining_counts:
-        sub_folder_name = f"{target_ion}{rem}"
-        sub_dir = master_path / sub_folder_name
-        sub_dir.mkdir(parents=True, exist_ok=True)
-
-        mutated_atoms = atoms.copy()
-        if rem < total_ions:
-            del_count = total_ions - rem
-            indices_to_del = sorted(ion_indices[-del_count:], reverse=True)
-            for idx in indices_to_del:
-                del mutated_atoms[idx]
-
-        ase_write(str(sub_dir / "POSCAR"), mutated_atoms, format="vasp", direct=True)
-        
-        # 复制基础配置文件
-        for f in ["INCAR", "vasp_slurm.sh"]:
-            if (base_dir / f).exists():
-                shutil.copy2(base_dir / f, sub_dir / f)
-
-        deploy_voltage_subcalc(sub_dir, base_dir, spin_choice, isif_mode, user_inputs, parent_ldauu_vals)
-        deployed_dirs.append(sub_dir)
-        print(f"  [√] 脱嵌态子环境部署就绪: ./{target_folder}/{sub_folder_name}/ ({target_ion} 数量: {rem}/{total_ions})")
-
-    print("\n" + "="*90)
-    print(f"[*] 正在自动向集群作业系统并行派发各脱嵌态任务...")
-    print("="*90)
-
-    submitted_jobs = []
-    for d in deployed_dirs:
-        slurm_sh = d / "vasp_slurm.sh"
-        if slurm_sh.exists():
-            res = subprocess.run(["sbatch", "vasp_slurm.sh"], cwd=d, capture_output=True, text=True)
-            res_str = res.stdout.strip()
-            submitted_jobs.append((d.name, res_str))
-            print(f"  🚀 任务已自动提交: [{d.name}] -> {res_str}")
-        else:
-            print(f"  [-] 警告: {d.name} 缺失 vasp_slurm.sh，跳过自动提交。")
-
-    print("\n" + "="*90)
-    print(f"[√] 🎉 全量脱嵌相矩阵已自动部署并成功提交计算！共计: {len(submitted_jobs)} 个任务")
-    print(f"    • 计算总工作域: {master_path.resolve()}/")
-    print(f"    • 待所有相计算收敛后，直接运行电压后处理即可提取曲线大表:")
-    print(f"      python vaspflow.py voltage_calc {target_folder}")
-    print("="*90 + "\n")
-
-
-def run_voltage_calc(args):
-    """📊 VASPFLOW VOLTAGE CALC: 流式提取各脱嵌态 TOTEN，求解开路电压台阶大表"""
-    target_folder = args[0] if len(args) > 0 else "voltage_curve"
-    master_path = Path(target_folder)
-
-    print("\n" + "="*90)
-    print(f" 📊 VASPFLOW VOLTAGE: 脱嵌开路电压与理论台阶计算中心 ➡️ [ 目标域: ./{target_folder}/ ]")
-    print("="*90)
+    print("\n" + "=" * 90)
+    print(f" 🔋 VASPFLOW VOLTAGE: 脱嵌开路电压与晶格参数后处理分析中心 ➡️ [ 目标域: ./{target_folder}/ ]")
+    print("=" * 90)
 
     if not master_path.exists() or not master_path.is_dir():
-        print(f"[-] 错误: 未定位到计算目录 '{target_folder}'！请先执行前置部署。")
+        print(f"[-] 错误: 未定位到分析目录 '{target_folder}'！请确认该目录是否存在。")
         return
 
-    # 检索符合匹配规则的子文件夹 (例如 Na4, Na3...)
-    sub_dirs = []
-    pattern = re.compile(r'^([A-Za-z]+)(\d+)$')
-    for d in master_path.iterdir():
-        if d.is_dir() and pattern.match(d.name):
-            m = pattern.match(d.name)
-            elem, count = m.group(1), int(m.group(2))
-            sub_dirs.append((count, elem, d))
+    # -------------------------------------------------------------
+    # 1. 扫描子目录中的合规脱嵌相文件夹
+    # -------------------------------------------------------------
+    candidate_phases = []
+    detected_elements = set()
 
-    if not sub_dirs:
-        print(f"[-] 错误: 在 ./{target_folder}/ 下未检索到合规的脱嵌相文件夹序列 (如 Na4, Na3...)！")
+    for item in master_path.iterdir():
+        if item.is_dir() and not item.name.startswith("."):
+            elem, rem, del_c = _parse_phase_dir(item)
+            if elem is not None and rem is not None:
+                detected_elements.add(elem)
+                candidate_phases.append({
+                    'dir': item,
+                    'name': item.name,
+                    'elem': elem,
+                    'rem': rem,
+                    'del': del_c
+                })
+
+    if not candidate_phases:
+        print(f"[-] 错误: 在 ./{target_folder}/ 下未检索到符合命名规则的脱嵌相子目录 (如 Na15_del1, Na14_del2 等)！")
         return
 
-    # 依照离子数量降序排列: 例如 Na16 -> Na12 -> Na8 -> Na4 -> Na0
-    sub_dirs.sort(key=lambda x: x[0], reverse=True)
-    working_ion = sub_dirs[0][1]
+    elem_list = sorted(list(detected_elements))
+    working_ion = elem_list[0]
+    if len(elem_list) > 1:
+        print(f"[*] 侦测到多种候选工作离子: {', '.join(elem_list)}")
+        user_ion = input(f"  [?] 请选择用于求解电压的工作离子 [默认: {working_ion}]: ").strip()
+        if user_ion in elem_list:
+            working_ion = user_ion
 
-    print(f"[*] 成功检出 {len(sub_dirs)} 个计算相目录，工作离子: 【{working_ion}】")
-    
-    default_chem_pot = {
-        'Na': -1.31,
-        'Li': -1.90,
-        'K':  -1.02,
-        'Mg': -1.52,
-        'Zn': -1.25
-    }
-    def_mu = default_chem_pot.get(working_ion, -1.30)
-    
-    mu_input = input(f"[?] 请输入金属单质 {working_ion} 的单个原子化学势能量 E({working_ion}_bulk) (单位 eV, 回车默认 {def_mu} eV): ").strip()
-    mu_metal = float(mu_input) if mu_input else def_mu
-    print(f"  [√] 采用单质化学势: E({working_ion}_bulk) = {mu_metal:.4f} eV/atom")
+    filtered_phases = [p for p in candidate_phases if p['elem'].lower() == working_ion.lower()]
 
-    # 提取各相 TOTEN 能量
-    phase_data = []
-    print("\n[*] 正在流式扫描并校验各相 OUTCAR/OSZICAR 能量资产...")
-    for count, elem, d_path in sub_dirs:
-        outcar = d_path / "OUTCAR"
-        toten = None
-        if outcar.exists():
-            with open(outcar, 'r', encoding='utf-8', errors='ignore') as f:
-                for line in f:
-                    if "free  energy   TOTEN" in line:
-                        m = re.search(r"TOTEN\s*=\s*([-\d\.]+)", line)
-                        if m: toten = float(m.group(1))
-        
-        if toten is None:
-            oszicar = d_path / "OSZICAR"
-            if oszicar.exists():
-                with open(oszicar, 'r', encoding='utf-8', errors='ignore') as f:
-                    for line in f:
-                        if "F=" in line:
-                            m = re.search(r"F=\s*([-\d\.E\+]+)", line)
-                            if m: toten = float(m.group(1))
+    # -------------------------------------------------------------
+    # 2. 读取同级目录的未扣除初始母相 (del = 0)
+    # -------------------------------------------------------------
+    parent_contcar = base_dir / "CONTCAR"
+    parent_outcar  = base_dir / "OUTCAR"
+    all_phases = []
 
-        if toten is None:
-            print(f"  [-] 警告: 目录 {d_path.name} 尚未完全收敛或缺失 OUTCAR/OSZICAR！跳过该相。")
+    if parent_contcar.exists() and parent_outcar.exists() and parent_contcar.stat().st_size > 0 and parent_outcar.stat().st_size > 0:
+        parent_toten = _extract_last_toten_from_outcar(parent_outcar)
+        parent_cell = _parse_lattice_from_contcar(parent_contcar)
+        if parent_toten is not None and parent_cell is not None:
+            all_phases.append({
+                'name': f"{working_ion}_Initial(del0)",
+                'del': 0,
+                'toten': parent_toten,
+                'cell': parent_cell
+            })
+            print(f"[√] 成功捕获母目录未扣除母相 (del=0): TOTEN = {parent_toten:.6f} eV | 体积 = {parent_cell['volume']:.3f} Å³")
         else:
-            print(f"  [+] 成功提取态 【{d_path.name}】: TOTEN = {toten:.6f} eV")
-            phase_data.append({'name': d_path.name, 'count': count, 'energy': toten})
+            print("[-] 提示: 母目录下 CONTCAR 或 OUTCAR 数据尚未完整收敛，跳过母相。")
+    else:
+        print("[-] 提示: 当前同级目录下未找到完整的 CONTCAR/OUTCAR，将仅计算子目录间的差分阶梯。")
 
-    if len(phase_data) < 2:
-        print("\n[-] 错误: 已收敛的有效相数量不足 2 个，无法构筑开路电压台阶！")
+    # -------------------------------------------------------------
+    # 3. 逐个检查并提取各脱嵌子相的晶格与能量（缺失则静默跳过）
+    # -------------------------------------------------------------
+    print(f"\n[*] 正在流式扫描并校验子目录收敛资产...")
+    for p in filtered_phases:
+        sub_contcar = p['dir'] / "CONTCAR"
+        sub_outcar  = p['dir'] / "OUTCAR"
+
+        if not sub_contcar.exists() or sub_contcar.stat().st_size == 0 or \
+           not sub_outcar.exists() or sub_outcar.stat().st_size == 0:
+            print(f"  [-] 子目录 【{p['name']}】 尚未收敛完成 (缺失 CONTCAR/OUTCAR)，已自动跳过。")
+            continue
+
+        toten = _extract_last_toten_from_outcar(sub_outcar)
+        cell = _parse_lattice_from_contcar(sub_contcar)
+
+        if toten is None or cell is None:
+            print(f"  [-] 子目录 【{p['name']}】 数据未完全收敛，已自动跳过。")
+            continue
+
+        del_val = p['del'] if p['del'] is not None else 0
+        all_phases.append({
+            'name': p['name'],
+            'del': del_val,
+            'toten': toten,
+            'cell': cell
+        })
+        print(f"  [+] 成功解析 【{p['name']:<18s}】: del={del_val:2d} | TOTEN = {toten:.6f} eV | 体积 = {cell['volume']:.3f} Å³")
+
+    if len(all_phases) < 2:
+        print("\n[-] 提示: 经过筛选后，已收敛的有效相数量不足 2 个，无法构筑物理演化曲线。")
+        print("    👉 请等待至少 2 个任务计算完成后再次执行。")
         return
 
-    # 输出格式化理论开路电压大表
-    header = f" {'脱嵌反应步 (Initial -> Final)':^30} | {'Δx (Ion)':^10} | {'ΔE (Reaction, eV)':^20} | {'平均开路电压 V (vs Metal)':^25} |"
+    # 严格按照扣除原子数 del 升序排序
+    all_phases.sort(key=lambda x: x['del'])
+
+    # -------------------------------------------------------------
+    # 4. 生成单胞参数演化文件 (LATTICE_PARAMETERS.dat)
+    # -------------------------------------------------------------
+    lattice_file = master_path / "LATTICE_PARAMETERS.dat"
+    with open(lattice_file, 'w', encoding='utf-8') as f_lat:
+        f_lat.write(f"# VASPFLOW Lattice Parameter Evolution during De-intercalation of {working_ion}\n")
+        f_lat.write(f"# {'del_atoms':<10s} {'a(A)':<12s} {'b(A)':<12s} {'c(A)':<12s} {'alpha(deg)':<12s} {'beta(deg)':<12s} {'gamma(deg)':<12s} {'Volume(A^3)':<14s} {'Phase_Name'}\n")
+        for ph in all_phases:
+            c = ph['cell']
+            f_lat.write(f"  {ph['del']:<10d} {c['a']:<12.6f} {c['b']:<12.6f} {c['c']:<12.6f} {c['alpha']:<12.4f} {c['beta']:<12.4f} {c['gamma']:<12.4f} {c['volume']:<14.4f} {ph['name']}\n")
+
+    print(f"\n[√] 1. 单胞参数文件已生成: {lattice_file.resolve()}")
+
+    # -------------------------------------------------------------
+    # 5. 交互设定工作金属单质化学势
+    # -------------------------------------------------------------
+    def_mu = DEFAULT_BULK_ENERGIES.get(working_ion, -1.31)
+    print("-" * 90)
+    mu_input = input(f"[?] 请输入金属单质 {working_ion} 的单个原子化学势 E({working_ion}_bulk) [单位 eV, 回车默认: {def_mu} eV]: ").strip()
+    mu_metal = float(mu_input) if mu_input else def_mu
+    print(f"  [√] 选定单质参考化学势: E({working_ion}_bulk) = {mu_metal:.4f} eV/atom")
+
+    # -------------------------------------------------------------
+    # 6. 计算理论开路电压并输出 VOLTAGE_PROFILE.dat
+    # -------------------------------------------------------------
+    voltage_file = master_path / "VOLTAGE_PROFILE.dat"
+
+    results = []
+    base_phase = all_phases[0]
+    results.append({
+        'del': base_phase['del'],
+        'toten': base_phase['toten'],
+        'step_voltage': 0.0,
+        'cum_voltage': 0.0,
+        'name': base_phase['name']
+    })
+
+    for i in range(1, len(all_phases)):
+        prev_p = all_phases[i - 1]
+        curr_p = all_phases[i]
+
+        delta_x = curr_p['del'] - prev_p['del']
+        if delta_x > 0:
+            # 脱嵌反应能量变化: E(脱去后) + delta_x * E(Na_bulk) - E(脱去前)
+            # 正极工作电压取正值: (E_products - E_reactants) / delta_x
+            delta_e = curr_p['toten'] + delta_x * mu_metal - prev_p['toten']
+            step_v = delta_e / delta_x
+        else:
+            step_v = 0.0
+
+        # 相对最开始初始态的累计平均电压
+        total_dx = curr_p['del'] - base_phase['del']
+        if total_dx > 0:
+            total_de = curr_p['toten'] + total_dx * mu_metal - base_phase['toten']
+            cum_v = total_de / total_dx
+        else:
+            cum_v = 0.0
+
+        results.append({
+            'del': curr_p['del'],
+            'toten': curr_p['toten'],
+            'step_voltage': step_v,
+            'cum_voltage': cum_v,
+            'name': curr_p['name']
+        })
+
+    with open(voltage_file, 'w', encoding='utf-8') as f_v:
+        f_v.write(f"# VASPFLOW Theoretical Voltage Profile vs {working_ion}/{working_ion}+\n")
+        f_v.write(f"# Metal Bulk Chemical Potential: {mu_metal:.4f} eV/atom\n")
+        f_v.write(f"# {'del_atoms':<10s} {'TOTEN(eV)':<16s} {'Step_Voltage(V)':<18s} {'Avg_Voltage(V)':<18s} {'Phase_Name'}\n")
+        for idx, r in enumerate(results):
+            volt_str = f"{r['step_voltage']:<18.4f}" if idx > 0 else f"{'-':<18s}"
+            cum_str  = f"{r['cum_voltage']:<18.4f}" if idx > 0 else f"{'-':<18s}"
+            f_v.write(f"  {r['del']:<10d} {r['toten']:<16.6f} {volt_str} {cum_str} {r['name']}\n")
+
+    print(f"[√] 2. 能量与电压曲线文件已生成: {voltage_file.resolve()}")
+
+    # -------------------------------------------------------------
+    # 7. 终端规范表格打印
+    # -------------------------------------------------------------
+    header = f" {'扣除数 (del)':^12} | {'单胞体积 V (Å³)':^16} | {'基态能量 TOTEN (eV)':^22} | {'相邻台阶电压 (V)':^18} | {'累计平均电压 (V)':^18} |"
     sep_len = len(header)
     print("\n" + "=" * sep_len)
-    print(f" 🔋 VASPFLOW Theoretical Intercalation Open-Circuit Voltage Summary (vs {working_ion}/{working_ion}+)")
+    print(f" 🔋 Theoretical Open-Circuit Voltage & Volume Evolution (vs {working_ion}/{working_ion}+)")
     print("=" * sep_len)
     print(header)
     print("-" * sep_len)
 
-    for i in range(len(phase_data) - 1):
-        init_phase = phase_data[i]
-        final_phase = phase_data[i + 1]
+    for idx, r in enumerate(results):
+        ph_cell = all_phases[idx]['cell']
+        v_step_display = f"{r['step_voltage']:.4f} V" if idx > 0 else "Base Phase"
+        v_cum_display  = f"{r['cum_voltage']:.4f} V" if idx > 0 else "-"
+        print(f" {r['del']:^12d} | {ph_cell['volume']:^16.4f} | {r['toten']:^22.6f} | {v_step_display:^18} | {v_cum_display:^18} |")
 
-        delta_x = init_phase['count'] - final_phase['count']
-        delta_e = final_phase['energy'] + delta_x * mu_metal - init_phase['energy']
-        voltage = -delta_e / delta_x
-
-        reaction_str = f"{init_phase['name']} -> {final_phase['name']}"
-        print(f" {reaction_str:<30} | {delta_x:^10d} | {delta_e:^20.4f} | {f'{voltage:.4f} V':^25} |")
-
-    full_init = phase_data[0]
-    full_final = phase_data[-1]
-    full_delta_x = full_init['count'] - full_final['count']
-    full_delta_e = full_final['energy'] + full_delta_x * mu_metal - full_init['energy']
-    full_voltage = -full_delta_e / full_delta_x
-
-    print("-" * sep_len)
-    full_str = f"全脱嵌理论极限均值 ({full_init['name']} -> {full_final['name']})"
-    print(f" {full_str:<30} | {full_delta_x:^10d} | {full_delta_e:^20.4f} | {f'{full_voltage:.4f} V':^25} |")
     print("=" * sep_len + "\n")
