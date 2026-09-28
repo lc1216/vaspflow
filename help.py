@@ -18,7 +18,7 @@ def show_help():
  - python vaspflow.py surf [文件夹名]          : 🚀 表面平板模型定向固定与弛豫 (自动检测真空层指向轴，支持厚度区间选择性固定，自适应对齐自旋与 Hubbard U，默认目录 surf)
  - python vaspflow.py cont [文件夹名]          : 无损接续计算 (提取 CONTCAR 转化为 POSCAR，继承 WAVECAR/CHGCAR 并配置 ISTART/ICHARG)
  - python vaspflow.py defect [文件夹名]        : 🚀 缺陷/掺杂与梯度剥离高通量引擎 (支持 Spglib 空间群位点反演、链式梯度与可复现随机 Seed 剥离，全量深度继承母版 INCAR/U/混合参数并按 del 升序自动提交)
- - python vaspflow.py sym [POSCAR名]           : 晶体对称性与 Wyckoff 位点深度解析 (流式反演点阵质心，输出占位对称性并支持抑制 SCF 震荡的定向造样)
+ - python vaspflow.py sym [文件夹名]           : 🚀 晶体对称性与 Wyckoff 位点深度解析 (读取 POSCAR 流式反演点阵空间群及原子点群；支持防 SCF 震荡的不等价点位定向造样，子目录默认收纳至 ./sym/ 或指定文件夹名)
 
 【🔥 MD 模块 - 分子动力学与热力学退火】(母版 INCAR 泛函/自洽参数无损继承，严格控制 NVT 动力学参数)
  - python vaspflow.py aimd [文件夹名]          : 常规定温动力学控制台 (支持交互式精准切除原子，自动重置对齐自旋 MAGMOM，配置 NVT 系综与时间步长)

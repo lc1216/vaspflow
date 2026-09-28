@@ -21,6 +21,7 @@ try:
 except ImportError:
     SPGLIB_AVAILABLE = False
 
+
 def get_crystal_system(num):
     if 1 <= num <= 2: return "三斜晶系 (Triclinic)"
     if 3 <= num <= 15: return "单斜晶系 (Monoclinic)"
@@ -31,6 +32,7 @@ def get_crystal_system(num):
     if 195 <= num <= 230: return "立方晶系 (Cubic)"
     return "未知晶系"
 
+
 def run_sym_workflow(args):
     print("\n======================================================================================")
     print(" 🔮 VASPFLOW SYM 模块: 晶体空间群拓扑与原子占位对称性深度解析")
@@ -39,17 +41,22 @@ def run_sym_workflow(args):
     if not SPGLIB_AVAILABLE:
         print("[-] 核心错误: 对称性分析功能强依赖 spglib 和 ase 模块！")
         print("    👉 请先在超算 python 环境中执行: pip install spglib ase")
-        sys.exit(1)
-        
-    poscar_name = args[0] if len(args) > 0 else "POSCAR"
-    poscar_path = Path(poscar_name)
+        return
+
+    base_dir = Path(".")
     
+    # 严格读取当前目录下的 POSCAR
+    poscar_path = base_dir / "POSCAR"
     if not poscar_path.exists() or poscar_path.stat().st_size == 0:
-        print(f"[-] VASPFLOW 错误: 未能在当前目录下定位到有效的目标结构文件 '{poscar_name}'！")
-        sys.exit(1)
-        
+        print("[-] VASPFLOW 错误: 当前目录下未检测到有效的 POSCAR 结构文件！")
+        return
+
+    # 目标收纳总文件夹：传入参数即为文件夹名，未传默认为 sym
+    master_folder_name = args[0] if (args and len(args) > 0) else "sym"
+    parent_dir = base_dir / master_folder_name
+
     try:
-        print(f"[*] 正在精密流式加载结构质心并构建晶胞矩阵: {poscar_name}...")
+        print(f"[*] 正在精密流式加载结构质心并构建晶胞矩阵: POSCAR...")
         atoms = ase_read(str(poscar_path))
         cell = (atoms.get_cell(), atoms.get_scaled_positions(), atoms.get_atomic_numbers())
         
@@ -62,22 +69,24 @@ def run_sym_workflow(args):
         dataset = spglib.get_symmetry_dataset(cell, symprec=symprec_val)
         if not dataset:
             print("[-] 错误: spglib 对称性矩阵变换反演失败，请检查 POSCAR 晶格几何是否规整。")
-            sys.exit(1)
+            return
             
         sg_num = dataset.number
         sg_symbol = dataset.international
         crystal_system = get_crystal_system(sg_num)
         
         print(f"\n🏛  【整体晶体群拓扑指标】")
-        print(f"  -> 目标结构源 : {poscar_name}")
+        print(f"  -> 目标结构源 : POSCAR")
         print(f"  -> 空间群符号 : {sg_symbol}")
         print(f"  -> 空间群编号 : No. {sg_num}")
         print(f"  -> 所属晶体系统: {crystal_system}")
+        print(f"  -> 输出归档域 : ./{master_folder_name}/")
         print("-" * 102)
         
         unique_elements = []
         for sym in atoms.get_chemical_symbols():
-            if sym not in unique_elements: unique_elements.append(sym)
+            if sym not in unique_elements:
+                unique_elements.append(sym)
         
         for el in unique_elements:
             print(f"\n✨ 元素 【{el:2s}】 的原子点群占位与对称性分析:")
@@ -93,7 +102,7 @@ def run_sym_workflow(args):
                     print(f" {idx+1:^9d} | {wyckoff_letter:^9} | {site_sym:^15} | {coord_str:^45}")
             print("-" * 102)
             
-        print("\n" + "="*102)
+        print("\n" + "=" * 102)
         modify_choice = input("[?] 是否开启不等价原子智能化缺陷/替换造样流? (y/n, 回车默认 n): ").strip().lower()
         if modify_choice != 'y':
             print("[*] SYM 分析流程正常结束。")
@@ -182,14 +191,15 @@ def run_sym_workflow(args):
                     pass
         print(f"      [√] 注入混合矩阵: AMIX={amix_val}, AMIX_MAG={amix_mag_val}, (BMIX/BMIX_MAG 将锁定为 0.0001以强行抑制长波震荡)")
 
-        parent_dir = Path("sym")
-        parent_dir.mkdir(exist_ok=True)
+        # 创建指定的收纳总目录
+        parent_dir.mkdir(parents=True, exist_ok=True)
 
         parent_ispin = "1"
         parent_ldauu_vals = None
-        if Path("INCAR").exists():
+        base_incar = base_dir / "INCAR"
+        if base_incar.exists():
             try:
-                with open("INCAR", 'r', encoding='utf-8', errors='ignore') as inf:
+                with open(base_incar, 'r', encoding='utf-8', errors='ignore') as inf:
                     for line in inf:
                         line_clean = line.replace('\xa0', ' ').split('#')[0].split('!')[0].split('(')[0].strip()
                         if '=' in line_clean:
@@ -199,7 +209,7 @@ def run_sym_workflow(args):
             except Exception: 
                 pass
 
-        print(f"\n>>> 正在向 ./{parent_dir}/ 统一收纳域中并行派发 {total_folder_count} 个独立计算子目录...")
+        print(f"\n>>> 正在向 ./{master_folder_name}/ 统一收纳域中并行派发 {total_folder_count} 个独立计算子目录...")
         
         for target_el in target_elements:
             ineq_sites = all_ineq_sites[target_el]
@@ -241,10 +251,11 @@ def run_sym_workflow(args):
                 ase_write(str(tp / "POSCAR"), atoms_mod, format="vasp", direct=True)
                 
                 for f in ["KPOINTS", "vasp_slurm.sh"]:
-                    if Path(f).exists(): shutil.copy2(f, tp / f)
+                    if (base_dir / f).exists():
+                        shutil.copy2(base_dir / f, tp / f)
                         
-                if Path("INCAR").exists():
-                    shutil.copy2("INCAR", tp / "INCAR")
+                if base_incar.exists():
+                    shutil.copy2(base_incar, tp / "INCAR")
                     p_elements, p_counts, p_has_tm, _, _ = parse_poscar(tp / "POSCAR")
                     
                     overrides = {}
@@ -252,7 +263,7 @@ def run_sym_workflow(args):
                     
                     if parent_ispin == "2":
                         shared_u_dict = {el: data['u_default'] for el, data in TM_DATA.items()}
-                        orig_el, _, _, _, _ = parse_poscar(poscar_name)
+                        orig_el, _, _, _, _ = parse_poscar(poscar_path)
                         if parent_ldauu_vals and len(parent_ldauu_vals) == len(orig_el):
                             for el, u_val_str in zip(orig_el, parent_ldauu_vals):
                                 try: shared_u_dict[el] = float(u_val_str)
@@ -286,11 +297,10 @@ def run_sym_workflow(args):
                 if (tp / "POSCAR").exists():
                     subprocess.run(['vaspkit'], cwd=tp, input="103\n", text=True, capture_output=True)
                     
-                print(f"  [√] 子计算域构建完成: ./{parent_dir}/{sub_folder_name}/ (操作全局第 {op_idx+1} 号原子)")
+                print(f"  [√] 子计算域构建完成: ./{master_folder_name}/{sub_folder_name}/ (操作全局第 {op_idx+1} 号原子)")
                 site_counter += 1
             
-        print(f"\n[√] 🎉 所有不等价占位文件夹已成功收纳至 `./{parent_dir}/` 目录下！")
+        print(f"\n[√] 🎉 所有不等价占位文件夹已成功收纳至 `./{master_folder_name}/` 目录下！")
         
     except Exception as e:
         print(f"[-] 解析过程中发生未知异常: {e}")
-        sys.exit(1)

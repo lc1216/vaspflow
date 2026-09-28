@@ -10,7 +10,6 @@ try:
     import cont
     import voltage
     import aimd
-    import sym
     import freq
 except ImportError as e:
     print(f"[-] VASPFLOW 核心初始化失败: 缺失必要的子模块变体 ({e})")
@@ -49,7 +48,7 @@ def main():
         opt.run_defect_workflow(args)
 
     elif cmd == 'sym':
-        sym.run_sym_workflow(args)
+        opt.run_sym_workflow(args)
 
     # --- FREQ 振动频率与吉布斯自由能分析 ---
     elif cmd in ['freq', 'frequency']:
@@ -69,7 +68,6 @@ def main():
 
     # --- VOLT 开路电压与晶格演化后处理分析 ---
     elif cmd in ['voltage', 'volt', 'voltage_calc']:
-        # 兼容: python vaspflow.py volt [目录名] 或 python vaspflow.py volt calc [目录名]
         calc_args = args[1:] if (len(args) > 0 and args[0].lower() == 'calc') else args
         voltage.run_voltage_calc(calc_args)
 
