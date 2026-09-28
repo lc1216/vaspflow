@@ -12,7 +12,14 @@ def show_help():
 ********************************************************************************************************
 使用主入口命令: python ~/vasp/vaspflow/vaspflow.py <提示词/命令> [可选参数]
 
-【【⚙ OPT 模块 - 结构优化与拓扑缺陷工作流】(模块化解耦架构: cell_opt / geo_opt / defect_opt / surf_opt)
+【🖥️ SCRIPT 模块 - 集群硬件透视与 Slurm 提交脚本智能生成】
+ - python vaspflow.py cpu                      : 🚀 生成 CPU 版 VASP 计算脚本 (自动扫描节点 CPU/GPU 配置与负载，默认调用一半物理核心发挥超线程最佳性能)
+ - python vaspflow.py sol                      : 🚀 生成 VASPsol 溶剂化计算脚本 (AMD AVX2/512 内核优化，MPIRUN 并行启动)
+ - python vaspflow.py gpu                      : 🚀 生成 GPU 版 VASP 计算脚本 (自动匹配显卡拓扑，支持交互选择 GPU 卡数与 OpenMP CPU 核心配比)
+ - python vaspflow.py vtst                     : 🚀 生成 VTST NEB 过渡态计算脚本 (自动对齐 IMAGES 整除检查与 OneAPI 栈空间优化)
+ - python vaspflow.py w90                      : 🚀 生成 Wannier90 辅助计算脚本 (自动配置动态链接库与 .win 文件检测)
+
+【⚙ OPT 模块 - 结构优化与拓扑缺陷工作流】(模块化解耦架构: cell_opt / geo_opt / defect_opt / surf_opt)
  - python vaspflow.py cell [文件夹名]          : 全胞变胞完全优化 (ISIF=3，晶胞与原子全放开弛豫；支持原位或独立专属区)
  - python vaspflow.py geo [文件夹名]           : 固定单胞几何优化 (ISIF=2，固定晶格参数与体积，仅优化原子内部坐标)
  - python vaspflow.py surf [文件夹名]          : 🚀 表面平板模型定向固定与弛豫 (自动检测真空层指向轴，支持厚度区间选择性固定，自适应对齐自旋与 Hubbard U，默认目录 surf)

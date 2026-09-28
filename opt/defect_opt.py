@@ -39,11 +39,236 @@ def _parse_complete_incar(incar_path: Path):
     return params
 
 
+def _extract_toten(outcar_path: Path):
+    """从 OUTCAR 中读取最后一个收敛的 TOTEN 能量"""
+    if not outcar_path.exists() or outcar_path.stat().st_size == 0:
+        return None
+    toten = None
+    try:
+        with open(outcar_path, 'r', encoding='utf-8', errors='ignore') as f:
+            for line in f:
+                if "free  energy   TOTEN" in line:
+                    m = re.search(r"TOTEN\s*=\s*([-\d\.]+)", line)
+                    if m:
+                        toten = float(m.group(1))
+    except Exception:
+        pass
+    return toten
+
+
+def _get_ineq_sites_for_element(atoms, target_el, symprec_val=0.01):
+    """通过 spglib 提取指定元素的所有不等价晶格位点及其包含的全部等价原子全局索引"""
+    cell_data = (atoms.get_cell(), atoms.get_scaled_positions(), atoms.get_atomic_numbers())
+    dataset = spglib.get_symmetry_dataset(cell_data, symprec=symprec_val)
+    if not dataset:
+        return None, None
+
+    eq_atoms = dataset.equivalent_atoms
+    ineq_sites = {}
+    
+    for idx, atom in enumerate(atoms):
+        if atom.symbol == target_el:
+            eq_id = eq_atoms[idx]
+            if eq_id not in ineq_sites:
+                ineq_sites[eq_id] = {
+                    'rep_idx': idx,
+                    'wyckoff': dataset.wyckoffs[idx],
+                    'site_sym': dataset.site_symmetry_symbols[idx],
+                    'all_indices': []
+                }
+            ineq_sites[eq_id]['all_indices'].append(idx)
+            
+    return ineq_sites, dataset
+
+
+def _run_site_energy_guided_workflow(base_dir, atoms, chosen_el, user_inputs, parent_ldauu_vals, spin_choice):
+    """按不等价点位能量分级引导的梯度分层剥离全流程"""
+    sym_dir = base_dir / f"sym_{chosen_el}"
+    defect_dir = base_dir / f"defect_{chosen_el}"
+
+    print("\n" + "=" * 95)
+    print(f" 🧪 【不等价点位能量分级引导脱嵌流水线】 ➡️ 目标元素: 【{chosen_el}】")
+    print("=" * 95)
+    print(f"  • 第一阶段收纳域: ./{sym_dir.name}/ (单空位弛豫与位点能量探查)")
+    print(f"  • 第二阶段收纳域: ./{defect_dir.name}/ (基于位点能量分层的有序梯度累计剥离)")
+    print("-" * 95)
+
+    symprec_in = input("[?] 请输入空间群分析容忍度 symprec (回车默认 0.01): ").strip()
+    symprec_val = float(symprec_in) if symprec_in else 0.01
+
+    ineq_sites, dataset = _get_ineq_sites_for_element(atoms, chosen_el, symprec_val)
+    if not ineq_sites:
+        print("[-] 错误: spglib 对称性群反演失败，流程终止。")
+        return
+
+    total_sites_count = len(ineq_sites)
+    total_target_atoms = sum(len(info['all_indices']) for info in ineq_sites.values())
+    print(f"[√] 识别到元素 【{chosen_el}】 在超胞中共有 {total_target_atoms} 个原子，分布在 {total_sites_count} 组不等价点位上:")
+
+    ordered_site_keys = sorted(list(ineq_sites.keys()), key=lambda k: ineq_sites[k]['rep_idx'])
+    for site_idx, eq_id in enumerate(ordered_site_keys, 1):
+        info = ineq_sites[eq_id]
+        print(f"     📍 位点 [Site {site_idx}]: 代表原子全局 ID #{info['rep_idx']+1:<3d} | 等价原子数={len(info['all_indices']):<2d} | Wyckoff={info['wyckoff']:<2s} | 点群={info['site_sym']}")
+
+    # -------------------------------------------------------------
+    # 步骤 1: 检查或创建 sym_ 单空位计算
+    # -------------------------------------------------------------
+    sym_dir.mkdir(parents=True, exist_ok=True)
+    all_sites_calculated = True
+    site_energies = {}
+
+    for site_idx, eq_id in enumerate(ordered_site_keys, 1):
+        info = ineq_sites[eq_id]
+        sub_name = f"{chosen_el}{site_idx}_vac"
+        sub_path = sym_dir / sub_name
+        
+        # 检查是否已收敛计算完成
+        outcar_file = sub_path / "OUTCAR"
+        toten = _extract_toten(outcar_file)
+        if toten is not None:
+            site_energies[eq_id] = {
+                'site_num': site_idx,
+                'sub_name': sub_name,
+                'toten': toten,
+                'info': info
+            }
+        else:
+            all_sites_calculated = False
+
+    if not all_sites_calculated or len(site_energies) < total_sites_count:
+        print(f"\n[*] 检测到 ./{sym_dir.name}/ 中尚有不等价位点的单空位任务未完成计算。正在部署各点位单空位任务...")
+        for site_idx, eq_id in enumerate(ordered_site_keys, 1):
+            info = ineq_sites[eq_id]
+            sub_name = f"{chosen_el}{site_idx}_vac"
+            sub_path = sym_dir / sub_name
+            sub_path.mkdir(parents=True, exist_ok=True)
+
+            mutated = atoms.copy()
+            del mutated[info['rep_idx']]
+
+            ase_write(str(sub_path / "POSCAR"), mutated, format="vasp", direct=True)
+            deploy_single_cell_calc(sub_path, base_dir, spin_choice, user_inputs, parent_ldauu_vals, inherit_parent_incar=True)
+            print(f"  [√] 单空位环境部署完成: ./{sym_dir.name}/{sub_name}/ (移除全局第 #{info['rep_idx']+1} 号原子)")
+
+        sub_choice = input(f"\n[?] 是否自动向 Slurm 提交这 {total_sites_count} 个单空位任务以计算位点能量? (y/n, 默认 y): ").strip().lower() or 'y'
+        if sub_choice == 'y':
+            for site_idx, eq_id in enumerate(ordered_site_keys, 1):
+                sub_name = f"{chosen_el}{site_idx}_vac"
+                sub_path = sym_dir / sub_name
+                if (sub_path / "vasp_slurm.sh").exists():
+                    res = subprocess.run(["sbatch", "vasp_slurm.sh"], cwd=sub_path, capture_output=True, text=True)
+                    if res.returncode == 0:
+                        m = re.search(r'Submitted\s+batch\s+job\s+(\d+)', res.stdout.strip(), re.IGNORECASE)
+                        jid = m.group(1) if m else res.stdout.strip()
+                        print(f"      🚀 任务 {sub_name} 提交成功 -> Job ID: {jid}")
+            print(f"\n[!] 提示: 各位点单空位作业已提交至集群。请等待其收敛完毕后，再次运行本命令即可自动读取能量并进入第二阶段（分层累计扣取）！")
+            return
+        else:
+            print(f"\n[*] 任务已生成至 ./{sym_dir.name}/，请手动计算收敛后重新运行。")
+            return
+
+    # -------------------------------------------------------------
+    # 步骤 2: 读取各位点能量并排序
+    # -------------------------------------------------------------
+    print(f"\n[√] 🎉 检测到 ./{sym_dir.name}/ 中所有不等价位点单空位已全部收敛！")
+    print("-" * 95)
+    print(f" {'位点名称':^14} | {'Wyckoff':^8} | {'等价原子数':^10} | {'空位形成总能 TOTEN (eV)':^26} | {'热力学脱出优先级':^16} |")
+    print("-" * 95)
+
+    # 排序规则：单空位能量越低，说明脱出该离子后体系越稳定（即该位点结合最弱），优先脱出
+    sorted_sites = sorted(site_energies.values(), key=lambda x: x['toten'])
+
+    for rank, s in enumerate(sorted_sites, 1):
+        print(f" {s['sub_name']:^14s} | {s['info']['wyckoff']:^8s} | {len(s['info']['all_indices']):^10d} | {s['toten']:^26.6f} | 第 {rank:2d} 批次脱出 |")
+    print("-" * 95)
+    print(" 💡 [热力学法则]: 脱嵌后能量越低（结合能越弱）的位点越容易失去离子，将作为最优先脱出批次。")
+
+    # -------------------------------------------------------------
+    # 步骤 3: 在 defect_ 中按分层顺序随机扣取
+    # -------------------------------------------------------------
+    defect_dir.mkdir(parents=True, exist_ok=True)
+    print(f"\n>>> 正在配置第二阶段分层脱嵌: ./{defect_dir.name}/")
+
+    step_in = input("  -> 请输入每次扣取原子的梯度步长 (如 1 为每次扣 1 个, 2 为每次扣 2 个, 默认 1): ").strip()
+    step = int(step_in) if (step_in.isdigit() and int(step_in) > 0) else 1
+
+    max_in = input(f"  -> 请输入累计扣取原子的上限数 (1 ~ {total_target_atoms}, 回车默认全量 {total_target_atoms}): ").strip()
+    max_del = int(max_in) if (max_in.isdigit() and 1 <= int(max_in) <= total_target_atoms) else total_target_atoms
+
+    seed_in = input("  -> 请输入随机种子 Seed (留空代表点位内部按默认次序; 输入整数如 42 可复现点位内乱序): ").strip()
+    use_seed = False
+    if seed_in:
+        try:
+            seed_val = int(seed_in)
+            random.seed(seed_val)
+            use_seed = True
+            print(f"      [√] 随机种子 【{seed_val}】 已激活（仅对各能级内部等价原子执行可复现乱序打散）。")
+        except ValueError:
+            pass
+
+    # 构建全局分层队列：严格按照位点能量升序排列，组内根据 seed 打散
+    hierarchical_del_queue = []
+    for rank, s in enumerate(sorted_sites, 1):
+        site_atom_indices = list(s['info']['all_indices'])
+        if use_seed:
+            random.shuffle(site_atom_indices)
+        hierarchical_del_queue.extend(site_atom_indices)
+
+    del_counts = list(range(step, max_del + 1, step))
+    if not del_counts or (del_counts[-1] != max_del and max_del not in del_counts):
+        append_max = input(f"  [?] 步长累加未正好到达上限 {max_del}，是否将上限 {max_del} 作为最终梯度节点? (y/n, 默认 y): ").strip().lower() or 'y'
+        if append_max == 'y':
+            del_counts.append(max_del)
+
+    submit_in = input("  -> 是否在组装完成后，自动向 Slurm 派发计算作业? (y/n, 默认 y): ").strip().lower() or 'y'
+    auto_submit = (submit_in == 'y')
+
+    print(f"\n[*] 规划生成的梯度序列: {del_counts} (共计 {len(del_counts)} 个结构梯度)")
+    generated_dirs = []
+
+    for k in del_counts:
+        rem_atoms = total_target_atoms - k
+        folder_name_seq = f"{chosen_el}{rem_atoms}_del{k}"
+
+        mutated_atoms = atoms.copy()
+        # 截取前 k 个分层原子并倒序安全删除
+        indices_to_del = sorted(hierarchical_del_queue[:k], reverse=True)
+        for idx in indices_to_del:
+            del mutated_atoms[idx]
+
+        sub_calc_dir = defect_dir / folder_name_seq
+        sub_calc_dir.mkdir(parents=True, exist_ok=True)
+
+        ase_write(str(sub_calc_dir / "POSCAR"), mutated_atoms, format="vasp", direct=True)
+        deploy_single_cell_calc(sub_calc_dir, base_dir, spin_choice, user_inputs, parent_ldauu_vals, inherit_parent_incar=True)
+        generated_dirs.append((folder_name_seq, sub_calc_dir, k))
+        print(f"  [√] 子环境装配就绪: ./{defect_dir.name}/{folder_name_seq}/ (扣除 {k:2d} 个, 剩余 {rem_atoms:2d} 个)")
+
+    if auto_submit:
+        print("\n" + "-" * 95)
+        print("  🚀 正在按扣取原子数由少到多的次序，向 Slurm 调度器流水线派发任务...")
+        print("-" * 95)
+        for f_name, c_dir, k_val in generated_dirs:
+            slurm_script = c_dir / "vasp_slurm.sh"
+            if slurm_script.exists():
+                res = subprocess.run(["sbatch", "vasp_slurm.sh"], cwd=c_dir, capture_output=True, text=True)
+                if res.returncode == 0:
+                    job_id_match = re.search(r'Submitted\s+batch\s+job\s+(\d+)', res.stdout.strip(), re.IGNORECASE)
+                    jid = job_id_match.group(1) if job_id_match else res.stdout.strip()
+                    print(f"      [+] 梯度 [扣除 {k_val:2d} 个] ({f_name:<16s}) -> 提交成功！Job ID: {jid}")
+                else:
+                    print(f"      [-] 梯度 [扣除 {k_val:2d} 个] ({f_name:<16s}) -> 提交失败: {res.stderr.strip()}")
+
+    print("\n" + "=" * 95)
+    print(f"[√] 🎉 能量分级引导的梯度缺陷工程全面铺设完成！结果存留至: ./{defect_dir.name}/")
+    print("=" * 95 + "\n")
+
+
 def run_defect_workflow(args=None):
     base_dir = Path(".")
-    print("\n" + "=" * 90)
-    print(" 🧭 VASPFLOW DEFECT: 空间群引导与梯度随机次序缺陷筛选控制台 (全参数反演增强版)")
-    print("=" * 90)
+    print("\n" + "=" * 95)
+    print(" 🧭 VASPFLOW DEFECT: 空间群引导与能量排序分层缺陷控制台")
+    print("=" * 95)
 
     if not ASE_SPGLIB_AVAILABLE:
         print("[-] 核心依赖缺失: 对称性缺陷拓扑分拆依赖 spglib 与 ase 模块！\n    请在当前 Python 环境中执行: pip install spglib ase")
@@ -53,10 +278,6 @@ def run_defect_workflow(args=None):
     if not src_structure.exists() or src_structure.stat().st_size == 0:
         print("[-] VASPFLOW 错误: 当前目录下未检测到任何有效的 CONTCAR 或 POSCAR 结构母版！")
         return
-
-    master_folder_name = args[0] if args and len(args) > 0 else "defect"
-    master_path = base_dir / master_folder_name
-    master_path.mkdir(exist_ok=True)
 
     incar_file = base_dir / "INCAR"
     parsed_incar = _parse_complete_incar(incar_file)
@@ -68,7 +289,7 @@ def run_defect_workflow(args=None):
     print(f"[*] 正在从母版文件【{src_structure.name}】中解耦点阵拓扑结构...")
     atoms = ase_read(str(src_structure))
 
-    print("-" * 90)
+    print("-" * 95)
     user_inputs = {
         'algo': parsed_incar.get('ALGO', "Normal"),
         'nelm': parsed_incar.get('NELM', "200"),
@@ -114,11 +335,11 @@ def run_defect_workflow(args=None):
         print(f"      • 能量/受力收敛标准      : EDIFF={user_inputs['ediff']} eV | EDIFFG={user_inputs['ediffg']} eV/Å")
         print(f"      • 空间投影与对称性       : LREAL={user_inputs['lreal']} | ISYM={user_inputs['isym']}")
     else:
-        print("-" * 90)
+        print("-" * 95)
         spin_choice = input("[?] 是否为后续所有派生的缺陷/掺杂子环境激活自旋极化? (y/n, 默认 y): ").strip().lower() or 'y'
-        print("-" * 90)
+        print("-" * 95)
         print(" 🕹️  高通量缺陷子环境基础控制矩阵配置")
-        print("-" * 90)
+        print("-" * 95)
         user_inputs['algo'] = input(f"  -> 输入电子步优化器 ALGO (默认 {user_inputs['algo']}): ").strip() or user_inputs['algo']
         user_inputs['nelm'] = input(f"  -> 输入最大电子步 SCF 迭代步数 NELM (默认 {user_inputs['nelm']}): ").strip() or user_inputs['nelm']
         user_inputs['ediff'] = input(f"  -> 输入电子步能量收敛阈值 EDIFF (默认 {user_inputs['ediff']}): ").strip() or user_inputs['ediff']
@@ -128,7 +349,7 @@ def run_defect_workflow(args=None):
         user_inputs['kspace'] = input(f"  -> 输入 Gamma 方案下的 K-Spacing 步长 (默认 {user_inputs['kspace']}): ").strip() or user_inputs['kspace']
 
     # 离子步与晶胞弛豫自由度配置
-    print("-" * 90)
+    print("-" * 95)
     print(" 🛠️  离子步与晶胞弛豫自由度配置:")
     cur_nsw = user_inputs['nsw']
     custom_nsw = input(f"  [?] 最大离子步数 NSW (回车默认读取值: {cur_nsw}): ").strip()
@@ -147,14 +368,41 @@ def run_defect_workflow(args=None):
 
     print(f"  [√] 最终弛豫动力学锁定: NSW={user_inputs['nsw']} | ISIF={user_inputs['isif']} | IBRION={user_inputs['ibrion']}")
 
-    # 链式梯度次序剥离
-    print("-" * 90)
-    seq_del_choice = input("[?] 是否执行指定元素的链式梯度次序剥离? (y/n, 默认 n): ").strip().lower() or 'n'
-    print("-" * 90)
+    # -------------------------------------------------------------
+    # 模式选择分流
+    # -------------------------------------------------------------
+    print("\n" + "=" * 95)
+    print(" 🎯 请选择缺陷工程构建模式:")
+    print("  [1] 全局随机/原始次序链式梯度剥离 (默认目录: ./defect/)")
+    print("  [2] 空间群等效位点单点缺陷/掺杂阵列 (默认目录: ./defect/)")
+    print("  [3] 🚀 【不等价点位能量分级引导】有序梯度流水线 (生成 ./sym_/ 探查能量，并在 ./defect_/ 中分层扣取)")
+    print("=" * 95)
+    mode_sel = input(" 请输入模式序号 (1/2/3, 回车默认 1): ").strip() or "1"
 
-    if seq_del_choice == 'y':
-        unique_elements = sorted(list(set(atoms.get_chemical_symbols())))
-        print(f"当前超胞拓扑内包含的可用元素列表: {', '.join(unique_elements)}")
+    unique_elements = sorted(list(set(atoms.get_chemical_symbols())))
+
+    # -------------------------------------------------------------
+    # 模式 3: 不等价位点能量分级引导流水线
+    # -------------------------------------------------------------
+    if mode_sel == "3":
+        print(f"\n当前超胞包含的可用元素列表: {', '.join(unique_elements)}")
+        while True:
+            chosen_el = input("  -> 请输入准备实施能量分级剥离的目标元素: ").strip()
+            if chosen_el in unique_elements:
+                break
+            print(f"[-] 错误: 元素 '{chosen_el}' 不存在于当前结构中，请重新输入。")
+        _run_site_energy_guided_workflow(base_dir, atoms, chosen_el, user_inputs, parent_ldauu_vals, spin_choice)
+        return
+
+    # -------------------------------------------------------------
+    # 模式 1: 原有的随机/原始次序链式梯度剥离
+    # -------------------------------------------------------------
+    master_folder_name = args[0] if args and len(args) > 0 else "defect"
+    master_path = base_dir / master_folder_name
+    master_path.mkdir(exist_ok=True)
+
+    if mode_sel == "1":
+        print(f"\n当前超胞拓扑内包含的可用元素列表: {', '.join(unique_elements)}")
 
         while True:
             chosen_el = input("  -> 请输入准备实施剥离的目标元素化学符号: ").strip()
@@ -215,9 +463,9 @@ def run_defect_workflow(args=None):
             print(f"  [√] 子环境装配就绪: ./{master_folder_name}/{folder_name_seq}/ (扣除 {k:2d} 个, 剩余 {rem_atoms:2d} 个)")
 
         if auto_submit:
-            print("\n" + "-" * 90)
+            print("\n" + "-" * 95)
             print("  🚀 正在按扣取原子数由少到多的次序，向 Slurm 调度器流水线派发任务...")
-            print("-" * 90)
+            print("-" * 95)
             for f_name, c_dir, k_val in generated_dirs:
                 slurm_script = c_dir / "vasp_slurm.sh"
                 if slurm_script.exists():
@@ -228,25 +476,25 @@ def run_defect_workflow(args=None):
                         print(f"      [+] 梯度 [扣除 {k_val:2d} 个] ({f_name:<16s}) -> 提交成功！Job ID: {jid}")
                     else:
                         print(f"      [-] 梯度 [扣除 {k_val:2d} 个] ({f_name:<16s}) -> 提交失败: {res.stderr.strip()}")
-                else:
-                    print(f"      [-] 梯度 [扣除 {k_val:2d} 个] 未检测到 vasp_slurm.sh，跳过自动派发。")
 
-        print("\n" + "=" * 90)
+        print("\n" + "=" * 95)
         print(f"[√] 🎉 链式梯度缺陷工程全面铺设完成！全量数据存留至: ./{master_folder_name}/")
-        print("=" * 90 + "\n")
+        print("=" * 95 + "\n")
         return
 
-    # 空间群等效位点单点缺陷分支
+    # -------------------------------------------------------------
+    # 模式 2: 空间群等效位点单点缺陷/掺杂阵列
+    # -------------------------------------------------------------
     symprec_input = input("[?] 请输入空间群几何寻址容忍度偏差 symprec (回车默认 0.01): ").strip()
     symprec_val = float(symprec_input) if symprec_input else 0.01
     print(f"[*] 正在以精度 【{symprec_val}】 激活 spglib 对称性群反演...")
-    print("-" * 90)
+    print("-" * 95)
 
     cell_data = (atoms.get_cell(), atoms.get_scaled_positions(), atoms.get_atomic_numbers())
     sym_dataset = spglib.get_symmetry_dataset(cell_data, symprec=symprec_val)
 
     if sym_dataset is None:
-        print("[-] 对称性缺陷: Spglib 晶体群矩阵反演变换失败，晶格学寻址流被迫熔断。")
+        print("[-] 对称性缺陷: Spglib 晶体群矩阵反演变换失败，流程中止。")
         return
 
     spacegroup_str = sym_dataset.international
@@ -274,7 +522,7 @@ def run_defect_workflow(args=None):
         elem_idx_map[idx] = elem
         print(f" [{idx}] 元素化学符号: {elem:2s} -> 当前超胞内共包含 {len(site_matrix[elem]):d} 个不等效晶格占位:")
         for site_num, s_data in enumerate(site_matrix[elem], 1):
-            print(f"      📍 位点 Site {site_num}: 轴向代表原子全局编号 #{s_data['rep_idx'] + 1:<3d} | 该对称点位多重度: {s_data['mult']}")
+            print(f"      📍 位点 Site {site_num}: 代表原子全局编号 #{s_data['rep_idx'] + 1:<3d} | 该对称点位多重度: {s_data['mult']}")
     print("-" * 50)
 
     chosen_input = input("\n[?] 请选择准备施加缺陷的目标元素序号或名称 (支持多选，用空格分隔，如 1 2 或 Na): ").strip()
@@ -338,6 +586,6 @@ def run_defect_workflow(args=None):
                         jid = m.group(1) if m else res.stdout.strip()
                         print(f"      🚀 已自动提交作业 -> Job ID: {jid}")
 
-    print("\n" + "=" * 90)
+    print("\n" + "=" * 95)
     print(f"[√] 🎉 空间群点阵高通量缺陷矩阵分发大获成功！全量环境均妥善保留至 ./{master_folder_name}/ 目录下。")
-    print("=" * 90 + "\n")
+    print("=" * 95 + "\n")

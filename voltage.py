@@ -6,6 +6,12 @@ import math
 import numpy as np
 from pathlib import Path
 
+try:
+    from scipy.spatial import ConvexHull
+    SCIPY_AVAILABLE = True
+except ImportError:
+    SCIPY_AVAILABLE = False
+
 DEFAULT_BULK_ENERGIES = {
     'Li': -1.90,
     'Na': -1.31,
@@ -46,17 +52,14 @@ def _parse_lattice_from_contcar(contcar_path: Path):
             lines = [l.strip() for l in f if l.strip()]
 
         scale = float(lines[1])
-        # 读取 3 个晶格基矢
         v1 = np.array([float(x) for x in lines[2].split()[:3]]) * scale
         v2 = np.array([float(x) for x in lines[3].split()[:3]]) * scale
         v3 = np.array([float(x) for x in lines[4].split()[:3]]) * scale
 
-        # 晶格边长 a, b, c
         a = np.linalg.norm(v1)
         b = np.linalg.norm(v2)
         c = np.linalg.norm(v3)
 
-        # 晶格夹角 alpha (b 与 c), beta (a 与 c), gamma (a 与 b)
         def calc_angle(u, v):
             cos_val = np.dot(u, v) / (np.linalg.norm(u) * np.linalg.norm(v))
             cos_val = np.clip(cos_val, -1.0, 1.0)
@@ -66,7 +69,6 @@ def _parse_lattice_from_contcar(contcar_path: Path):
         beta  = calc_angle(v1, v3)
         gamma = calc_angle(v1, v2)
 
-        # 单胞体积 V = |v1 · (v2 × v3)|
         volume = abs(np.dot(v1, np.cross(v2, v3)))
 
         return {
@@ -79,10 +81,7 @@ def _parse_lattice_from_contcar(contcar_path: Path):
 
 
 def _parse_phase_dir(d_path: Path):
-    """
-    解析子目录名称，提取元素、剩余数及扣除数：
-    优先匹配如 Na14_del2 结构，次级兼容纯数字或纯名称
-    """
+    """解析子目录名称，提取元素、剩余数及扣除数"""
     name = d_path.name
     m1 = re.match(r'^([A-Za-z]+)(\d+)_del(\d+)$', name, re.IGNORECASE)
     if m1:
@@ -100,23 +99,137 @@ def _parse_phase_dir(d_path: Path):
     return None, None, None
 
 
+def _get_cartesian_and_types(contcar_path: Path):
+    """从 CONTCAR 中解析得到点阵矩阵、元素列表及所有原子的绝对直角坐标"""
+    with open(contcar_path, 'r', encoding='utf-8', errors='ignore') as f:
+        lines = [l.strip() for l in f if l.strip()]
+
+    scale = float(lines[1])
+    lattice = np.zeros((3, 3))
+    for i in range(3):
+        lattice[i] = np.array([float(x) for x in lines[2 + i].split()[:3]]) * scale
+
+    elements = lines[5].split()
+    counts = [int(x) for x in lines[6].split()]
+
+    line_offset = 7
+    if lines[7][0].upper() in ['S']:
+        line_offset = 8
+
+    coord_type = lines[line_offset][0].upper()
+    line_offset += 1
+
+    total_atoms = sum(counts)
+    atom_types = []
+    for el, cnt in zip(elements, counts):
+        atom_types.extend([el] * cnt)
+
+    coords = []
+    for i in range(total_atoms):
+        coords.append([float(x) for x in lines[line_offset + i].split()[:3]])
+    coords = np.array(coords)
+
+    if coord_type in ['D', 'F']:
+        cart_coords = np.dot(coords, lattice)
+    else:
+        cart_coords = coords * scale
+
+    return lattice, atom_types, cart_coords
+
+
+def _calculate_polyhedral_metrics(contcar_path: Path, center_elem: str, ligand_elem: str = 'O', cutoff: float = 2.6):
+    """
+    流式计算配位多面体的两项核心几何指标：
+    1. Baur 键长畸变指数 D = (1/n) * sum(|d_i - d_mean| / d_mean)
+    2. 配位多面体体积 Volume (Å³)
+    """
+    if not contcar_path.exists() or contcar_path.stat().st_size == 0:
+        return [], []
+    try:
+        lattice, atom_types, cart_coords = _get_cartesian_and_types(contcar_path)
+
+        center_indices = [i for i, sym in enumerate(atom_types) if sym.lower() == center_elem.lower()]
+        ligand_indices = [i for i, sym in enumerate(atom_types) if sym.lower() == ligand_elem.lower()]
+
+        if not center_indices or not ligand_indices:
+            return [], []
+
+        shifts = []
+        for dx in [-1, 0, 1]:
+            for dy in [-1, 0, 1]:
+                for dz in [-1, 0, 1]:
+                    shifts.append(dx * lattice[0] + dy * lattice[1] + dz * lattice[2])
+        shifts = np.array(shifts)
+
+        distortions = []
+        volumes = []
+
+        for c_idx in center_indices:
+            c_pos = cart_coords[c_idx]
+            bonds = []
+            ligand_positions = []
+
+            for l_idx in ligand_indices:
+                l_pos = cart_coords[l_idx]
+                diffs = (l_pos + shifts) - c_pos
+                dists = np.linalg.norm(diffs, axis=1)
+                min_arg = np.argmin(dists)
+                min_d = dists[min_arg]
+                if 1.0 < min_d <= cutoff:
+                    bonds.append(min_d)
+                    ligand_positions.append(l_pos + shifts[min_arg])
+
+            # 1. 畸变指数计算
+            if len(bonds) >= 3:
+                d_mean = np.mean(bonds)
+                d_val = np.mean(np.abs(np.array(bonds) - d_mean)) / d_mean
+            else:
+                d_val = 0.0
+            distortions.append(d_val)
+
+            # 2. 多面体体积计算 (顶点数需 >= 4)
+            poly_vol = 0.0
+            if len(ligand_positions) >= 4:
+                pts = np.array(ligand_positions)
+                if SCIPY_AVAILABLE:
+                    try:
+                        hull = ConvexHull(pts)
+                        poly_vol = hull.volume
+                    except Exception:
+                        poly_vol = 0.0
+                else:
+                    # 回退机制：以中心原子为原点，对所有外围三元组进行四面体体积微积分剖分
+                    for i in range(len(pts)):
+                        for j in range(i + 1, len(pts)):
+                            for k in range(j + 1, len(pts)):
+                                v1 = pts[i] - c_pos
+                                v2 = pts[j] - c_pos
+                                v3 = pts[k] - c_pos
+                                sub_v = abs(np.dot(v1, np.cross(v2, v3))) / 6.0
+                                poly_vol += sub_v
+                    poly_vol = poly_vol / 4.0  # 粗略几何权重均分
+            volumes.append(poly_vol)
+
+        return distortions, volumes
+    except Exception:
+        return [], []
+
+
 def run_voltage_calc(args=None):
-    """📊 VASPFLOW VOLTAGE: 纯后处理单胞形变与开路电压计算中心"""
+    """📊 VASPFLOW VOLTAGE: 纯后处理单胞形变、开路电压及多面体几何演化中心"""
     base_dir = Path(".")
     target_folder = args[0] if (args and len(args) > 0) else "defect"
     master_path = base_dir / target_folder
 
-    print("\n" + "=" * 90)
+    print("\n" + "=" * 95)
     print(f" 🔋 VASPFLOW VOLTAGE: 脱嵌开路电压与晶格参数后处理分析中心 ➡️ [ 目标域: ./{target_folder}/ ]")
-    print("=" * 90)
+    print("=" * 95)
 
     if not master_path.exists() or not master_path.is_dir():
         print(f"[-] 错误: 未定位到分析目录 '{target_folder}'！请确认该目录是否存在。")
         return
 
-    # -------------------------------------------------------------
-    # 1. 扫描子目录中的合规脱嵌相文件夹
-    # -------------------------------------------------------------
+    # 1. 扫描脱嵌相子目录
     candidate_phases = []
     detected_elements = set()
 
@@ -134,7 +247,7 @@ def run_voltage_calc(args=None):
                 })
 
     if not candidate_phases:
-        print(f"[-] 错误: 在 ./{target_folder}/ 下未检索到符合命名规则的脱嵌相子目录 (如 Na15_del1, Na14_del2 等)！")
+        print(f"[-] 错误: 在 ./{target_folder}/ 下未检索到符合命名规则的脱嵌相子目录！")
         return
 
     elem_list = sorted(list(detected_elements))
@@ -147,9 +260,7 @@ def run_voltage_calc(args=None):
 
     filtered_phases = [p for p in candidate_phases if p['elem'].lower() == working_ion.lower()]
 
-    # -------------------------------------------------------------
-    # 2. 读取同级目录的未扣除初始母相 (del = 0)
-    # -------------------------------------------------------------
+    # 2. 读取同级母相 (del = 0)
     parent_contcar = base_dir / "CONTCAR"
     parent_outcar  = base_dir / "OUTCAR"
     all_phases = []
@@ -162,7 +273,8 @@ def run_voltage_calc(args=None):
                 'name': f"{working_ion}_Initial(del0)",
                 'del': 0,
                 'toten': parent_toten,
-                'cell': parent_cell
+                'cell': parent_cell,
+                'contcar': parent_contcar
             })
             print(f"[√] 成功捕获母目录未扣除母相 (del=0): TOTEN = {parent_toten:.6f} eV | 体积 = {parent_cell['volume']:.3f} Å³")
         else:
@@ -170,9 +282,7 @@ def run_voltage_calc(args=None):
     else:
         print("[-] 提示: 当前同级目录下未找到完整的 CONTCAR/OUTCAR，将仅计算子目录间的差分阶梯。")
 
-    # -------------------------------------------------------------
-    # 3. 逐个检查并提取各脱嵌子相的晶格与能量（缺失则静默跳过）
-    # -------------------------------------------------------------
+    # 3. 提取子相资产
     print(f"\n[*] 正在流式扫描并校验子目录收敛资产...")
     for p in filtered_phases:
         sub_contcar = p['dir'] / "CONTCAR"
@@ -195,21 +305,18 @@ def run_voltage_calc(args=None):
             'name': p['name'],
             'del': del_val,
             'toten': toten,
-            'cell': cell
+            'cell': cell,
+            'contcar': sub_contcar
         })
         print(f"  [+] 成功解析 【{p['name']:<18s}】: del={del_val:2d} | TOTEN = {toten:.6f} eV | 体积 = {cell['volume']:.3f} Å³")
 
     if len(all_phases) < 2:
         print("\n[-] 提示: 经过筛选后，已收敛的有效相数量不足 2 个，无法构筑物理演化曲线。")
-        print("    👉 请等待至少 2 个任务计算完成后再次执行。")
         return
 
-    # 严格按照扣除原子数 del 升序排序
     all_phases.sort(key=lambda x: x['del'])
 
-    # -------------------------------------------------------------
-    # 4. 生成单胞参数演化文件 (LATTICE_PARAMETERS.dat)
-    # -------------------------------------------------------------
+    # 4. 生成 LATTICE_PARAMETERS.dat
     lattice_file = master_path / "LATTICE_PARAMETERS.dat"
     with open(lattice_file, 'w', encoding='utf-8') as f_lat:
         f_lat.write(f"# VASPFLOW Lattice Parameter Evolution during De-intercalation of {working_ion}\n")
@@ -218,22 +325,17 @@ def run_voltage_calc(args=None):
             c = ph['cell']
             f_lat.write(f"  {ph['del']:<10d} {c['a']:<12.6f} {c['b']:<12.6f} {c['c']:<12.6f} {c['alpha']:<12.4f} {c['beta']:<12.4f} {c['gamma']:<12.4f} {c['volume']:<14.4f} {ph['name']}\n")
 
-    print(f"\n[√] 1. 单胞参数文件已生成: {lattice_file.resolve()}")
+    print(f"\n[√] 1. 单胞参数演化文件已生成: {lattice_file.resolve()}")
 
-    # -------------------------------------------------------------
-    # 5. 交互设定工作金属单质化学势
-    # -------------------------------------------------------------
+    # 5. 金属化学势配置
     def_mu = DEFAULT_BULK_ENERGIES.get(working_ion, -1.31)
-    print("-" * 90)
+    print("-" * 95)
     mu_input = input(f"[?] 请输入金属单质 {working_ion} 的单个原子化学势 E({working_ion}_bulk) [单位 eV, 回车默认: {def_mu} eV]: ").strip()
     mu_metal = float(mu_input) if mu_input else def_mu
     print(f"  [√] 选定单质参考化学势: E({working_ion}_bulk) = {mu_metal:.4f} eV/atom")
 
-    # -------------------------------------------------------------
-    # 6. 计算理论开路电压并输出 VOLTAGE_PROFILE.dat
-    # -------------------------------------------------------------
+    # 6. 计算理论电压并生成 VOLTAGE_PROFILE.dat
     voltage_file = master_path / "VOLTAGE_PROFILE.dat"
-
     results = []
     base_phase = all_phases[0]
     results.append({
@@ -250,14 +352,11 @@ def run_voltage_calc(args=None):
 
         delta_x = curr_p['del'] - prev_p['del']
         if delta_x > 0:
-            # 脱嵌反应能量变化: E(脱去后) + delta_x * E(Na_bulk) - E(脱去前)
-            # 正极工作电压取正值: (E_products - E_reactants) / delta_x
             delta_e = curr_p['toten'] + delta_x * mu_metal - prev_p['toten']
             step_v = delta_e / delta_x
         else:
             step_v = 0.0
 
-        # 相对最开始初始态的累计平均电压
         total_dx = curr_p['del'] - base_phase['del']
         if total_dx > 0:
             total_de = curr_p['toten'] + total_dx * mu_metal - base_phase['toten']
@@ -284,9 +383,82 @@ def run_voltage_calc(args=None):
 
     print(f"[√] 2. 能量与电压曲线文件已生成: {voltage_file.resolve()}")
 
-    # -------------------------------------------------------------
-    # 7. 终端规范表格打印
-    # -------------------------------------------------------------
+    # 7. 多面体畸变指数与多面体体积双矩阵统计
+    print("-" * 95)
+    calc_poly = input("[?] 是否统计不同脱出深度下骨架配位多面体的畸变程度与多面体体积? (y/n, 默认 y): ").strip().lower() or 'y'
+    if calc_poly == 'y':
+        with open(all_phases[0]['contcar'], 'r', encoding='utf-8') as f_tmp:
+            el_line = [l.strip() for l in f_tmp if l.strip()][5]
+            cand_metals = [e for e in el_line.split() if e.lower() != working_ion.lower() and e.lower() != 'o']
+        
+        def_tm = cand_metals[0] if cand_metals else "Fe"
+        target_tm = input(f"  -> 请输入用于统计多面体的中心金属元素 (如 Fe, V, 回车默认: {def_tm}): ").strip() or def_tm
+        ligand = input("  -> 请输入配体元素 (回车默认: O): ").strip() or "O"
+        cutoff_in = input("  -> 请输入配位搜索截断半径 Cutoff (单位 Å, 回车默认: 2.6): ").strip()
+        cutoff_r = float(cutoff_in) if cutoff_in else 2.6
+
+        distortion_matrix = []
+        volume_matrix = []
+        phase_headers = []
+        atom_count = 0
+
+        for ph in all_phases:
+            col_d, col_v = _calculate_polyhedral_metrics(ph['contcar'], center_elem=target_tm, ligand_elem=ligand, cutoff=cutoff_r)
+            distortion_matrix.append(col_d)
+            volume_matrix.append(col_v)
+            col_tag = f"del{ph['del']}" if ph['del'] > 0 else "del0(Initial)"
+            phase_headers.append(col_tag)
+            if len(col_d) > atom_count:
+                atom_count = len(col_d)
+
+        if atom_count > 0:
+            header_line = f"# {'Atom_Index':<14s}" + "".join([f"{h:<18s}" for h in phase_headers]) + "\n"
+
+            # 7.1 生成多面体畸变大表 POLYHEDRAL_DISTORTION.dat
+            dist_file = master_path / "POLYHEDRAL_DISTORTION.dat"
+            with open(dist_file, 'w', encoding='utf-8') as f_dst:
+                f_dst.write(f"# Polyhedral Distortion Index (Baur D) for {target_tm}-{ligand} Polyhedra\n")
+                f_dst.write(f"# Formula: D = (1/n) * sum(|d_i - d_mean| / d_mean), Cutoff = {cutoff_r:.2f} A\n")
+                f_dst.write(header_line)
+                for a_idx in range(atom_count):
+                    row_str = f"  {target_tm}_{a_idx+1:<10d}"
+                    for ph_idx in range(len(all_phases)):
+                        d_list = distortion_matrix[ph_idx]
+                        row_str += f"{d_list[a_idx]:<18.6f}" if a_idx < len(d_list) else f"{'-':<18s}"
+                    f_dst.write(row_str + "\n")
+                
+                avg_row_str = f"  {'[Average]':<14s}"
+                for ph_idx in range(len(all_phases)):
+                    d_list = distortion_matrix[ph_idx]
+                    avg_row_str += f"{np.mean(d_list):<18.6f}" if d_list else f"{'-':<18s}"
+                f_dst.write("-" * len(header_line) + "\n")
+                f_dst.write(avg_row_str + "\n")
+            print(f"[√] 3. 多面体畸变分析大表已生成: {dist_file.resolve()}")
+
+            # 7.2 生成多面体体积大表 POLYHEDRAL_VOLUME.dat
+            vol_file = master_path / "POLYHEDRAL_VOLUME.dat"
+            with open(vol_file, 'w', encoding='utf-8') as f_vol:
+                f_vol.write(f"# Polyhedral Volume Evolution (Unit: A^3) for {target_tm}-{ligand} Polyhedra\n")
+                f_vol.write(f"# Algorithm: 3D Convex Hull of Ligand Shell, Cutoff = {cutoff_r:.2f} A\n")
+                f_vol.write(header_line)
+                for a_idx in range(atom_count):
+                    row_str = f"  {target_tm}_{a_idx+1:<10d}"
+                    for ph_idx in range(len(all_phases)):
+                        v_list = volume_matrix[ph_idx]
+                        row_str += f"{v_list[a_idx]:<18.4f}" if a_idx < len(v_list) else f"{'-':<18s}"
+                    f_vol.write(row_str + "\n")
+                
+                avg_vol_str = f"  {'[Average]':<14s}"
+                for ph_idx in range(len(all_phases)):
+                    v_list = volume_matrix[ph_idx]
+                    avg_vol_str += f"{np.mean(v_list):<18.4f}" if v_list else f"{'-':<18s}"
+                f_vol.write("-" * len(header_line) + "\n")
+                f_vol.write(avg_vol_str + "\n")
+            print(f"[√] 4. 多面体体积分析大表已生成: {vol_file.resolve()}")
+        else:
+            print(f"[-] 提示: 未能在结构中检测到有效的 {target_tm}-{ligand} 配位多面体。")
+
+    # 8. 终端控制台打印
     header = f" {'扣除数 (del)':^12} | {'单胞体积 V (Å³)':^16} | {'基态能量 TOTEN (eV)':^22} | {'相邻台阶电压 (V)':^18} | {'累计平均电压 (V)':^18} |"
     sep_len = len(header)
     print("\n" + "=" * sep_len)

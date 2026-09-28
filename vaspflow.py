@@ -11,6 +11,7 @@ try:
     import voltage
     import aimd
     import freq
+    import slurm_gen  # 与 vaspflow.py 同级引用
 except ImportError as e:
     print(f"[-] VASPFLOW 核心初始化失败: 缺失必要的子模块变体 ({e})")
     print("    👉 请检查 ~/vasp/vaspflow/ 路径下的脚本是否完整。")
@@ -30,6 +31,11 @@ def main():
     # =====================================================================
     if cmd in ['help', '-h', '--help']:
         help.show_help()
+
+    # --- SLURM_GEN 模块 - 集群硬件透视与 Slurm 提交脚本智能生成 ---
+    elif cmd in ['cpu', 'sol', 'gpu', 'vtst', 'w90', 'script']:
+        target_type = args[0].lower() if cmd == 'script' and len(args) > 0 else cmd
+        slurm_gen.generate_slurm_script(target_type)
 
     # --- OPT 结构优化与表面弛豫 ---
     elif cmd in ['cell', 'i']:
