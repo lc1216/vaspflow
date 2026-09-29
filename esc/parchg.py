@@ -5,8 +5,13 @@ import re
 import time
 import shutil
 import subprocess
+import numpy as np
 from pathlib import Path
 from core import get_fft_grid_from_outcar, smart_modify_incar
+
+# =========================================================================
+# 1. 公共基础与参数读取函数 (保持完全不变)
+# =========================================================================
 
 def get_inherited_algo():
     """继承当前工作目录下 INCAR 中的 ALGO 设置"""
@@ -45,7 +50,7 @@ def get_sigma_from_incar(incar_path="INCAR"):
     return sigma
 
 def parse_parchg_bands(st, bt):
-    """解析 EIGENVAL 文件，计算并提取单轨道（VBM/CBM）的积分能量上下界"""
+    """解析 EIGENVAL 文件，计算并提取单轨道（VBM/CBM）的积分能量上下界 (传统 parchg 专属)"""
     if not Path("EIGENVAL").exists():
         return None
     with open("EIGENVAL", 'r', encoding='utf-8', errors='ignore') as f:
@@ -77,91 +82,157 @@ def parse_parchg_bands(st, bt):
     ue = ab[idx + 1]['e'] if idx < len(ab) - 1 else te + 0.1
     return {'bounds': ((te + le) / 2, (te + ue) / 2)}
 
-def scan_forbidden_bands_joint(e_min, e_max, sigma_threshold=0.05, use_sigma=True):
-    """
-    严谨物理判据：在给定能量窗内搜索【自旋向上与自旋向下共同存在】的真禁带。
-    只有某一区间内两种自旋通道的能级间隔均 > SIGMA 时，才判定为全局禁带。
-    每个禁带输出 4 个电子态（上下禁带边缘 x 上下自旋）。
-    """
+# =========================================================================
+# 2. 重构版 F-BAND 禁带搜索引擎 (支持多带隙识别、半金属与共同真禁带)
+# =========================================================================
+
+def _parse_eigenval_structure():
+    """解析 EIGENVAL，返回所有能带信息、自旋状态以及各通道有序数组"""
     if not Path("EIGENVAL").exists():
-        print("[-] 错误: 未检测到 EIGENVAL 本征值文件！")
-        return []
+        return False, [], []
 
     with open("EIGENVAL", 'r', encoding='utf-8', errors='ignore') as f:
-        lines = f.readlines()
+        lines = [l.strip() for l in f if l.strip()]
 
-    nb = int(lines[5].split()[2])
+    header_parts = lines[0].split()
+    is_spin = (int(header_parts[-1]) == 2)
+    total_bands = int(lines[5].split()[2])
+
     up_bands = []
     dn_bands = []
-    is_spin = False
 
-    for i in range(nb):
-        d = lines[8 + i].split()
-        band_idx = i + 1
-        e_up = float(d[1])
-        o_up = float(d[3])
-        up_bands.append({'idx': band_idx, 'e': e_up, 'occ': o_up, 's': 'u'})
-        if len(d) > 4:
-            is_spin = True
-            e_dn = float(d[2])
-            o_dn = float(d[4])
-            dn_bands.append({'idx': band_idx, 'e': e_dn, 'occ': o_dn, 's': 'd'})
+    # 取第 1 个 K 点（常规 Γ 点或高对称参考点）
+    start_line = 7
+    for i in range(total_bands):
+        parts = lines[start_line + i].split()
+        b_idx = int(parts[0])
+        e_up = float(parts[1])
+        occ_up = float(parts[3])
+        up_bands.append({'idx': b_idx, 'e': e_up, 'occ': occ_up, 'spin': 'u'})
+
+        if is_spin and len(parts) >= 5:
+            e_dn = float(parts[2])
+            occ_dn = float(parts[4])
+            dn_bands.append({'idx': b_idx, 'e': e_dn, 'occ': occ_dn, 'spin': 'd'})
+
+    return is_spin, up_bands, dn_bands
+
+
+def scan_forbidden_bands_joint(e_min, e_max, sigma_threshold=0.05, use_sigma=True):
+    """
+    重构版核心物理算法：
+    1. 扫描各个自旋通道相邻能级的能量跃迁（可识别芯级/深层断层与费米面主能隙）；
+    2. 计算自旋向上与自旋向下的共同真禁带，严格核验在交集区间内没有任何其他能带穿越；
+    3. 若属于半金属（Half-Metal），给出独立通道能隙作为候选备选；
+    4. 输出对应的 4 通道边缘态与 EINT 积分区间。
+    """
+    is_spin, up_bands, dn_bands = _parse_eigenval_structure()
+    if not up_bands:
+        print("[-] 错误: 未检测到有效的 EIGENVAL 能级数据！")
+        return []
 
     threshold = sigma_threshold if use_sigma else 1e-4
 
-    def get_channel_intervals(band_list):
-        """提取单个通道所有相邻能级间距大于阈值的开区间 [low_e, high_e]"""
-        intervals = []
+    def _calc_bounds(target_b, all_b):
+        """计算单个特定物理能态的积分能窗 EINT [min, max]"""
+        t_idx = target_b['idx'] - 1
+        te = target_b['e']
+        le = all_b[t_idx - 1]['e'] if t_idx > 0 else te - 0.1
+        ue = all_b[t_idx + 1]['e'] if t_idx < len(all_b) - 1 else te + 0.1
+        return ((te + le) / 2.0, (te + ue) / 2.0)
+
+    def _get_channel_gaps(band_list):
+        gaps = []
         for i in range(len(band_list) - 1):
             b_l = band_list[i]
             b_h = band_list[i + 1]
             gap_size = b_h['e'] - b_l['e']
             if gap_size > threshold:
-                intervals.append({
+                is_fund = (b_l['occ'] > 0.8) and (b_h['occ'] < 0.2)
+                gaps.append({
                     'low': b_l['e'],
                     'high': b_h['e'],
                     'b_low': b_l,
                     'b_high': b_h,
-                    'size': gap_size
+                    'size': gap_size,
+                    'is_fundamental': is_fund
                 })
-        return intervals
+        return gaps
 
-    up_intervals = get_channel_intervals(up_bands)
-    dn_intervals = get_channel_intervals(dn_bands) if is_spin else up_intervals
+    up_gaps = _get_channel_gaps(up_bands)
+    dn_gaps = _get_channel_gaps(dn_bands) if is_spin else up_gaps
 
-    # 计算自旋向上与自旋向下禁带区间的“严格重叠交集” (Joint Gap)
     joint_gaps = []
-    for u in up_intervals:
-        for d in dn_intervals:
-            # 求交集区间 [inter_low, inter_high]
+
+    # 1. 尝试搜索全自旋共同真禁带
+    for u in up_gaps:
+        for d in dn_gaps:
             inter_low = max(u['low'], d['low'])
             inter_high = min(u['high'], d['high'])
             inter_size = inter_high - inter_low
 
-            # 两个通道在该区间内均无态，且交集宽度依然大于阈值，且与用户设定能量窗存在重合
             if inter_size > threshold:
                 if not (inter_high < e_min or inter_low > e_max):
-                    joint_gaps.append({
-                        'gap_low': inter_low,
-                        'gap_high': inter_high,
-                        'gap_size': inter_size,
-                        'center': (inter_low + inter_high) / 2.0,
-                        'u_low': u['b_low'],
-                        'u_high': u['b_high'],
-                        'd_low': d['b_low'],
-                        'd_high': d['b_high']
-                    })
+                    # 严谨交叉检验：确认两通道在该重叠能量窗口内均无态
+                    has_crossing = False
+                    for b in up_bands:
+                        if inter_low < b['e'] < inter_high:
+                            has_crossing = True
+                            break
+                    if not has_crossing and is_spin:
+                        for b in dn_bands:
+                            if inter_low < b['e'] < inter_high:
+                                has_crossing = True
+                                break
 
-    # 按中心能量排序
+                    if not has_crossing:
+                        joint_gaps.append({
+                            'gap_low': inter_low,
+                            'gap_high': inter_high,
+                            'gap_size': inter_size,
+                            'center': (inter_low + inter_high) / 2.0,
+                            'u_low': u['b_low'], 'u_high': u['b_high'],
+                            'd_low': d['b_low'], 'd_high': d['b_high'],
+                            'is_fundamental': u['is_fundamental'] and d['is_fundamental'],
+                            'type': 'Common_Real_Gap'
+                        })
+
+    # 2. 半金属容错策略：如果双自旋未发现共同真禁带，但在能窗内存在单通道显著能隙
+    if not joint_gaps and is_spin:
+        print("  💡 [半金属/单通道能隙侦测] 未检测到全自旋共同真空禁带，正在提取单通道独立能隙...")
+        # 优先提取 Spin-Down 能隙
+        for d in dn_gaps:
+            if not (d['high'] < e_min or d['low'] > e_max):
+                # 寻找在对应能量处最接近该能级的 Spin-Up 能带作为配对参考
+                u_l = min(up_bands, key=lambda x: abs(x['e'] - d['low']))
+                u_h = min(up_bands, key=lambda x: abs(x['e'] - d['high']))
+                joint_gaps.append({
+                    'gap_low': d['low'],
+                    'gap_high': d['high'],
+                    'gap_size': d['size'],
+                    'center': (d['low'] + d['high']) / 2.0,
+                    'u_low': u_l, 'u_high': u_h,
+                    'd_low': d['b_low'], 'd_high': d['b_high'],
+                    'is_fundamental': d['is_fundamental'],
+                    'type': 'SpinDown_Channel_Gap'
+                })
+        # 其次提取 Spin-Up 能隙
+        for u in up_gaps:
+            if not (u['high'] < e_min or u['low'] > e_max):
+                d_l = min(dn_bands, key=lambda x: abs(x['e'] - u['low']))
+                d_h = min(dn_bands, key=lambda x: abs(x['e'] - u['high']))
+                joint_gaps.append({
+                    'gap_low': u['low'],
+                    'gap_high': u['high'],
+                    'gap_size': u['size'],
+                    'center': (u['low'] + u['high']) / 2.0,
+                    'u_low': u['b_low'], 'u_high': u['b_high'],
+                    'd_low': d_l, 'd_high': d_h,
+                    'is_fundamental': u['is_fundamental'],
+                    'type': 'SpinUp_Channel_Gap'
+                })
+
     joint_gaps.sort(key=lambda x: x['center'])
-
-    def calc_bounds(b_target, all_bands):
-        """计算单个特定物理能态的积分能窗 EINT [min, max]"""
-        t_idx = b_target['idx'] - 1
-        te = b_target['e']
-        le = all_bands[t_idx - 1]['e'] if t_idx > 0 else te - 0.1
-        ue = all_bands[t_idx + 1]['e'] if t_idx < len(all_bands) - 1 else te + 0.1
-        return ((te + le) / 2.0, (te + ue) / 2.0)
 
     final_results = []
     for g_id, g in enumerate(joint_gaps, 1):
@@ -171,6 +242,8 @@ def scan_forbidden_bands_joint(e_min, e_max, sigma_threshold=0.05, use_sigma=Tru
             'gap_high': g['gap_high'],
             'gap_size': g['gap_size'],
             'center': g['center'],
+            'is_fundamental': g['is_fundamental'],
+            'type': g['type'],
             'states': []
         }
 
@@ -180,7 +253,7 @@ def scan_forbidden_bands_joint(e_min, e_max, sigma_threshold=0.05, use_sigma=Tru
             'spin': 'u', 'pos': 'lower',
             'band': g['u_low']['idx'],
             'e': g['u_low']['e'],
-            'bounds': calc_bounds(g['u_low'], up_bands)
+            'bounds': _calc_bounds(g['u_low'], up_bands)
         })
 
         # 2. 禁带下界 - 自旋向下 (Lower Edge, Spin-Dn)
@@ -189,7 +262,7 @@ def scan_forbidden_bands_joint(e_min, e_max, sigma_threshold=0.05, use_sigma=Tru
             'spin': 'd' if is_spin else 'u', 'pos': 'lower',
             'band': g['d_low']['idx'],
             'e': g['d_low']['e'],
-            'bounds': calc_bounds(g['d_low'], dn_bands if is_spin else up_bands)
+            'bounds': _calc_bounds(g['d_low'], dn_bands if is_spin else up_bands)
         })
 
         # 3. 禁带上界 - 自旋向上 (Upper Edge, Spin-Up)
@@ -198,7 +271,7 @@ def scan_forbidden_bands_joint(e_min, e_max, sigma_threshold=0.05, use_sigma=Tru
             'spin': 'u', 'pos': 'upper',
             'band': g['u_high']['idx'],
             'e': g['u_high']['e'],
-            'bounds': calc_bounds(g['u_high'], up_bands)
+            'bounds': _calc_bounds(g['u_high'], up_bands)
         })
 
         # 4. 禁带上界 - 自旋向下 (Upper Edge, Spin-Dn)
@@ -207,12 +280,16 @@ def scan_forbidden_bands_joint(e_min, e_max, sigma_threshold=0.05, use_sigma=Tru
             'spin': 'd' if is_spin else 'u', 'pos': 'upper',
             'band': g['d_high']['idx'],
             'e': g['d_high']['e'],
-            'bounds': calc_bounds(g['d_high'], dn_bands if is_spin else up_bands)
+            'bounds': _calc_bounds(g['d_high'], dn_bands if is_spin else up_bands)
         })
 
         final_results.append(gap_info)
 
     return final_results
+
+# =========================================================================
+# 3. 归档与后台守护监听 (pigz 多核并行加速)
+# =========================================================================
 
 def safe_fast_pack_parchg(master_dir, collected_files, tar_name="PARCHG_all_orbitals.tar.gz", log=None):
     """多核并行 (pigz) 或标准 tar 归档所有生成的 PARCHG 数据文件"""
@@ -220,11 +297,8 @@ def safe_fast_pack_parchg(master_dir, collected_files, tar_name="PARCHG_all_orbi
     filenames = [cf.name for cf in collected_files]
     total_size_mb = sum(cf.stat().st_size for cf in collected_files) / (1024 * 1024)
     msg = f"[*] 待归档数据总体积: {total_size_mb:.2f} MB\n"
-    if log:
-        log.write(msg)
-        log.flush()
-    else:
-        print(f"  {msg.strip()}")
+    if log: log.write(msg); log.flush()
+    else: print(f"  {msg.strip()}")
 
     has_pigz = shutil.which("pigz") is not None
     try:
@@ -311,12 +385,16 @@ def _daemon_parchg_listener(master_dir, target_names, job_records, log_file_path
         log.write(f"{'='*75}\n")
         log.flush()
 
+# =========================================================================
+# 4. F-BAND 全流程调度接口 (升级禁带展示与派发)
+# =========================================================================
+
 def run_fband_workflow(args):
-    """🚀 VASPFLOW F-BAND: 指定能量窗搜索双自旋共同禁带边，并批量派发 4 通道电子密度提取"""
+    """🚀 VASPFLOW F-BAND: 重构版指定能量窗搜索双自旋真禁带，并批量派发 4 通道电子密度提取"""
     target_dir = args[0] if len(args) > 0 else 'forbidden_band'
-    print("\n" + "=" * 90)
+    print("\n" + "=" * 95)
     print(f" 🧭 VASPFLOW MODE: F-BAND 全自旋禁带边扫描与电子态密度流水线 -> [ ./{target_dir}/ ]")
-    print("=" * 90)
+    print("=" * 95)
 
     base_dir = Path(".")
     master_dir = base_dir / target_dir
@@ -327,7 +405,7 @@ def run_fband_workflow(args):
     incar_sigma = get_sigma_from_incar("INCAR")
     print(f"\n[1/3] 连续性能级展宽判据 (Smearing) 配置:")
     print(f"      自洽 INCAR 侦测到 SIGMA = {incar_sigma:.4f} eV")
-    use_sig_in = input("  [?] 是否采用 SIGMA 作为两能级连续性判据? (两通道间隔均需 > SIGMA) [Y/n]: ").strip().lower()
+    use_sig_in = input("  [?] 是否采用 SIGMA 作为两能级连续性判据? (两通道能级跃变均需 > SIGMA) [Y/n]: ").strip().lower()
     use_sigma = use_sig_in not in ['n', 'no']
 
     if use_sigma:
@@ -339,36 +417,38 @@ def run_fband_workflow(args):
 
     # 2. 能量窗口交互
     print(f"\n[2/3] 指定拟搜索禁带的能量窗口 (eV):")
-    e_win_in = input("  [?] 请输入能量区间 E_min E_max (例如 '-5.0 2.0'): ").strip()
-    if not e_win_in:
-        print("[-] 错误: 必须指定能量窗口！")
-        return
-    parts = e_win_in.split()
-    e_min, e_max = float(parts[0]), float(parts[1])
+    e_win_in = input("  [?] 请输入能量区间 E_min E_max (例如 '-5.0 6.0', 回车默认全能区 '-50.0 20.0'): ").strip()
+    if e_win_in:
+        parts = e_win_in.split()
+        e_min, e_max = float(parts[0]), float(parts[1])
+    else:
+        e_min, e_max = -50.0, 20.0
+
     if e_min > e_max:
         e_min, e_max = e_max, e_min
 
-    # 3. 扫描共同真禁带
-    print(f"\n[*] 正在严格扫描双自旋通道在区间 [{e_min:.3f}, {e_max:.3f}] eV 内的共同禁带...")
+    # 3. 扫描并判定真禁带
+    print(f"\n[*] 正在以新物理内核严格扫描在区间 [{e_min:.3f}, {e_max:.3f}] eV 内的禁带结构...")
     gaps = scan_forbidden_bands_joint(e_min, e_max, sigma_threshold=sigma_val, use_sigma=use_sigma)
 
     if not gaps:
-        print(f"[-] 提示: 在区间 [{e_min}, {e_max}] eV 内未发现上下自旋同时满足间隔 > {sigma_val} eV 的真禁带。")
+        print(f"[-] 提示: 在区间 [{e_min}, {e_max}] eV 内未发现满足判据的禁带结构。")
         return
 
     # 输出清单表并核验对齐状态
     info_file = master_dir / "FORBIDDEN_BANDS_INFO.txt"
     all_target_states = []
     with open(info_file, 'w', encoding='utf-8') as f_info:
-        f_info.write(f"=== 能量区间 [{e_min}, {e_max}] eV 双自旋共同禁带及四通道边缘态解析表 ===\n")
+        f_info.write(f"=== 能量区间 [{e_min}, {e_max}] eV 双自旋禁带及四通道边缘态解析表 ===\n")
         f_info.write(f"判定阈值: {sigma_val} eV | 启用 SIGMA 判据: {use_sigma}\n\n")
 
         for g in gaps:
-            f_info.write(f"【共同禁带 #{g['id']}】 共同禁带范围: [{g['gap_low']:.4f}, {g['gap_high']:.4f}] eV | 带隙宽度: {g['gap_size']:.4f} eV\n")
-            print(f"\n  🎯 识别到【共同禁带 #{g['id']}】:")
-            print(f"      共同能量带隙区间 : [{g['gap_low']:.4f}, {g['gap_high']:.4f}] eV (带隙宽度: {g['gap_size']:.4f} eV)")
+            type_tag = "⭐ [全自旋共同真禁带]" if g['type'] == 'Common_Real_Gap' else f"[{g['type']}]"
+            fund_tag = "(基态主能隙)" if g['is_fundamental'] else "(子能带/芯级断层)"
+            f_info.write(f"【禁带 #{g['id']}】 范围: [{g['gap_low']:.4f}, {g['gap_high']:.4f}] eV | 带隙宽度: {g['gap_size']:.4f} eV {type_tag} {fund_tag}\n")
+            print(f"\n  🎯 识别到【禁带 #{g['id']}】: {type_tag} {fund_tag}")
+            print(f"      带隙能量区间 : [{g['gap_low']:.4f}, {g['gap_high']:.4f}] eV (带隙宽度: {g['gap_size']:.4f} eV)")
 
-            # 判断上下自旋在边缘是否对齐
             s_u_low = next(s for s in g['states'] if s['pos'] == 'lower' and s['spin'] == 'u')
             s_d_low = next(s for s in g['states'] if s['pos'] == 'lower' and s['spin'] == 'd')
             s_u_high = next(s for s in g['states'] if s['pos'] == 'upper' and s['spin'] == 'u')
@@ -387,7 +467,7 @@ def run_fband_workflow(args):
                 all_target_states.append(s)
             f_info.write("-" * 85 + "\n")
 
-    print(f"\n  [+] 禁带边缘能级详细对齐清单已导出至: {info_file.resolve()}")
+    print(f"\n  [+] 禁带边缘能级清单大表已生成: {info_file.resolve()}")
 
     # 4. 批量生成子目录并派发 Slurm 作业
     print(f"\n[3/3] 正在组装计算环境并向 Slurm 派发计算作业...")
@@ -474,6 +554,10 @@ def run_fband_workflow(args):
 
     _daemon_parchg_listener(master_dir, target_names, job_records, log_file_path, "PARCHG_forbidden_bands.tar.gz")
     sys.exit(0)
+
+# =========================================================================
+# 5. 传统 PARCHG 批处理与单轨处理函数 (完全保持原版逻辑)
+# =========================================================================
 
 def run_batch_parchg_workflow():
     """并发提交 6 个传统前线轨道 (t/u/d x vbm/cbm) 并注入后台守护监听"""
@@ -581,7 +665,7 @@ def run_batch_parchg_workflow():
     sys.exit(0)
 
 def run_single_parchg_workflow(args):
-    """构建单个指定轨道的 PARCHG 静态计算环境并提交 sbatch"""
+    """构建单个指定轨道的 PARCHG 静态计算环境并提交 sbatch (完全保持原版)"""
     spin_t = args[0].lower()
     band_t = args[1].lower()
     target_dir = args[2] if len(args) > 2 else f"parchg_{spin_t}_{band_t}"
