@@ -81,6 +81,40 @@ def _get_ineq_sites_for_element(atoms, target_el, symprec_val=0.01):
     return ineq_sites, dataset
 
 
+def _save_deletion_order_file(file_path: Path, chosen_el: str, ordered_indices: list, atoms, extra_tags=None):
+    """保存扣取原子次序文件"""
+    with open(file_path, 'w', encoding='utf-8') as f:
+        f.write(f"# VASPFLOW Atomic Deletion Order Sequence for [{chosen_el}]\n")
+        f.write(f"# Total atoms in sequence: {len(ordered_indices)}\n")
+        f.write(f"# {'Order':<8s} {'Atom_ID':<10s} {'Element':<8s} {'Frac_Coord_X':<14s} {'Frac_Coord_Y':<14s} {'Frac_Coord_Z':<14s} {'Site_Tag'}\n")
+        for order_idx, a_idx in enumerate(ordered_indices, 1):
+            coord = atoms.get_scaled_positions()[a_idx]
+            tag = extra_tags.get(a_idx, "-") if extra_tags else "-"
+            f.write(f"  {order_idx:<8d} {a_idx+1:<10d} {chosen_el:<8s} {coord[0]:<14.6f} {coord[1]:<14.6f} {coord[2]:<14.6f} {tag}\n")
+    print(f"\n[√] 📝 原子剥离次序清单已持久化保存至: {file_path.resolve()}")
+
+
+def _load_deletion_order_file(file_path: Path, chosen_el: str):
+    """从次序文件中读取全局原子索引"""
+    ordered_indices = []
+    if not file_path.exists():
+        return None
+    try:
+        with open(file_path, 'r', encoding='utf-8') as f:
+            for line in f:
+                clean = line.strip()
+                if not clean or clean.startswith("#"):
+                    continue
+                parts = clean.split()
+                if len(parts) >= 2 and parts[1].isdigit():
+                    # Atom_ID 为 1-based，转回 0-based
+                    ordered_indices.append(int(parts[1]) - 1)
+        return ordered_indices
+    except Exception as e:
+        print(f"[-] 读取次序文件异常: {e}")
+        return None
+
+
 def _run_site_energy_guided_workflow(base_dir, atoms, chosen_el, user_inputs, parent_ldauu_vals, spin_choice):
     """按不等价点位能量分级引导的梯度分层剥离全流程"""
     sym_dir = base_dir / f"sym_{chosen_el}"
@@ -110,81 +144,116 @@ def _run_site_energy_guided_workflow(base_dir, atoms, chosen_el, user_inputs, pa
         info = ineq_sites[eq_id]
         print(f"     📍 位点 [Site {site_idx}]: 代表原子全局 ID #{info['rep_idx']+1:<3d} | 等价原子数={len(info['all_indices']):<2d} | Wyckoff={info['wyckoff']:<2s} | 点群={info['site_sym']}")
 
-    # -------------------------------------------------------------
-    # 步骤 1: 检查或创建 sym_ 单空位计算
-    # -------------------------------------------------------------
-    sym_dir.mkdir(parents=True, exist_ok=True)
-    all_sites_calculated = True
-    site_energies = {}
+    # 检查是否已存在次序文件
+    order_file = defect_dir / f"DELETION_ORDER_{chosen_el}.txt"
+    use_existing_order = False
+    hierarchical_del_queue = []
 
-    for site_idx, eq_id in enumerate(ordered_site_keys, 1):
-        info = ineq_sites[eq_id]
-        sub_name = f"{chosen_el}{site_idx}_vac"
-        sub_path = sym_dir / sub_name
-        
-        # 检查是否已收敛计算完成
-        outcar_file = sub_path / "OUTCAR"
-        toten = _extract_toten(outcar_file)
-        if toten is not None:
-            site_energies[eq_id] = {
-                'site_num': site_idx,
-                'sub_name': sub_name,
-                'toten': toten,
-                'info': info
-            }
-        else:
-            all_sites_calculated = False
+    if order_file.exists():
+        print(f"\n💡 [持久化次序检测] 发现已存在的位点能量分层次序文件: ./{defect_dir.name}/{order_file.name}")
+        reuse_in = input("  [?] 是否直接加载该历史次序文件执行剥离? (y/n, 默认 y): ").strip().lower() or 'y'
+        if reuse_in == 'y':
+            loaded = _load_deletion_order_file(order_file, chosen_el)
+            if loaded and len(loaded) > 0:
+                hierarchical_del_queue = loaded
+                use_existing_order = True
+                print(f"      [√] 成功加载 {len(hierarchical_del_queue)} 个预设原子顺序。")
 
-    if not all_sites_calculated or len(site_energies) < total_sites_count:
-        print(f"\n[*] 检测到 ./{sym_dir.name}/ 中尚有不等价位点的单空位任务未完成计算。正在部署各点位单空位任务...")
+    if not use_existing_order:
+        # -------------------------------------------------------------
+        # 步骤 1: 检查或创建 sym_ 单空位计算
+        # -------------------------------------------------------------
+        sym_dir.mkdir(parents=True, exist_ok=True)
+        all_sites_calculated = True
+        site_energies = {}
+
         for site_idx, eq_id in enumerate(ordered_site_keys, 1):
             info = ineq_sites[eq_id]
             sub_name = f"{chosen_el}{site_idx}_vac"
             sub_path = sym_dir / sub_name
-            sub_path.mkdir(parents=True, exist_ok=True)
+            
+            outcar_file = sub_path / "OUTCAR"
+            toten = _extract_toten(outcar_file)
+            if toten is not None:
+                site_energies[eq_id] = {
+                    'site_num': site_idx,
+                    'sub_name': sub_name,
+                    'toten': toten,
+                    'info': info
+                }
+            else:
+                all_sites_calculated = False
 
-            mutated = atoms.copy()
-            del mutated[info['rep_idx']]
-
-            ase_write(str(sub_path / "POSCAR"), mutated, format="vasp", direct=True)
-            deploy_single_cell_calc(sub_path, base_dir, spin_choice, user_inputs, parent_ldauu_vals, inherit_parent_incar=True)
-            print(f"  [√] 单空位环境部署完成: ./{sym_dir.name}/{sub_name}/ (移除全局第 #{info['rep_idx']+1} 号原子)")
-
-        sub_choice = input(f"\n[?] 是否自动向 Slurm 提交这 {total_sites_count} 个单空位任务以计算位点能量? (y/n, 默认 y): ").strip().lower() or 'y'
-        if sub_choice == 'y':
+        if not all_sites_calculated or len(site_energies) < total_sites_count:
+            print(f"\n[*] 检测到 ./{sym_dir.name}/ 中尚有不等价位点的单空位任务未完成计算。正在部署各点位单空位任务...")
             for site_idx, eq_id in enumerate(ordered_site_keys, 1):
+                info = ineq_sites[eq_id]
                 sub_name = f"{chosen_el}{site_idx}_vac"
                 sub_path = sym_dir / sub_name
-                if (sub_path / "vasp_slurm.sh").exists():
-                    res = subprocess.run(["sbatch", "vasp_slurm.sh"], cwd=sub_path, capture_output=True, text=True)
-                    if res.returncode == 0:
-                        m = re.search(r'Submitted\s+batch\s+job\s+(\d+)', res.stdout.strip(), re.IGNORECASE)
-                        jid = m.group(1) if m else res.stdout.strip()
-                        print(f"      🚀 任务 {sub_name} 提交成功 -> Job ID: {jid}")
-            print(f"\n[!] 提示: 各位点单空位作业已提交至集群。请等待其收敛完毕后，再次运行本命令即可自动读取能量并进入第二阶段（分层累计扣取）！")
-            return
-        else:
-            print(f"\n[*] 任务已生成至 ./{sym_dir.name}/，请手动计算收敛后重新运行。")
-            return
+                sub_path.mkdir(parents=True, exist_ok=True)
+
+                mutated = atoms.copy()
+                del mutated[info['rep_idx']]
+
+                ase_write(str(sub_path / "POSCAR"), mutated, format="vasp", direct=True)
+                deploy_single_cell_calc(sub_path, base_dir, spin_choice, user_inputs, parent_ldauu_vals, inherit_parent_incar=True)
+                print(f"  [√] 单空位环境部署完成: ./{sym_dir.name}/{sub_name}/ (移除全局第 #{info['rep_idx']+1} 号原子)")
+
+            sub_choice = input(f"\n[?] 是否自动向 Slurm 提交这 {total_sites_count} 个单空位任务以计算位点能量? (y/n, 默认 y): ").strip().lower() or 'y'
+            if sub_choice == 'y':
+                for site_idx, eq_id in enumerate(ordered_site_keys, 1):
+                    sub_name = f"{chosen_el}{site_idx}_vac"
+                    sub_path = sym_dir / sub_name
+                    if (sub_path / "vasp_slurm.sh").exists():
+                        res = subprocess.run(["sbatch", "vasp_slurm.sh"], cwd=sub_path, capture_output=True, text=True)
+                        if res.returncode == 0:
+                            m = re.search(r'Submitted\s+batch\s+job\s+(\d+)', res.stdout.strip(), re.IGNORECASE)
+                            jid = m.group(1) if m else res.stdout.strip()
+                            print(f"      🚀 任务 {sub_name} 提交成功 -> Job ID: {jid}")
+                print(f"\n[!] 提示: 各位点单空位作业已提交至集群。请等待其收敛完毕后，再次运行本命令即可自动读取能量并进入第二阶段（分层累计扣取）！")
+                return
+            else:
+                print(f"\n[*] 任务已生成至 ./{sym_dir.name}/，请手动计算收敛后重新运行。")
+                return
+
+        # -------------------------------------------------------------
+        # 步骤 2: 读取各位点能量并排序
+        # -------------------------------------------------------------
+        print(f"\n[√] 🎉 检测到 ./{sym_dir.name}/ 中所有不等价位点单空位已全部收敛！")
+        print("-" * 95)
+        print(f" {'位点名称':^14} | {'Wyckoff':^8} | {'等价原子数':^10} | {'空位形成总能 TOTEN (eV)':^26} | {'热力学脱出优先级':^16} |")
+        print("-" * 95)
+
+        sorted_sites = sorted(site_energies.values(), key=lambda x: x['toten'])
+        for rank, s in enumerate(sorted_sites, 1):
+            print(f" {s['sub_name']:^14s} | {s['info']['wyckoff']:^8s} | {len(s['info']['all_indices']):^10d} | {s['toten']:^26.6f} | 第 {rank:2d} 批次脱出 |")
+        print("-" * 95)
+
+        seed_in = input("  -> 请输入随机种子 Seed (留空代表点位内部按默认次序; 输入整数如 42 可复现点位内乱序): ").strip()
+        use_seed = False
+        if seed_in:
+            try:
+                seed_val = int(seed_in)
+                random.seed(seed_val)
+                use_seed = True
+                print(f"      [√] 随机种子 【{seed_val}】 已激活（仅对各能级内部等价原子执行可复现乱序打散）。")
+            except ValueError:
+                pass
+
+        extra_tags = {}
+        for rank, s in enumerate(sorted_sites, 1):
+            site_atom_indices = list(s['info']['all_indices'])
+            if use_seed:
+                random.shuffle(site_atom_indices)
+            for a_idx in site_atom_indices:
+                extra_tags[a_idx] = f"Rank{rank}_{s['sub_name']}(Wyckoff_{s['info']['wyckoff']})"
+            hierarchical_del_queue.extend(site_atom_indices)
+
+        defect_dir.mkdir(parents=True, exist_ok=True)
+        _save_deletion_order_file(order_file, chosen_el, hierarchical_del_queue, atoms, extra_tags)
 
     # -------------------------------------------------------------
-    # 步骤 2: 读取各位点能量并排序
-    # -------------------------------------------------------------
-    print(f"\n[√] 🎉 检测到 ./{sym_dir.name}/ 中所有不等价位点单空位已全部收敛！")
-    print("-" * 95)
-    print(f" {'位点名称':^14} | {'Wyckoff':^8} | {'等价原子数':^10} | {'空位形成总能 TOTEN (eV)':^26} | {'热力学脱出优先级':^16} |")
-    print("-" * 95)
-
-    # 排序规则：单空位能量越低，说明脱出该离子后体系越稳定（即该位点结合最弱），优先脱出
-    sorted_sites = sorted(site_energies.values(), key=lambda x: x['toten'])
-
-    for rank, s in enumerate(sorted_sites, 1):
-        print(f" {s['sub_name']:^14s} | {s['info']['wyckoff']:^8s} | {len(s['info']['all_indices']):^10d} | {s['toten']:^26.6f} | 第 {rank:2d} 批次脱出 |")
-    print("-" * 95)
-    print(" 💡 [热力学法则]: 脱嵌后能量越低（结合能越弱）的位点越容易失去离子，将作为最优先脱出批次。")
-
-    # -------------------------------------------------------------
-    # 步骤 3: 在 defect_ 中按分层顺序随机扣取
+    # 步骤 3: 在 defect_ 中按分层顺序扣取并部署
     # -------------------------------------------------------------
     defect_dir.mkdir(parents=True, exist_ok=True)
     print(f"\n>>> 正在配置第二阶段分层脱嵌: ./{defect_dir.name}/")
@@ -194,25 +263,6 @@ def _run_site_energy_guided_workflow(base_dir, atoms, chosen_el, user_inputs, pa
 
     max_in = input(f"  -> 请输入累计扣取原子的上限数 (1 ~ {total_target_atoms}, 回车默认全量 {total_target_atoms}): ").strip()
     max_del = int(max_in) if (max_in.isdigit() and 1 <= int(max_in) <= total_target_atoms) else total_target_atoms
-
-    seed_in = input("  -> 请输入随机种子 Seed (留空代表点位内部按默认次序; 输入整数如 42 可复现点位内乱序): ").strip()
-    use_seed = False
-    if seed_in:
-        try:
-            seed_val = int(seed_in)
-            random.seed(seed_val)
-            use_seed = True
-            print(f"      [√] 随机种子 【{seed_val}】 已激活（仅对各能级内部等价原子执行可复现乱序打散）。")
-        except ValueError:
-            pass
-
-    # 构建全局分层队列：严格按照位点能量升序排列，组内根据 seed 打散
-    hierarchical_del_queue = []
-    for rank, s in enumerate(sorted_sites, 1):
-        site_atom_indices = list(s['info']['all_indices'])
-        if use_seed:
-            random.shuffle(site_atom_indices)
-        hierarchical_del_queue.extend(site_atom_indices)
 
     del_counts = list(range(step, max_del + 1, step))
     if not del_counts or (del_counts[-1] != max_del and max_del not in del_counts):
@@ -231,7 +281,6 @@ def _run_site_energy_guided_workflow(base_dir, atoms, chosen_el, user_inputs, pa
         folder_name_seq = f"{chosen_el}{rem_atoms}_del{k}"
 
         mutated_atoms = atoms.copy()
-        # 截取前 k 个分层原子并倒序安全删除
         indices_to_del = sorted(hierarchical_del_queue[:k], reverse=True)
         for idx in indices_to_del:
             del mutated_atoms[idx]
@@ -395,7 +444,7 @@ def run_defect_workflow(args=None):
         return
 
     # -------------------------------------------------------------
-    # 模式 1: 原有的随机/原始次序链式梯度剥离
+    # 模式 1: 原有的随机/原始次序链式梯度剥离 (含次序保存与复用)
     # -------------------------------------------------------------
     master_folder_name = args[0] if args and len(args) > 0 else "defect"
     master_path = base_dir / master_folder_name
@@ -414,24 +463,46 @@ def run_defect_workflow(args=None):
         total_el_atoms = len(tgt_indices)
         print(f"[*] 锁定元素 '{chosen_el}' 的全部原子资产（共计 {total_el_atoms} 个）。")
 
-        step_in = input("  -> 请输入每次扣取原子的梯度步长 (如 1 为每次扣 1 个, 2 为每次扣 2 个, 默认 1): ").strip()
+        # 检查是否存在已保存的次序文件
+        order_candidates = [
+            master_path / f"DELETION_ORDER_{chosen_el}.txt",
+            base_dir / f"DELETION_ORDER_{chosen_el}.txt"
+        ]
+        existing_order_file = next((f for f in order_candidates if f.exists()), None)
+        ordered_indices = None
+
+        if existing_order_file:
+            print(f"\n💡 [持久化次序检测] 发现已存在的历史原子剥离次序文件: {existing_order_file.resolve()}")
+            reuse_in = input("  [?] 是否直接读取该次序文件并严格按其先后顺序扣取原子? (y/n, 默认 y): ").strip().lower() or 'y'
+            if reuse_in == 'y':
+                loaded = _load_deletion_order_file(existing_order_file, chosen_el)
+                if loaded and len(loaded) > 0:
+                    ordered_indices = loaded
+                    print(f"      [√] 成功加载 {len(ordered_indices)} 个原子的预设扣除顺序！")
+
+        if ordered_indices is None:
+            seed_in = input("\n  -> 请输入随机种子 Seed (留空代表按晶格原始次序; 输入整数如 42 可复现相同乱序): ").strip()
+            ordered_indices = list(tgt_indices)
+            if seed_in:
+                try:
+                    seed_val = int(seed_in)
+                    random.seed(seed_val)
+                    random.shuffle(ordered_indices)
+                    print(f"      [√] 随机种子 【{seed_val}】 已激活，原子剥离次序已重置锁定。")
+                except ValueError:
+                    print("      [-] 警告: 随机种子非整数，维持晶格原始次序。")
+            else:
+                print("      [*] 未启用随机乱序，按晶格中原子全局索引先后依次剥离。")
+
+            # 保存生成的剥离次序文件
+            out_order_file = master_path / f"DELETION_ORDER_{chosen_el}.txt"
+            _save_deletion_order_file(out_order_file, chosen_el, ordered_indices, atoms)
+
+        step_in = input("\n  -> 请输入每次扣取原子的梯度步长 (如 1 为每次扣 1 个, 2 为每次扣 2 个, 默认 1): ").strip()
         step = int(step_in) if (step_in.isdigit() and int(step_in) > 0) else 1
 
         max_in = input(f"  -> 请输入扣取原子的上限数 (1 ~ {total_el_atoms}, 回车默认全量 {total_el_atoms}): ").strip()
         max_del = int(max_in) if (max_in.isdigit() and 1 <= int(max_in) <= total_el_atoms) else total_el_atoms
-
-        seed_in = input("  -> 请输入随机种子 Seed (留空代表按晶格原始次序; 输入整数如 42 可复现相同乱序): ").strip()
-        ordered_indices = list(tgt_indices)
-        if seed_in:
-            try:
-                seed_val = int(seed_in)
-                random.seed(seed_val)
-                random.shuffle(ordered_indices)
-                print(f"      [√] 随机种子 【{seed_val}】 已激活，原子剥离次序已重置锁定。")
-            except ValueError:
-                print("      [-] 警告: 随机种子非整数，维持晶格原始次序。")
-        else:
-            print("      [*] 未启用随机乱序，按晶格中原子全局索引先后依次剥离。")
 
         submit_in = input("  -> 是否在组装完成后，按扣取先后顺序自动向 Slurm 派发计算作业? (y/n, 默认 y): ").strip().lower() or 'y'
         auto_submit = (submit_in == 'y')
