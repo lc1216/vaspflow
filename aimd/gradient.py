@@ -15,6 +15,7 @@ except ImportError:
     ASE_AVAILABLE = False
 
 from core import smart_modify_incar, parse_poscar, setup_magmom_and_u, TM_DATA
+from ui import TaskSubmitter
 
 
 def run_aimd_gradient_workflow(args=None):
@@ -192,12 +193,8 @@ def run_aimd_gradient_workflow(args=None):
     print(f"[√] 🎉 随机接续梯度 AIMD 矩阵部署成功！共创建 {len(generated_folders)} 个阶梯空间。")
     print("=" * 90)
 
+    # 统一使用 TaskSubmitter 批量提交
     batch_sub = input("[?] 是否立即向集群批量提交上述所有梯度计算作业？ (y/n, 默认 n): ").strip().lower() or 'n'
     if batch_sub == 'y':
-        print("\n[*] 正在批量提交任务:")
-        for s_dir in generated_folders:
-            slurm_f = s_dir / "vasp_slurm.sh"
-            if slurm_f.exists():
-                res = subprocess.run(["sbatch", "vasp_slurm.sh"], cwd=s_dir, capture_output=True, text=True)
-                print(f"  -> [{s_dir.name}]: {res.stdout.strip()}")
-        print("\n[√] 全部计算已分发至 Slurm 调度队列。\n")
+        job_queue = [(s_dir.name, s_dir, "AIMD-Grad") for s_dir in generated_folders]
+        TaskSubmitter.submit_batch(job_queue, "vasp_slurm.sh")

@@ -11,7 +11,8 @@ try:
     import voltage
     import aimd
     import freq
-    import slurm_gen  # 与 vaspflow.py 同级引用
+    import slurm_gen
+    from ui import TaskSubmitter   # 引入统一调度器
 except ImportError as e:
     print(f"[-] VASPFLOW 核心初始化失败: 缺失必要的子模块变体 ({e})")
     print("    👉 请检查 ~/vasp/vaspflow/ 路径下的脚本是否完整。")
@@ -19,25 +20,41 @@ except ImportError as e:
 
 
 def main():
-    if len(sys.argv) < 2:
+    raw_args = sys.argv[1:]
+    if not raw_args:
         help.show_help()
         sys.exit(0)
 
-    cmd = sys.argv[1].lower()
-    args = sys.argv[2:]
+    # 1. 扫描并全局剔除 --no-submit / -no-submit 参数
+    no_submit_mode = False
+    filtered_args = []
+    for a in raw_args:
+        if a.lower() in ['--no-submit', '-no-submit', '--nosubmit']:
+            no_submit_mode = True
+        else:
+            filtered_args.append(a)
+
+    # 2. 通知 ui.py 全局锁定提交状态
+    if no_submit_mode:
+        TaskSubmitter.set_submit_enabled(False)
+
+    if not filtered_args:
+        help.show_help()
+        sys.exit(0)
+
+    cmd = filtered_args[0].lower()
+    args = filtered_args[1:]
 
     # =====================================================================
-    # 🎛️ 中央动态多路调度总线
+    # 🎛️ 中央动态多路调度总线 (后续完全保持原状)
     # =====================================================================
     if cmd in ['help', '-h', '--help']:
         help.show_help()
 
-    # --- SLURM_GEN 模块 - 集群硬件透视与 Slurm 提交脚本智能生成 ---
     elif cmd in ['cpu', 'sol', 'gpu', 'vtst', 'w90', 'script']:
         target_type = args[0].lower() if cmd == 'script' and len(args) > 0 else cmd
         slurm_gen.generate_slurm_script(target_type)
 
-    # --- OPT 结构优化与表面弛豫 ---
     elif cmd in ['cell', 'i']:
         opt.run_cell_workflow(args)
 
@@ -56,11 +73,9 @@ def main():
     elif cmd == 'sym':
         opt.run_sym_workflow(args)
 
-    # --- FREQ 振动频率与吉布斯自由能分析 ---
     elif cmd in ['freq', 'frequency']:
         freq.run_freq_workflow(args)
 
-    # --- AIMD 分子动力学 ---
     elif cmd == 'aimd':
         if len(args) > 0 and args[0].lower() in ['dp', 'nn', 'dp_gen']:
             aimd.run_dp_gen_workflow(args[1:])
@@ -72,12 +87,10 @@ def main():
     elif cmd == 'anneal':
         aimd.run_anneal_workflow(args)
 
-    # --- VOLT 开路电压与晶格演化后处理分析 ---
     elif cmd in ['voltage', 'volt', 'voltage_calc']:
         calc_args = args[1:] if (len(args) > 0 and args[0].lower() == 'calc') else args
         voltage.run_voltage_calc(calc_args)
 
-    # --- NEB 过渡态 ---
     elif cmd == 'neb':
         if len(args) > 0 and args[0].lower() in ['multi', 'chain']:
             neb.run_multi_neb_workflow(args[1:])
@@ -93,7 +106,6 @@ def main():
     elif cmd == 'neb3':
         neb.run_neb3_workflow(args)
 
-    # --- CONV 监控 ---
     elif cmd in ['neb_energy', 'energy']:
         conv.run_neb_energy_workflow(args)
 
@@ -103,7 +115,6 @@ def main():
     elif cmd in ['neb_force', 'force']:
         conv.run_neb_force_workflow(args)
 
-    # --- ESC 电子结构分析 ---
     elif cmd == 'bader':
         esc.run_bader_workflow(args)
 

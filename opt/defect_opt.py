@@ -16,10 +16,11 @@ except ImportError:
 
 from core import get_kspacing_from_kpoints
 from .common import deploy_single_cell_calc
+from ui import TaskSubmitter
 
 
 def _parse_complete_incar(incar_path: Path):
-    """全量深度扫描 INCAR 中的所有有效键值对（彻底剔除 #、! 及括号行内注释）"""
+    """全量深度扫描 INCAR 中的所有有效键值对"""
     params = {}
     if not incar_path.exists():
         return params
@@ -57,7 +58,7 @@ def _extract_toten(outcar_path: Path):
 
 
 def _get_ineq_sites_for_element(atoms, target_el, symprec_val=0.01):
-    """通过 spglib 提取指定元素的所有不等价晶格位点及其包含的全部等价原子全局索引"""
+    """通过 spglib 提取指定元素的所有不等价晶格位点"""
     cell_data = (atoms.get_cell(), atoms.get_scaled_positions(), atoms.get_atomic_numbers())
     dataset = spglib.get_symmetry_dataset(cell_data, symprec=symprec_val)
     if not dataset:
@@ -65,7 +66,7 @@ def _get_ineq_sites_for_element(atoms, target_el, symprec_val=0.01):
 
     eq_atoms = dataset.equivalent_atoms
     ineq_sites = {}
-    
+
     for idx, atom in enumerate(atoms):
         if atom.symbol == target_el:
             eq_id = eq_atoms[idx]
@@ -77,7 +78,7 @@ def _get_ineq_sites_for_element(atoms, target_el, symprec_val=0.01):
                     'all_indices': []
                 }
             ineq_sites[eq_id]['all_indices'].append(idx)
-            
+
     return ineq_sites, dataset
 
 
@@ -107,7 +108,6 @@ def _load_deletion_order_file(file_path: Path, chosen_el: str):
                     continue
                 parts = clean.split()
                 if len(parts) >= 2 and parts[1].isdigit():
-                    # Atom_ID 为 1-based，转回 0-based
                     ordered_indices.append(int(parts[1]) - 1)
         return ordered_indices
     except Exception as e:
@@ -144,7 +144,6 @@ def _run_site_energy_guided_workflow(base_dir, atoms, chosen_el, user_inputs, pa
         info = ineq_sites[eq_id]
         print(f"     📍 位点 [Site {site_idx}]: 代表原子全局 ID #{info['rep_idx']+1:<3d} | 等价原子数={len(info['all_indices']):<2d} | Wyckoff={info['wyckoff']:<2s} | 点群={info['site_sym']}")
 
-    # 检查是否已存在次序文件
     order_file = defect_dir / f"DELETION_ORDER_{chosen_el}.txt"
     use_existing_order = False
     hierarchical_del_queue = []
@@ -160,9 +159,6 @@ def _run_site_energy_guided_workflow(base_dir, atoms, chosen_el, user_inputs, pa
                 print(f"      [√] 成功加载 {len(hierarchical_del_queue)} 个预设原子顺序。")
 
     if not use_existing_order:
-        # -------------------------------------------------------------
-        # 步骤 1: 检查或创建 sym_ 单空位计算
-        # -------------------------------------------------------------
         sym_dir.mkdir(parents=True, exist_ok=True)
         all_sites_calculated = True
         site_energies = {}
@@ -171,7 +167,7 @@ def _run_site_energy_guided_workflow(base_dir, atoms, chosen_el, user_inputs, pa
             info = ineq_sites[eq_id]
             sub_name = f"{chosen_el}{site_idx}_vac"
             sub_path = sym_dir / sub_name
-            
+
             outcar_file = sub_path / "OUTCAR"
             toten = _extract_toten(outcar_file)
             if toten is not None:
@@ -201,24 +197,14 @@ def _run_site_energy_guided_workflow(base_dir, atoms, chosen_el, user_inputs, pa
 
             sub_choice = input(f"\n[?] 是否自动向 Slurm 提交这 {total_sites_count} 个单空位任务以计算位点能量? (y/n, 默认 y): ").strip().lower() or 'y'
             if sub_choice == 'y':
-                for site_idx, eq_id in enumerate(ordered_site_keys, 1):
-                    sub_name = f"{chosen_el}{site_idx}_vac"
-                    sub_path = sym_dir / sub_name
-                    if (sub_path / "vasp_slurm.sh").exists():
-                        res = subprocess.run(["sbatch", "vasp_slurm.sh"], cwd=sub_path, capture_output=True, text=True)
-                        if res.returncode == 0:
-                            m = re.search(r'Submitted\s+batch\s+job\s+(\d+)', res.stdout.strip(), re.IGNORECASE)
-                            jid = m.group(1) if m else res.stdout.strip()
-                            print(f"      🚀 任务 {sub_name} 提交成功 -> Job ID: {jid}")
+                sym_queue = [(f"{chosen_el}{s_i}_vac", sym_dir / f"{chosen_el}{s_i}_vac", f"Site_{s_i}") for s_i in range(1, total_sites_count + 1)]
+                TaskSubmitter.submit_batch(sym_queue, "vasp_slurm.sh")
                 print(f"\n[!] 提示: 各位点单空位作业已提交至集群。请等待其收敛完毕后，再次运行本命令即可自动读取能量并进入第二阶段（分层累计扣取）！")
                 return
             else:
                 print(f"\n[*] 任务已生成至 ./{sym_dir.name}/，请手动计算收敛后重新运行。")
                 return
 
-        # -------------------------------------------------------------
-        # 步骤 2: 读取各位点能量并排序
-        # -------------------------------------------------------------
         print(f"\n[√] 🎉 检测到 ./{sym_dir.name}/ 中所有不等价位点单空位已全部收敛！")
         print("-" * 95)
         print(f" {'位点名称':^14} | {'Wyckoff':^8} | {'等价原子数':^10} | {'空位形成总能 TOTEN (eV)':^26} | {'热力学脱出优先级':^16} |")
@@ -252,9 +238,6 @@ def _run_site_energy_guided_workflow(base_dir, atoms, chosen_el, user_inputs, pa
         defect_dir.mkdir(parents=True, exist_ok=True)
         _save_deletion_order_file(order_file, chosen_el, hierarchical_del_queue, atoms, extra_tags)
 
-    # -------------------------------------------------------------
-    # 步骤 3: 在 defect_ 中按分层顺序扣取并部署
-    # -------------------------------------------------------------
     defect_dir.mkdir(parents=True, exist_ok=True)
     print(f"\n>>> 正在配置第二阶段分层脱嵌: ./{defect_dir.name}/")
 
@@ -293,20 +276,10 @@ def _run_site_energy_guided_workflow(base_dir, atoms, chosen_el, user_inputs, pa
         generated_dirs.append((folder_name_seq, sub_calc_dir, k))
         print(f"  [√] 子环境装配就绪: ./{defect_dir.name}/{folder_name_seq}/ (扣除 {k:2d} 个, 剩余 {rem_atoms:2d} 个)")
 
+    # 统一使用 TaskSubmitter 批量提交
     if auto_submit:
-        print("\n" + "-" * 95)
-        print("  🚀 正在按扣取原子数由少到多的次序，向 Slurm 调度器流水线派发任务...")
-        print("-" * 95)
-        for f_name, c_dir, k_val in generated_dirs:
-            slurm_script = c_dir / "vasp_slurm.sh"
-            if slurm_script.exists():
-                res = subprocess.run(["sbatch", "vasp_slurm.sh"], cwd=c_dir, capture_output=True, text=True)
-                if res.returncode == 0:
-                    job_id_match = re.search(r'Submitted\s+batch\s+job\s+(\d+)', res.stdout.strip(), re.IGNORECASE)
-                    jid = job_id_match.group(1) if job_id_match else res.stdout.strip()
-                    print(f"      [+] 梯度 [扣除 {k_val:2d} 个] ({f_name:<16s}) -> 提交成功！Job ID: {jid}")
-                else:
-                    print(f"      [-] 梯度 [扣除 {k_val:2d} 个] ({f_name:<16s}) -> 提交失败: {res.stderr.strip()}")
+        job_queue = [(f_name, c_dir, f"del_{k_val}") for f_name, c_dir, k_val in generated_dirs]
+        TaskSubmitter.submit_batch(job_queue, "vasp_slurm.sh")
 
     print("\n" + "=" * 95)
     print(f"[√] 🎉 能量分级引导的梯度缺陷工程全面铺设完成！结果存留至: ./{defect_dir.name}/")
@@ -397,7 +370,6 @@ def run_defect_workflow(args=None):
         user_inputs['lreal'] = input(f"  -> 输入真实空间投影算符 LREAL (默认 {user_inputs['lreal']}): ").strip() or user_inputs['lreal']
         user_inputs['kspace'] = input(f"  -> 输入 Gamma 方案下的 K-Spacing 步长 (默认 {user_inputs['kspace']}): ").strip() or user_inputs['kspace']
 
-    # 离子步与晶胞弛豫自由度配置
     print("-" * 95)
     print(" 🛠️  离子步与晶胞弛豫自由度配置:")
     cur_nsw = user_inputs['nsw']
@@ -417,9 +389,6 @@ def run_defect_workflow(args=None):
 
     print(f"  [√] 最终弛豫动力学锁定: NSW={user_inputs['nsw']} | ISIF={user_inputs['isif']} | IBRION={user_inputs['ibrion']}")
 
-    # -------------------------------------------------------------
-    # 模式选择分流
-    # -------------------------------------------------------------
     print("\n" + "=" * 95)
     print(" 🎯 请选择缺陷工程构建模式:")
     print("  [1] 全局随机/原始次序链式梯度剥离 (默认目录: ./defect/)")
@@ -430,9 +399,6 @@ def run_defect_workflow(args=None):
 
     unique_elements = sorted(list(set(atoms.get_chemical_symbols())))
 
-    # -------------------------------------------------------------
-    # 模式 3: 不等价位点能量分级引导流水线
-    # -------------------------------------------------------------
     if mode_sel == "3":
         print(f"\n当前超胞包含的可用元素列表: {', '.join(unique_elements)}")
         while True:
@@ -443,9 +409,6 @@ def run_defect_workflow(args=None):
         _run_site_energy_guided_workflow(base_dir, atoms, chosen_el, user_inputs, parent_ldauu_vals, spin_choice)
         return
 
-    # -------------------------------------------------------------
-    # 模式 1: 原有的随机/原始次序链式梯度剥离 (含次序保存与复用)
-    # -------------------------------------------------------------
     master_folder_name = args[0] if args and len(args) > 0 else "defect"
     master_path = base_dir / master_folder_name
     master_path.mkdir(exist_ok=True)
@@ -463,7 +426,6 @@ def run_defect_workflow(args=None):
         total_el_atoms = len(tgt_indices)
         print(f"[*] 锁定元素 '{chosen_el}' 的全部原子资产（共计 {total_el_atoms} 个）。")
 
-        # 检查是否存在已保存的次序文件
         order_candidates = [
             master_path / f"DELETION_ORDER_{chosen_el}.txt",
             base_dir / f"DELETION_ORDER_{chosen_el}.txt"
@@ -494,7 +456,6 @@ def run_defect_workflow(args=None):
             else:
                 print("      [*] 未启用随机乱序，按晶格中原子全局索引先后依次剥离。")
 
-            # 保存生成的剥离次序文件
             out_order_file = master_path / f"DELETION_ORDER_{chosen_el}.txt"
             _save_deletion_order_file(out_order_file, chosen_el, ordered_indices, atoms)
 
@@ -533,29 +494,17 @@ def run_defect_workflow(args=None):
             generated_dirs.append((folder_name_seq, sub_calc_dir, k))
             print(f"  [√] 子环境装配就绪: ./{master_folder_name}/{folder_name_seq}/ (扣除 {k:2d} 个, 剩余 {rem_atoms:2d} 个)")
 
+        # 统一使用 TaskSubmitter 批量提交
         if auto_submit:
-            print("\n" + "-" * 95)
-            print("  🚀 正在按扣取原子数由少到多的次序，向 Slurm 调度器流水线派发任务...")
-            print("-" * 95)
-            for f_name, c_dir, k_val in generated_dirs:
-                slurm_script = c_dir / "vasp_slurm.sh"
-                if slurm_script.exists():
-                    res = subprocess.run(["sbatch", "vasp_slurm.sh"], cwd=c_dir, capture_output=True, text=True)
-                    if res.returncode == 0:
-                        job_id_match = re.search(r'Submitted\s+batch\s+job\s+(\d+)', res.stdout.strip(), re.IGNORECASE)
-                        jid = job_id_match.group(1) if job_id_match else res.stdout.strip()
-                        print(f"      [+] 梯度 [扣除 {k_val:2d} 个] ({f_name:<16s}) -> 提交成功！Job ID: {jid}")
-                    else:
-                        print(f"      [-] 梯度 [扣除 {k_val:2d} 个] ({f_name:<16s}) -> 提交失败: {res.stderr.strip()}")
+            job_queue = [(f_name, c_dir, f"del_{k_val}") for f_name, c_dir, k_val in generated_dirs]
+            TaskSubmitter.submit_batch(job_queue, "vasp_slurm.sh")
 
         print("\n" + "=" * 95)
         print(f"[√] 🎉 链式梯度缺陷工程全面铺设完成！全量数据存留至: ./{master_folder_name}/")
         print("=" * 95 + "\n")
         return
 
-    # -------------------------------------------------------------
     # 模式 2: 空间群等效位点单点缺陷/掺杂阵列
-    # -------------------------------------------------------------
     symprec_input = input("[?] 请输入空间群几何寻址容忍度偏差 symprec (回车默认 0.01): ").strip()
     symprec_val = float(symprec_input) if symprec_input else 0.01
     print(f"[*] 正在以精度 【{symprec_val}】 激活 spglib 对称性群反演...")
@@ -625,6 +574,7 @@ def run_defect_workflow(args=None):
     auto_submit_single = (submit_single_in == 'y')
 
     print(f"\n>>> 正在全自动向目标总收纳域 ./{master_folder_name}/ 派发缺陷子计算大阵列...")
+    point_defect_queue = []
 
     for elem in chosen_elements:
         has_multiple_sites = len(site_matrix[elem]) >= 2
@@ -647,15 +597,11 @@ def run_defect_workflow(args=None):
             ase_write(str(sub_calc_dir / "POSCAR"), mutated_atoms, format="vasp", direct=True)
             deploy_single_cell_calc(sub_calc_dir, base_dir, spin_choice, user_inputs, parent_ldauu_vals, inherit_parent_incar=True)
             print(f"  [√] 缺陷/掺杂子环境装配就绪: ./{master_folder_name}/{defect_label}/")
+            point_defect_queue.append((defect_label, sub_calc_dir, "point_defect"))
 
-            if auto_submit_single:
-                slurm_script = sub_calc_dir / "vasp_slurm.sh"
-                if slurm_script.exists():
-                    res = subprocess.run(["sbatch", "vasp_slurm.sh"], cwd=sub_calc_dir, capture_output=True, text=True)
-                    if res.returncode == 0:
-                        m = re.search(r'Submitted\s+batch\s+job\s+(\d+)', res.stdout.strip(), re.IGNORECASE)
-                        jid = m.group(1) if m else res.stdout.strip()
-                        print(f"      🚀 已自动提交作业 -> Job ID: {jid}")
+    # 统一使用 TaskSubmitter 批量提交
+    if auto_submit_single:
+        TaskSubmitter.submit_batch(point_defect_queue, "vasp_slurm.sh")
 
     print("\n" + "=" * 95)
     print(f"[√] 🎉 空间群点阵高通量缺陷矩阵分发大获成功！全量环境均妥善保留至 ./{master_folder_name}/ 目录下。")

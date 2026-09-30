@@ -7,6 +7,7 @@ import subprocess
 import numpy as np
 from pathlib import Path
 from core import parse_poscar, setup_magmom_and_u, get_fft_grid_from_outcar, get_kspacing_from_kpoints, smart_modify_incar
+from ui import TaskSubmitter
 
 MAG_THRESHOLD = 0.05
 
@@ -261,16 +262,8 @@ def run_post_workflow(task, args):
     smart_modify_incar(tp / "INCAR", targets, ["NSW", "ISIF", "IBRION", "EDIFFG"])
     print(f"[√] {task.upper()} 静态计算环境配置就绪（已同步继承母版 ALGO = {inherited_algo}）。")
 
-    slurm_script = tp / "vasp_slurm.sh"
-    if slurm_script.exists():
-        print(f"  🚀 正在向 Slurm 调度器自动派发作业: cd ./{target_dir} && sbatch vasp_slurm.sh ...")
-        submit_res = subprocess.run(["sbatch", "vasp_slurm.sh"], cwd=tp, capture_output=True, text=True)
-        if submit_res.returncode == 0:
-            print(f"  [√] 提交成功！调度器反馈: {submit_res.stdout.strip()}")
-        else:
-            print(f"  [-] 自动提交失败，请进入目录手动检查: {submit_res.stderr.strip()}")
-    else:
-        print("  [-] 提示: 未检测到 vasp_slurm.sh 脚本，跳过自动提交。")
+    # 统一使用 TaskSubmitter 派发任务
+    TaskSubmitter.submit_job(tp, "vasp_slurm.sh", desc=f"ESC {task.upper()}")
 
 def run_cdd_workflow(args):
     target_dir = args[0] if len(args) > 0 else 'cdd'
@@ -297,11 +290,5 @@ def run_cdd_workflow(args):
     smart_modify_incar(tp / "INCAR", overrides, to_disable=["ISIF", "EDIFFG"])
     print(f"[√] CDD 执行空间准备就绪（已同步继承母版 ALGO = {inherited_algo}）。")
 
-    slurm_script = tp / "vasp_slurm.sh"
-    if slurm_script.exists():
-        print(f"  🚀 正在向 Slurm 调度器自动派发作业: cd ./{target_dir} && sbatch vasp_slurm.sh ...")
-        submit_res = subprocess.run(["sbatch", "vasp_slurm.sh"], cwd=tp, capture_output=True, text=True)
-        if submit_res.returncode == 0:
-            print(f"  [√] 提交成功！调度器反馈: {submit_res.stdout.strip()}")
-        else:
-            print(f"  [-] 自动提交失败: {submit_res.stderr.strip()}")
+    # 统一使用 TaskSubmitter 派发任务
+    TaskSubmitter.submit_job(tp, "vasp_slurm.sh", desc="ESC CDD")

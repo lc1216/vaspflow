@@ -8,6 +8,7 @@ import shutil
 import subprocess
 from pathlib import Path
 from core import parse_poscar, smart_modify_incar, get_fft_grid_from_outcar
+from ui import TaskSubmitter
 
 # =====================================================================
 # 🛠️ VTST Scripts 路径配置中心
@@ -186,7 +187,7 @@ def run_bader_vtst_workflow(args):
     has_aeccar_in_base = (base_dir / "AECCAR0").exists() and (base_dir / "AECCAR2").exists() and (base_dir / "AECCAR0").stat().st_size > 0
     has_aeccar_in_tp = (tp / "AECCAR0").exists() and (tp / "AECCAR2").exists() and (tp / "AECCAR0").stat().st_size > 0
 
-    # 2. 若缺少资产，自动部署并自动提交 Slurm 任务
+    # 2. 若缺少资产，自动部署并提交任务
     if not has_aeccar_in_base and not has_aeccar_in_tp:
         print(f"  [-] [前置检测] 当前目录下未检测到 AECCAR0 和 AECCAR2 资产！")
         print(f"  [*] 正在自动化构建生成全电子资产的高精自洽计算环境...")
@@ -225,43 +226,23 @@ def run_bader_vtst_workflow(args):
         smart_modify_incar(tp / "INCAR", overrides, to_disable=["ISIF", "EDIFFG"])
         print(f"  [√] 续算环境组装完毕 (LAECHG=.TRUE., NSW=0, 锁定原网格及波函数热启动)")
 
-        # 👑 核心改进：全自动提交 sbatch 任务并监听完成
-        slurm_script = tp / "vasp_slurm.sh"
-        if not slurm_script.exists():
-            print(f"[-] 错误: ./{target_dir}/ 目录下缺失 vasp_slurm.sh 脚本，无法自动提交任务！")
+        # 统一使用 TaskSubmitter 提交
+        job_id = TaskSubmitter.submit_job(tp, "vasp_slurm.sh", desc="VTST AECCAR Gen")
+        if not job_id:
             return
 
-        print(f"\n  🚀 正在向 Slurm 调度器自动派发任务: sbatch vasp_slurm.sh ...")
-        submit_res = subprocess.run(["sbatch", "vasp_slurm.sh"], cwd=tp, capture_output=True, text=True)
-        
-        if submit_res.returncode != 0:
-            print(f"[-] 任务提交失败: {submit_res.stderr}")
-            return
-            
-        submit_out = submit_res.stdout.strip()
-        print(f"  [+] 调度器响应: {submit_out}")
-        
-        job_match = re.search(r'Submitted\s+batch\s+job\s+(\d+)', submit_out, re.IGNORECASE)
-        if not job_match:
-            print("  [-] 无法捕获分配的 Job ID，请稍后手动查看进度。")
-            return
-            
-        job_id = job_match.group(1)
-        print(f"\n  ⏱️  [全自动监听守护已启动] 正在追踪 Job ID: {job_id} 的自洽进程...")
+        print(f"\n  ⏱️  [自动监听守护已启动] 正在追踪 Job ID: {job_id} 的自洽进程...")
         print("      (系统每 10 秒轮询一次作业状态，完成后将无缝衔接执行 Bader 分析)")
         
         while True:
             time.sleep(10)
-            sq_res = subprocess.run(["squeue", "-j", job_id], capture_output=True, text=True)
-            # 如果 squeue 中不再出现 job_id，说明作业已结束（完成或被取消）
-            if job_id not in sq_res.stdout:
+            sq_res = subprocess.run(["squeue", "-j", str(job_id)], capture_output=True, text=True)
+            if str(job_id) not in sq_res.stdout:
                 print(f"\n  [√] Job ID {job_id} 已运行完毕离开队列！开始检验资产完整度...")
                 break
 
-        # 作业结束后二次检验全电子资产
         if not ((tp / "AECCAR0").exists() and (tp / "AECCAR2").exists() and (tp / "AECCAR0").stat().st_size > 0):
             print(f"[-] 致命异常: 自洽作业已结束，但在 ./{target_dir}/ 中未检测到有效的 AECCAR0/AECCAR2 文件！")
-            print(f"    👉 请检查 {target_dir}/ 中的日志文件排查 SCF 报错原因。")
             return
 
     # 3. 资产齐备：调用 chgsum.pl 与 bader -ref
@@ -274,7 +255,6 @@ def run_bader_vtst_workflow(args):
 
     if not Path(chgsum_script).exists():
         print(f"[-] 严重错误: 未能在以下路径定位到 chgsum.pl: {chgsum_script}")
-        print(f"    👉 请检查 esc/bader.py 顶部的 VTST_SCRIPTS_DIR 变量设置！")
         return
 
     print(f"  [*] 正在调用 chgsum.pl 融合全电子网格 (AECCAR0 + AECCAR2 -> CHGCAR_sum)...")

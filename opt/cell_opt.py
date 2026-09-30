@@ -2,6 +2,7 @@
 import shutil
 from pathlib import Path
 from .common import deploy_single_cell_calc
+from ui import TaskSubmitter
 
 
 def run_cell_workflow(args=None):
@@ -36,7 +37,7 @@ def run_cell_workflow(args=None):
     spin_choice = input("[?] 是否为本次变胞弛豫开启自旋极化? (y/n, 默认 y): ").strip().lower() or 'y'
 
     print("-" * 80)
-    print(" 🕹️  VASPFLOW CELL 收敛参数交互向导面板 (直接敲击回车应用默认值)")
+    print(" 🕹️️  VASPFLOW CELL 收敛参数交互向导面板 (直接敲击回车应用默认值)")
     print("-" * 80)
     user_inputs = {
         'algo': input("  -> 输入电子步电子优化器 ALGO (Normal/Fast/VeryFast, 默认 Normal): ").strip() or "Normal",
@@ -59,3 +60,9 @@ def run_cell_workflow(args=None):
 
     deploy_single_cell_calc(target_dir, base_dir, spin_choice, user_inputs, parent_ldauu_vals)
     print("=" * 80 + f"\n[√] 🎉 变胞晶格体积完全弛豫环境部署就绪！\n")
+
+    # 统一使用 TaskSubmitter 处理提交
+    if (target_dir / "vasp_slurm.sh").exists():
+        sub_choice = input("[?] 是否立即提交 CELL 变胞优化作业？ (y/n, 回车默认 y): ").strip().lower() or 'y'
+        if sub_choice == 'y':
+            TaskSubmitter.submit_job(target_dir, "vasp_slurm.sh", desc="CELL Relaxation")

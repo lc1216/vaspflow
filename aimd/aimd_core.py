@@ -14,6 +14,7 @@ except ImportError:
     ASE_AVAILABLE = False
 
 from core import smart_modify_incar, parse_poscar, setup_magmom_and_u, TM_DATA
+from ui import TaskSubmitter
 
 
 def run_aimd_workflow(args=None):
@@ -184,9 +185,9 @@ def run_aimd_workflow(args=None):
     print(f"[√] 🎉 AIMD 动力学环境构筑完毕！目标区域: ./{target_folder}/")
     print("=" * 90)
 
+    # 统一使用 TaskSubmitter 提交
     slurm_script = tp / "vasp_slurm.sh"
     if slurm_script.exists():
         sub_choice = input("[?] 是否立即调用 sbatch 提交该作业？ (y/n, 回车默认 y): ").strip().lower() or 'y'
         if sub_choice == 'y':
-            res = subprocess.run(["sbatch", "vasp_slurm.sh"], cwd=tp, capture_output=True, text=True)
-            print(f"  🚀 集群提交响应: {res.stdout.strip()}\n")
+            TaskSubmitter.submit_job(tp, "vasp_slurm.sh", desc="AIMD Calculation")

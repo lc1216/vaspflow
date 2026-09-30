@@ -15,6 +15,7 @@ except ImportError:
 
 from core import parse_poscar, get_fft_grid_from_outcar, smart_modify_incar
 from esc.esc_core import get_inherited_algo
+from ui import TaskSubmitter
 
 
 def analyze_system_geometry(atoms):
@@ -47,31 +48,24 @@ def analyze_system_geometry(atoms):
     vac_axis = int(np.argmax(gaps))
     vac_axis_name = axis_names[vac_axis]
 
-    # 将坐标在法向轴投影并平移对齐，消除跨边界断裂
     coords = pos[:, vac_axis]
     min_c, max_c = np.min(coords), np.max(coords)
 
-    # 沿法向划分为细网格直方图 (0.5 A 间隔)
     bins = np.arange(min_c - 0.1, max_c + 1.0, 0.5)
     counts, edges = np.histogram(coords, bins=bins)
 
-    # 从上表面向下寻找吸附分子峰
-    # 基底密度较高，吸附质区域由于原子数目少，在最外层呈现明显低密度波峰
     nonzero_bins = np.where(counts > 0)[0]
     if len(nonzero_bins) == 0:
         return "surface", vac_axis, [], list(range(total_atoms))
 
-    # 最外层原子判定：自顶向下搜索第一个原子聚集区
     top_bin_idx = nonzero_bins[-1]
     top_edge = edges[top_bin_idx + 1]
 
-    # 默认吸附质通常处于距离表面最外层原子 2.8 A 范围之内
     adsorbate_indices = []
     for idx, c in enumerate(coords):
         if c >= top_edge - 2.8:
             adsorbate_indices.append(idx)
 
-    # 若几乎全选则回退为仅最上方原子
     if len(adsorbate_indices) >= total_atoms or len(adsorbate_indices) == 0:
         adsorbate_indices = [int(np.argmax(coords))]
 
@@ -103,9 +97,7 @@ def write_freq_poscar(output_path, atoms, free_indices, comment="Frequency Analy
     cell = atoms.get_cell()
     symbols = atoms.get_chemical_symbols()
     coords = atoms.get_positions()
-    total_atoms = len(atoms)
 
-    # 统计元素与原子数
     element_order = []
     counts_dict = {}
     for s in symbols:
@@ -115,7 +107,6 @@ def write_freq_poscar(output_path, atoms, free_indices, comment="Frequency Analy
         counts_dict[s] += 1
     counts = [counts_dict[e] for e in element_order]
 
-    # 重排坐标使得相同元素连续
     sorted_indices = []
     for el in element_order:
         for idx, s in enumerate(symbols):
@@ -153,7 +144,6 @@ def run_freq_workflow(args=None):
         print("[-] 错误: 频率分析模块强依赖 ASE 库，请先安装: pip install ase")
         return
 
-    # 1. 结构资产优先锁定上一轮收敛的 CONTCAR
     src_structure = base_dir / "CONTCAR" if (base_dir / "CONTCAR").exists() and (base_dir / "CONTCAR").stat().st_size > 0 else base_dir / "POSCAR"
     if not src_structure.exists() or src_structure.stat().st_size == 0:
         print("[-] 错误: 当前目录下未检测到任何有效的 CONTCAR 或 POSCAR 结构！")
@@ -163,7 +153,6 @@ def run_freq_workflow(args=None):
     atoms = ase_read(str(src_structure))
     total_atoms = len(atoms)
 
-    # 2. 拓扑与真空维度分析
     sys_type, vac_axis, adsorbate_idx, substrate_idx = analyze_system_geometry(atoms)
     free_atoms_indices = []
 
@@ -197,7 +186,6 @@ def run_freq_workflow(args=None):
             free_atoms_indices = adsorbate_idx
             print(f"  [√] 策略应用: 彻底冻结全部基底，仅放开吸附质 {len(adsorbate_idx)} 个原子振动。")
 
-    # 3. 部署专属工作目录并导出 POSCAR
     target_dir.mkdir(parents=True, exist_ok=True)
     out_poscar = target_dir / "POSCAR"
     write_freq_poscar(
@@ -208,7 +196,6 @@ def run_freq_workflow(args=None):
     )
     print(f"\n[+] 结构已写入: ./{target_folder}/POSCAR (含精确 Selective dynamics 标记)")
 
-    # 4. 继承必要配置文件
     for f in ["POTCAR", "KPOINTS", "vasp_slurm.sh"]:
         if (base_dir / f).exists() and (base_dir / f).stat().st_size > 0:
             shutil.copy2(base_dir / f, target_dir / f)
@@ -216,7 +203,6 @@ def run_freq_workflow(args=None):
     if not (target_dir / "POTCAR").exists():
         subprocess.run(['vaspkit'], cwd=target_dir, input="103\n", text=True, capture_output=True)
 
-    # 5. INCAR 继承与有限位移法频率计算参数注入
     dest_incar = target_dir / "INCAR"
     if (base_dir / "INCAR").exists():
         shutil.copy2(base_dir / "INCAR", dest_incar)
@@ -225,18 +211,17 @@ def run_freq_workflow(args=None):
 
     inherited_algo = get_inherited_algo()
     freq_overrides = {
-        'PREC': 'Accurate',     # 频率计算需要超高数值精度
-        'IBRION': 5,            # 有限位移法求解动力学矩阵 (Hessian)
-        'POTIM': 0.015,         # 步长 0.015 A
-        'NFREE': 2,             # 正负双向中心差分
-        'NSW': 1,               # 频率计算强制 NSW = 1
-        'EDIFF': '1E-06',       # 严格自洽收敛，确保力梯度准确
+        'PREC': 'Accurate',
+        'IBRION': 5,
+        'POTIM': 0.015,
+        'NFREE': 2,
+        'NSW': 1,
+        'EDIFF': '1E-06',
         'ALGO': inherited_algo,
         'LWAVE': '.FALSE.',
         'LCHARG': '.FALSE.'
     }
 
-    # 锁定母版精细 FFT 网格
     grid = get_fft_grid_from_outcar(".")
     if grid:
         freq_overrides.update(grid)
@@ -249,7 +234,6 @@ def run_freq_workflow(args=None):
     smart_modify_incar(dest_incar, freq_overrides, to_disable=to_disable)
     print(f"[√] 频率计算专用 INCAR 配置完成 (已激活 IBRION=5, POTIM=0.015, NFREE=2, NSW=1, EDIFF=1E-6)")
 
-    # 6. 后处理指引说明
     print("\n" + "=" * 90)
     print(f"[√] 🎉 频率计算环境准备就绪！执行目录: {target_dir.resolve()}/")
     print(f"    💡 计算收敛后，可使用以下方案一键提取自由能修正 (ZPE, H_thermal, -TS):")
@@ -257,10 +241,9 @@ def run_freq_workflow(args=None):
     print(f"       👉 cd ./{target_folder} && vaspkit -task 502  (气态分子自由能修正)")
     print("=" * 90)
 
-    # 7. 可选派发 Slurm 作业
+    # 统一使用 TaskSubmitter 提交
     slurm_script = target_dir / "vasp_slurm.sh"
     if slurm_script.exists():
         sub_choice = input("\n[?] 是否立即调用 sbatch 提交该作业？ (y/n, 回车默认 y): ").strip().lower() or 'y'
         if sub_choice == 'y':
-            res = subprocess.run(["sbatch", "vasp_slurm.sh"], cwd=target_dir, capture_output=True, text=True)
-            print(f"  🚀 集群提交响应: {res.stdout.strip()}\n")
+            TaskSubmitter.submit_job(target_dir, "vasp_slurm.sh", desc="Frequency Calculation")

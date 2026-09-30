@@ -8,6 +8,7 @@ from pathlib import Path
 
 from core import parse_poscar, get_fft_grid_from_outcar, smart_modify_incar
 from .esc_core import get_inherited_algo
+from ui import TaskSubmitter
 
 
 def detect_vacuum_axis(cell, coords_cart):
@@ -133,10 +134,9 @@ def run_wf_workflow(args=None):
     print(f"[√] 🎉 功函数静态计算环境装配大功告成！执行目录: {target_dir.resolve()}/")
     print("=" * 90)
 
-    # 5. 可选自动派发 Slurm 计算
+    # 5. 可选自动派发 Slurm 计算 (统一收归至 TaskSubmitter)
     slurm_script = target_dir / "vasp_slurm.sh"
     if slurm_script.exists():
         sub_choice = input("\n[?] 是否立即调用 sbatch 提交该作业？ (y/n, 回车默认 y): ").strip().lower() or 'y'
         if sub_choice == 'y':
-            res = subprocess.run(["sbatch", "vasp_slurm.sh"], cwd=target_dir, capture_output=True, text=True)
-            print(f"  🚀 集群提交响应: {res.stdout.strip()}\n")
+            TaskSubmitter.submit_job(target_dir, "vasp_slurm.sh", desc="WF Work Function")

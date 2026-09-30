@@ -3,6 +3,7 @@ import shutil
 from pathlib import Path
 from core import get_fft_grid_from_outcar, smart_modify_incar
 from .common import apply_vaspkit_kpoints
+from ui import TaskSubmitter
 
 
 def run_geo_workflow(args=None):
@@ -60,3 +61,9 @@ def run_geo_workflow(args=None):
 
     smart_modify_incar(target_dir / "INCAR", overrides, to_disable=[])
     print("=" * 80 + "\n[√] 🎉 固定单胞几何结构弛豫环境组装大功告成！\n")
+
+    # 统一使用 TaskSubmitter 处理提交
+    if (target_dir / "vasp_slurm.sh").exists():
+        sub_choice = input("[?] 是否立即提交 GEO 优化作业？ (y/n, 回车默认 y): ").strip().lower() or 'y'
+        if sub_choice == 'y':
+            TaskSubmitter.submit_job(target_dir, "vasp_slurm.sh", desc="GEO Optimization")

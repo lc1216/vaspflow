@@ -7,6 +7,7 @@ import shutil
 import subprocess
 from pathlib import Path
 from core import get_fft_grid_from_outcar, smart_modify_incar, parse_poscar
+from ui import TaskSubmitter
 
 # =========================================================================
 # 常量定义与公共工具函数
@@ -196,7 +197,6 @@ def _daemon_dos_listener(base_container_dir: Path, target_folder_name: str, job_
         log.flush()
 
         pending_jobs = list(job_records)
-        # defect/dos 总临时收纳目录
         master_dos_dir = base_container_dir / "dos"
         master_dos_dir.mkdir(exist_ok=True)
 
@@ -219,9 +219,7 @@ def _daemon_dos_listener(base_container_dir: Path, target_folder_name: str, job_
                     log.flush()
             pending_jobs = still_active
 
-        # -------------------------------------------------------------
         # 所有任务完工后：打包 defect/dos 并彻底删除 defect/dos 文件夹
-        # -------------------------------------------------------------
         log.write(f"\n[{time.strftime('%Y-%m-%d %H:%M:%S')}] [*] 所有子目录任务均已处理完毕！开始执行 defect/dos 总归档打包...\n")
         log.flush()
 
@@ -254,7 +252,7 @@ def _daemon_dos_listener(base_container_dir: Path, target_folder_name: str, job_
 # =========================================================================
 
 def _execute_single_dos(source_dir: Path, target_folder_name='dos'):
-    """在指定的单个计算目录下构建 DOS 静态环境并提交 Slurm 任务，返回 Job ID"""
+    """在指定的单个计算目录下构建 DOS 静态环境并统一通过 TaskSubmitter 提交"""
     tp = source_dir / target_folder_name
     tp.mkdir(exist_ok=True)
 
@@ -288,21 +286,8 @@ def _execute_single_dos(source_dir: Path, target_folder_name='dos'):
 
     smart_modify_incar(tp / "INCAR", targets, ["NSW", "ISIF", "IBRION", "EDIFFG"])
 
-    # 5. Slurm 自动派发
-    slurm_script = tp / "vasp_slurm.sh"
-    if slurm_script.exists():
-        submit_res = subprocess.run(["sbatch", "vasp_slurm.sh"], cwd=tp, capture_output=True, text=True)
-        if submit_res.returncode == 0:
-            m = re.search(r'Submitted\s+batch\s+job\s+(\d+)', submit_res.stdout.strip(), re.IGNORECASE)
-            jid = m.group(1) if m else submit_res.stdout.strip()
-            print(f"      [√] 成功生成并提交 -> Job ID: {jid}")
-            return jid
-        else:
-            print(f"      [-] 自动提交失败: {submit_res.stderr.strip()}")
-            return None
-    else:
-        print(f"      [!] 提示: {tp.name}/ 目录下未检测到 vasp_slurm.sh 脚本，跳过自动提交。")
-        return None
+    # 5. 提交统一收归至 TaskSubmitter
+    return TaskSubmitter.submit_job(tp, "vasp_slurm.sh", desc=f"DOS for {source_dir.name}")
 
 def run_dos_workflow(args):
     """🚀 标准常规 DOS 态密度工作流 (单任务或高通量批量派发 + defect/dos 资产归集与打包)"""
@@ -319,32 +304,7 @@ def run_dos_workflow(args):
         jid = _execute_single_dos(base_dir, target_dir_name)
         if jid:
             log_file = base_dir / "dos_daemon.log"
-            print(f"\n  🚀 单任务已提交！后台守护进程监听 Job ID: {jid} ...")
-            try:
-                pid = os.fork()
-                if pid > 0:
-                    print(f"  [√] 后台守护已启动 (PID: {pid})，计算完成后自动提取数据。\n")
-                    return
-            except OSError:
-                _daemon_dos_listener(base_dir, target_dir_name, [(base_dir, jid)], log_file)
-                return
-
-            os.setsid()
-            try:
-                pid2 = os.fork()
-                if pid2 > 0: sys.exit(0)
-            except OSError:
-                pass
-
-            sys.stdout.flush()
-            sys.stderr.flush()
-            with open(os.devnull, 'r') as devnull_r, open(log_file, 'a') as devnull_w:
-                os.dup2(devnull_r.fileno(), sys.stdin.fileno())
-                os.dup2(devnull_w.fileno(), sys.stdout.fileno())
-                os.dup2(devnull_w.fileno(), sys.stderr.fileno())
-
-            _daemon_dos_listener(base_dir, target_dir_name, [(base_dir, jid)], log_file)
-            sys.exit(0)
+            TaskSubmitter.daemonize(_daemon_dos_listener, base_dir, target_dir_name, [(base_dir, jid)], log_file=log_file)
         return
 
     # -------------------------------------------------------------
@@ -357,7 +317,6 @@ def run_dos_workflow(args):
         print("[-] 错误: 当前目录下未发现任何可检查的子计算目录！")
         sys.exit(1)
 
-    # 严格按 del 扣取原子数升序排序 (如 Na15_del1 -> Na14_del2 ...)
     all_sub_dirs.sort(key=lambda d: (_extract_del_count(d.name), d.name))
 
     ready_dirs = []
@@ -374,16 +333,11 @@ def run_dos_workflow(args):
     print(f"    • 已完成优化并就绪 (Ready)   : {len(ready_dirs)} 个")
     print(f"    • 未完成/缺少收敛输出 (Unready) : {len(unready_dirs)} 个")
 
-    if unready_dirs:
-        print("\n[-] 以下子目录尚未算完 (缺少必要收敛资产，将自动跳过):")
-        for d, missing in unready_dirs:
-            print(f"    × {d.name:<20s} -> 缺失: {', '.join(missing)}")
-
     if not ready_dirs:
-        print("\n[-] 提示: 未发现任何同时具备 [CONTCAR, INCAR, POTCAR, CHGCAR, KPOINTS, OUTCAR, WAVECAR] 的就绪子目录，流程中止。")
+        print("\n[-] 提示: 未发现任何同时具备完整收敛资产的就绪子目录，流程中止。")
         return
 
-    print("\n[√] 以下已就绪子目录将按扣除原子数升序 (del 由小到大) 依次提交:")
+    print("\n[√] 以下已就绪子目录将按扣除原子数升序依次提交:")
     for idx, d in enumerate(ready_dirs, 1):
         del_num = _extract_del_count(d.name)
         del_tag = f"扣除 {del_num} 个原子" if del_num != 999999 else "默认次序"
@@ -414,40 +368,8 @@ def run_dos_workflow(args):
         for c_dir, jid in job_records:
             log.write(f"已提交: {c_dir.name:<24s} -> Job ID: {jid}\n")
 
-    print("\n" + "-" * 90)
-    print(f"  🚀 成功调度 {len(job_records)} 个 DOS 任务！正在将后处理与压缩监听注入后台守护进程...")
-    print(f"  📄 实时守护日志保存在: ./{log_file_path.name}")
-    print(f"  📦 计算完工后核心资产将汇总至: ./{base_dir.name}/dos//")
-    print(f"  📦 全部结束时将自动打包为: ./{base_dir.name}/dos_all_results.tar.gz 并删除中间汇总目录 defect/dos/")
-    print(f"  💡 注: 各个子计算任务目录内的 dos/ 文件夹（包含 WAVECAR 等）将完好保留！")
-    print("-" * 90)
-
-    try:
-        pid = os.fork()
-        if pid > 0:
-            print(f"[√] 后台守护进程注入成功 (Daemon PID: {pid})！控制权已安全交还终端。\n")
-            return
-    except OSError:
-        _daemon_dos_listener(base_dir, target_dir_name, job_records, log_file_path)
-        return
-
-    os.setsid()
-    try:
-        pid2 = os.fork()
-        if pid2 > 0:
-            sys.exit(0)
-    except OSError:
-        pass
-
-    sys.stdout.flush()
-    sys.stderr.flush()
-    with open(os.devnull, 'r') as devnull_r, open(log_file_path, 'a') as devnull_w:
-        os.dup2(devnull_r.fileno(), sys.stdin.fileno())
-        os.dup2(devnull_w.fileno(), sys.stdout.fileno())
-        os.dup2(devnull_w.fileno(), sys.stderr.fileno())
-
-    _daemon_dos_listener(base_dir, target_dir_name, job_records, log_file_path)
-    sys.exit(0)
+    # 守护进程统一交由 TaskSubmitter 注入
+    TaskSubmitter.daemonize(_daemon_dos_listener, base_dir, target_dir_name, job_records, log_file=log_file_path)
 
 # =========================================================================
 # 2. DOS_90 专属工具函数 (仅供 dos_90 使用)
@@ -739,14 +661,5 @@ def run_dos_90_workflow(args):
     smart_modify_incar(tp / "INCAR", targets, ["NSW", "ISIF", "IBRION", "EDIFFG"])
     print(f"[√] INCAR 配置已就绪 (LWANNIER90 = .TRUE., ISYM = 0, 继承 ALGO = {inherited_algo})。")
 
-    # 7. 提交 Slurm 作业
-    slurm_script = tp / "vasp_slurm.sh"
-    if slurm_script.exists():
-        print(f"  🚀 正在向 Slurm 调度器自动派发作业: cd ./{target_dir} && sbatch vasp_slurm.sh ...")
-        submit_res = subprocess.run(["sbatch", "vasp_slurm.sh"], cwd=tp, capture_output=True, text=True)
-        if submit_res.returncode == 0:
-            print(f"  [√] 提交成功！调度器反馈: {submit_res.stdout.strip()}")
-        else:
-            print(f"  [-] 自动提交失败: {submit_res.stderr.strip()}")
-    else:
-        print("  [-] 提示: 未检测到 vasp_slurm.sh，跳过自动提交。")
+    # 7. 统一使用 TaskSubmitter 派发任务
+    TaskSubmitter.submit_job(tp, "vasp_slurm.sh", desc="Wannier90 DOS")

@@ -8,11 +8,7 @@ import subprocess
 from pathlib import Path
 
 from core import smart_modify_incar, parse_poscar, setup_magmom_and_u, TM_DATA
-
-
-def parse_job_id(text):
-    m = re.search(r'Submitted\s+batch\s+job\s+(\d+)', text, re.IGNORECASE)
-    return m.group(1) if m else None
+from ui import TaskSubmitter
 
 
 def wait_slurm_jobs(job_records, log, interval=20):
@@ -144,9 +140,9 @@ def extract_thermo_data(oszicar_heat, oszicar_cool, potim_heat, potim_cool, outp
     return True
 
 
-def _daemon_aimd_anneal_loop(anneal_dir, heat_jid, cool_params, log_file):
+def _daemon_aimd_anneal_loop(anneal_dir, heat_jid, cool_params, log_file_path=None):
     """后台退火淬火守护进程体"""
-    with open(log_file, "a", encoding="utf-8") as log:
+    with open(log_file_path, "a", encoding="utf-8") as log:
         log.write(f"\n{'=' * 80}\n")
         log.write(f"⏱️  [VASPFLOW 退火守护进程已激活] PID: {os.getpid()}\n")
         log.write(f"    工作根目录: {anneal_dir.resolve()}\n")
@@ -195,10 +191,9 @@ def _daemon_aimd_anneal_loop(anneal_dir, heat_jid, cool_params, log_file):
             nblock=nblock_val
         )
 
-        res = subprocess.run(["sbatch", "vasp_slurm.sh"], cwd=cool_dir, capture_output=True, text=True)
-        cool_jid = parse_job_id(res.stdout)
+        cool_jid = TaskSubmitter.submit_job(cool_dir, "vasp_slurm.sh", desc="AIMD Cool Stage", verbose=False)
         if not cool_jid:
-            log.write(f"[-] 降温任务提交失败: {res.stderr}\n")
+            log.write(f"[-] 降温任务提交失败！\n")
             log.flush()
             sys.exit(1)
 
@@ -299,19 +294,11 @@ def run_anneal_workflow(args=None):
         nblock=nblock_val
     )
 
-    slurm_script = heat_dir / "vasp_slurm.sh"
-    if not slurm_script.exists():
-        print("[-] 错误: 未检测到 vasp_slurm.sh 脚本，无法自动提交任务！")
-        return
-
-    print(f"  🚀 正在向集群派发 {target_name}/heat 升温阶段计算...")
-    res = subprocess.run(["sbatch", "vasp_slurm.sh"], cwd=heat_dir, capture_output=True, text=True)
-    heat_jid = parse_job_id(res.stdout)
+    # 统一使用 TaskSubmitter 派发升温作业
+    heat_jid = TaskSubmitter.submit_job(heat_dir, "vasp_slurm.sh", desc="AIMD Heat Stage")
     if not heat_jid:
-        print(f"[-] 提交失败: {res.stderr}")
+        print("[-] 提交失败，退出。")
         return
-
-    print(f"      [+] 升温任务提交成功: Job ID {heat_jid}")
 
     cool_params = {
         't_heat': t_heat,
@@ -339,30 +326,5 @@ def run_anneal_workflow(args=None):
     print("  💡 终端控制权已释放，您可以继续在此窗口进行其他操作。")
     print("-" * 90)
 
-    try:
-        pid = os.fork()
-        if pid > 0:
-            print(f"[√] 后台守护进程注入成功 (Daemon PID: {pid})！退出当前前台会话。\n")
-            return
-    except OSError as e:
-        print(f"[-] Fork 失败，回退至前台执行: {e}")
-        _daemon_aimd_anneal_loop(anneal_dir, heat_jid, cool_params, log_file)
-        return
-
-    os.setsid()
-    try:
-        pid2 = os.fork()
-        if pid2 > 0:
-            sys.exit(0)
-    except OSError:
-        pass
-
-    sys.stdout.flush()
-    sys.stderr.flush()
-    with open(os.devnull, 'r') as devnull_r, open(log_file, 'a') as devnull_w:
-        os.dup2(devnull_r.fileno(), sys.stdin.fileno())
-        os.dup2(devnull_w.fileno(), sys.stdout.fileno())
-        os.dup2(devnull_w.fileno(), sys.stderr.fileno())
-
-    _daemon_aimd_anneal_loop(anneal_dir, heat_jid, cool_params, log_file)
-    sys.exit(0)
+    # 统一使用 TaskSubmitter 注入守护
+    TaskSubmitter.daemonize(_daemon_aimd_anneal_loop, anneal_dir, heat_jid, cool_params, log_file=log_file)

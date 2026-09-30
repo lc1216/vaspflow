@@ -15,6 +15,7 @@ except ImportError:
     ASE_AVAILABLE = False
 
 from core import smart_modify_incar, parse_poscar, setup_magmom_and_u, TM_DATA
+from ui import TaskSubmitter
 
 
 def run_dp_gen_workflow(args=None):
@@ -102,7 +103,6 @@ def run_dp_gen_workflow(args=None):
     nblock_raw = input("  [?] 轨迹写入频率 NBLOCK (回车默认 1, 长跑推荐 10): ").strip()
     nblock_val = int(nblock_raw) if nblock_raw.isdigit() else 1
 
-    # 解析母版自旋与 U 特征
     parent_has_spin = False
     shared_u_dict = {el: data['u_default'] for el, data in TM_DATA.items()}
     if (root_dir / "INCAR").exists():
@@ -117,7 +117,6 @@ def run_dp_gen_workflow(args=None):
         except Exception:
             pass
 
-    # 计算总任务量并确认
     total_structures = sum(sample_list)
     total_jobs = total_structures * len(temp_list)
     print("\n" + "=" * 70)
@@ -132,7 +131,6 @@ def run_dp_gen_workflow(args=None):
     dp_root.mkdir(parents=True, exist_ok=True)
     generated_folders = []
 
-    # 5. 高通量笛卡尔积空间生成
     global_seed_counter = 42
     print("\n[*] 正在批量构筑无序构型空间与分发动力学并行目录...")
 
@@ -149,42 +147,34 @@ def run_dp_gen_workflow(args=None):
         sample_idx = 1
 
         while sample_idx <= num_samples:
-            # 采用独立的随机数洗牌保障无序构型的独立性
             rng = random.Random(global_seed_counter)
             global_seed_counter += 1
             picked_indices = tuple(sorted(rng.sample(target_global_indices, num_del)))
 
-            # 排除由于极小体系可能导致的重复无序构型
             if picked_indices in generated_unique_patterns and len(target_global_indices) > 5:
                 continue
             generated_unique_patterns.add(picked_indices)
 
-            # 构筑当前无序结构
             surviving_atoms = [atoms[i] for i in range(len(atoms)) if i not in set(picked_indices)]
             struct_atoms = atoms.copy()
             del struct_atoms[[i for i in range(len(atoms))]]
             for a in surviving_atoms:
                 struct_atoms.append(a)
 
-            # 为该构型匹配所有设定的温度
             for temp_k in temp_list:
                 dir_name = f"c{conc:.2f}_s{sample_idx:02d}_{int(temp_k)}K"
                 sub_dir = dp_root / dir_name
                 sub_dir.mkdir(parents=True, exist_ok=True)
                 generated_folders.append(sub_dir)
 
-                # 导出 POSCAR
                 ase_write(str(sub_dir / "POSCAR"), struct_atoms, format="vasp", direct=True)
 
-                # 分发调度脚本
                 if (root_dir / "vasp_slurm.sh").exists():
                     shutil.copy2(root_dir / "vasp_slurm.sh", sub_dir / "vasp_slurm.sh")
 
-                # 配平 POTCAR 与 Gamma 点 KPOINTS
                 subprocess.run(['vaspkit'], cwd=sub_dir, input="103\n", text=True, capture_output=True)
                 subprocess.run(['vaspkit'], cwd=sub_dir, input="102\n1\n1 1 1\n", text=True, capture_output=True)
 
-                # 继承母版 INCAR 并注入 AIMD 参数
                 if (root_dir / "INCAR").exists():
                     shutil.copy2(root_dir / "INCAR", sub_dir / "INCAR")
                 else:
@@ -216,7 +206,6 @@ def run_dp_gen_workflow(args=None):
 
                 to_disable = ['EDIFFG', 'SPRING', 'IMAGES', 'LCLIMB', 'ICHAIN', 'IOPT']
 
-                # 自适应重构 MAGMOM
                 p_elements, p_counts, p_has_tm, _, p_only_metals = parse_poscar(sub_dir / "POSCAR")
                 if parent_has_spin and not p_only_metals:
                     mag_str, ldaul, ldauu, ldauj = setup_magmom_and_u(p_elements, p_counts, p_has_tm, context_name="AIMD-DP", u_dict=shared_u_dict)
@@ -233,13 +222,8 @@ def run_dp_gen_workflow(args=None):
     print(f"[√] 🎉 神经网络力场全套并行执行矩阵构建完毕！共生成 {len(generated_folders)} 个独立采样目录。")
     print("=" * 95)
 
-    # 6. 集群批量并发提交控制
+    # 6. 集群批量并发提交控制 (统一收归至 TaskSubmitter)
     batch_sub = input("\n[?] 是否立即向集群批量提交上述所有生成的采样作业？ (y/n, 回车默认 n): ").strip().lower() or 'n'
     if batch_sub == 'y':
-        print("\n[*] 正在向 Slurm 调度队列批量派发计算:")
-        for s_dir in generated_folders:
-            slurm_f = s_dir / "vasp_slurm.sh"
-            if slurm_f.exists():
-                res = subprocess.run(["sbatch", "vasp_slurm.sh"], cwd=s_dir, capture_output=True, text=True)
-                print(f"  -> [{s_dir.name}]: {res.stdout.strip()}")
-        print("\n[√] 全部计算已成功分发完毕。\n")
+        job_queue = [(s_dir.name, s_dir, "AIMD-DP") for s_dir in generated_folders]
+        TaskSubmitter.submit_batch(job_queue, "vasp_slurm.sh")

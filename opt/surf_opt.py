@@ -9,6 +9,7 @@ from pathlib import Path
 
 from core import parse_poscar, setup_magmom_and_u, smart_modify_incar, TM_DATA, TRANSITION_METALS
 from .common import apply_vaspkit_kpoints
+from ui import TaskSubmitter
 
 
 def detect_vacuum_axis(cell, coords_cart):
@@ -20,11 +21,9 @@ def detect_vacuum_axis(cell, coords_cart):
         vals = np.sort(coords_cart[:, axis_idx])
         cell_len = np.linalg.norm(cell[axis_idx])
 
-        # 内部相邻原子最大间距
         diffs = np.diff(vals)
         max_internal_gap = np.max(diffs) if len(diffs) > 0 else 0.0
 
-        # 跨周期边界间隙 (最上方原子到最下方原子跨越晶格边缘的距离)
         periodic_gap = (vals[0] + cell_len) - vals[-1]
         actual_max_gap = max(max_internal_gap, periodic_gap)
         max_gaps.append(actual_max_gap)
@@ -125,7 +124,6 @@ def run_surf_opt_workflow(args=None):
     print(f"[*] 成功定位表面结构源文件: {src_structure.name}")
     print(f"[*] 正在从输入结构中流式解耦晶格几何...")
 
-    # 读取晶胞与笛卡尔坐标
     with open(src_structure, 'r', encoding='utf-8', errors='ignore') as f:
         raw_lines = [l.strip() for l in f if l.strip()]
 
@@ -185,7 +183,6 @@ def run_surf_opt_workflow(args=None):
             break
         print("[-] 格式错误，请重新输入范围 (如 0 5)。")
 
-    # 判定固定掩码（考虑负数微小漂移容差 -0.5 Å）
     cutoff_min = min_coord + d_low - 0.5
     cutoff_max = min_coord + d_high
 
@@ -201,15 +198,13 @@ def run_surf_opt_workflow(args=None):
     relaxed_count = total_atoms - fixed_count
     print(f"\n  [√] 原子约束设定成功: 共锁定固定 【{fixed_count}】 个原子 (F F F)，剩余 【{relaxed_count}】 个原子自由弛豫 (T T T)。")
 
-    # 4. 创建目标工作目录，移动并重命名 POSCAR_surf -> target_dir/POSCAR
+    # 4. 创建目标工作目录
     target_dir.mkdir(parents=True, exist_ok=True)
     dest_poscar = target_dir / "POSCAR"
 
-    # 将原文件移动至子目录并更名为 POSCAR
     shutil.move(str(src_structure), str(dest_poscar))
     print(f"  [+] 已将 【POSCAR_surf】 移动并重命名为: ./{target_folder}/POSCAR")
 
-    # 覆写为带有 Selective dynamics 与固定标记的格式
     write_selective_poscar(
         output_path=dest_poscar,
         cell=cell,
@@ -228,7 +223,6 @@ def run_surf_opt_workflow(args=None):
     kspace_input = input("  [?] 请输入表面体系 K-Spacing (单位 2*pi/A, 回车默认 0.04, 输入 0 为单 Gamma): ").strip() or "0.04"
     apply_vaspkit_kpoints(target_dir, kspace_input)
 
-    # 自动将真空层方向的 K 点锁定为 1
     kpoints_f = target_dir / "KPOINTS"
     if kpoints_f.exists() and kspace_input not in ["0", "0.0"]:
         try:
@@ -245,7 +239,7 @@ def run_surf_opt_workflow(args=None):
         except Exception:
             pass
 
-    # 6. INCAR 继承、自旋重构与 Hubbard U 配平
+    # 6. INCAR 继承与调整
     parent_incar = base_dir / "INCAR"
     dest_incar = target_dir / "INCAR"
     if parent_incar.exists():
@@ -346,7 +340,6 @@ def run_surf_opt_workflow(args=None):
 
     smart_modify_incar(dest_incar, surf_overrides, to_disable=to_disable)
 
-    # 7. 复制集群调度作业脚本
     if (base_dir / "vasp_slurm.sh").exists():
         shutil.copy2(base_dir / "vasp_slurm.sh", target_dir / "vasp_slurm.sh")
 
@@ -354,9 +347,8 @@ def run_surf_opt_workflow(args=None):
     print(f"[√] 🎉 表面模型弛豫环境构建完毕！执行路径: {target_dir.resolve()}/")
     print("=" * 90)
 
-    slurm_script = target_dir / "vasp_slurm.sh"
-    if slurm_script.exists():
+    # 统一使用 TaskSubmitter 提交
+    if (target_dir / "vasp_slurm.sh").exists():
         sub_choice = input("\n[?] 是否立即调用 sbatch 提交表面弛豫作业？ (y/n, 回车默认 y): ").strip().lower() or 'y'
         if sub_choice == 'y':
-            res = subprocess.run(["sbatch", "vasp_slurm.sh"], cwd=target_dir, capture_output=True, text=True)
-            print(f"  🚀 集群提交响应: {res.stdout.strip()}\n")
+            TaskSubmitter.submit_job(target_dir, "vasp_slurm.sh", desc="SURF Slab Relaxation")

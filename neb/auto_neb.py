@@ -10,11 +10,7 @@ from pathlib import Path
 from .neb1 import run_neb1_workflow
 from .neb2 import run_neb2_workflow
 import conv
-
-
-def parse_job_id(text):
-    m = re.search(r'Submitted\s+batch\s+job\s+(\d+)', text, re.IGNORECASE)
-    return m.group(1) if m else None
+from ui import TaskSubmitter
 
 
 def check_vasp_convergence(calc_dir):
@@ -55,8 +51,8 @@ def wait_slurm_jobs(job_records, log, interval=20):
         remaining = active
 
 
-def _daemon_neb_supervision_loop(neb_dir, is_jid, fs_jid, log_file, spring_val, nsw_val, interp_method):
-    with open(log_file, "a", encoding="utf-8") as log:
+def _daemon_neb_supervision_loop(neb_dir, is_jid, fs_jid, spring_val, nsw_val, interp_method, log_file_path=None):
+    with open(log_file_path, "a", encoding="utf-8") as log:
         log.write(f"\n{'=' * 80}\n")
         log.write(f"⏱️  [VASPFLOW NEB 守护监听已激活] PID: {os.getpid()}\n")
         log.write(f"    工作根目录: {neb_dir.resolve()}\n")
@@ -118,10 +114,9 @@ def _daemon_neb_supervision_loop(neb_dir, is_jid, fs_jid, log_file, spring_val, 
             sys.exit(1)
 
         log.write(f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] 阶段 3: 正在向集群提交 neb/path 寻径任务...\n")
-        res = subprocess.run(["sbatch", "vasp_slurm.sh"], cwd=path_dir, capture_output=True, text=True)
-        path_jid = parse_job_id(res.stdout)
+        path_jid = TaskSubmitter.submit_job(path_dir, "vasp_slurm.sh", desc="NEB Path Search", verbose=False)
         if not path_jid:
-            log.write(f"[-] 提交 NEB 任务失败: {res.stderr}\n")
+            log.write(f"[-] 提交 NEB 任务失败！\n")
             log.flush()
             sys.exit(1)
 
@@ -229,18 +224,9 @@ def run_auto_neb_workflow(args=None):
     print(f"  [√] 资产校验标准: 强制只提取两端 CONTCAR (未收敛直接终止退出)")
     print("-" * 70)
 
-    is_jid, fs_jid = None, None
-    if (is_dir / "vasp_slurm.sh").exists():
-        print("  🚀 正在提交 neb/IS 基态弛豫作业...")
-        res = subprocess.run(["sbatch", "vasp_slurm.sh"], cwd=is_dir, capture_output=True, text=True)
-        is_jid = parse_job_id(res.stdout)
-        print(f"      [+] IS 任务提交成功: Job ID {is_jid}")
-
-    if (fs_dir / "vasp_slurm.sh").exists():
-        print("  🚀 正在提交 neb/FS 基态弛豫作业...")
-        res = subprocess.run(["sbatch", "vasp_slurm.sh"], cwd=fs_dir, capture_output=True, text=True)
-        fs_jid = parse_job_id(res.stdout)
-        print(f"      [+] FS 任务提交成功: Job ID {fs_jid}")
+    # 提交 IS 和 FS 任务 (收归至 TaskSubmitter)
+    is_jid = TaskSubmitter.submit_job(is_dir, "vasp_slurm.sh", desc="NEB IS Endpoint")
+    fs_jid = TaskSubmitter.submit_job(fs_dir, "vasp_slurm.sh", desc="NEB FS Endpoint")
 
     if not is_jid or not fs_jid:
         print("[-] 提示: 未能成功提交或捕获 IS/FS 的 Job ID，跳过后台守护。请手动管理。")
@@ -263,30 +249,14 @@ def run_auto_neb_workflow(args=None):
     print("  💡 终端控制权已释放，您可以继续在此窗口进行其他操作。")
     print("-" * 90)
 
-    try:
-        pid = os.fork()
-        if pid > 0:
-            print(f"[√] 后台守护进程注入成功 (Daemon PID: {pid})！退出当前前台会话。\n")
-            return
-    except OSError as e:
-        print(f"[-] Fork 失败，回退至前台执行: {e}")
-        _daemon_neb_supervision_loop(neb_dir, is_jid, fs_jid, log_file, spring_val, nsw_val, interp_method)
-        return
-
-    os.setsid()
-    try:
-        pid2 = os.fork()
-        if pid2 > 0:
-            sys.exit(0)
-    except OSError:
-        pass
-
-    sys.stdout.flush()
-    sys.stderr.flush()
-    with open(os.devnull, 'r') as devnull_r, open(log_file, 'a') as devnull_w:
-        os.dup2(devnull_r.fileno(), sys.stdin.fileno())
-        os.dup2(devnull_w.fileno(), sys.stdout.fileno())
-        os.dup2(devnull_w.fileno(), sys.stderr.fileno())
-
-    _daemon_neb_supervision_loop(neb_dir, is_jid, fs_jid, log_file, spring_val, nsw_val, interp_method)
-    sys.exit(0)
+    # 后台双重 fork 注入 (收归至 TaskSubmitter)
+    TaskSubmitter.daemonize(
+        _daemon_neb_supervision_loop,
+        neb_dir,
+        is_jid,
+        fs_jid,
+        spring_val,
+        nsw_val,
+        interp_method,
+        log_file=log_file
+    )
