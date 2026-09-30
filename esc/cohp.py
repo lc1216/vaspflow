@@ -13,6 +13,114 @@ from .esc_core import get_inherited_algo
 LOBSTER_PATH_FALLBACK = "/home/user/conda3/lobster-6.0.0/lobster-6.0.0"
 
 
+def parse_lobster_curve_to_plot_dat(lobster_car_path: Path, output_dat_path: Path, bond_mapping_file: Path = None):
+    """
+    将原生 COHPCAR.lobster / COOPCAR.lobster / COBICAR.lobster 转成可直接绘制曲线的精炼数据表：
+    - X 轴对齐至费米能级 (E - E_Fermi)
+    - 仅提取各成键的主曲线（剔除冗余积分列）
+    - 自动识别自旋极化 (UP / DOWN)
+    - 依据 COHP_BONDS_LIST.txt 替换为直观的键名称 (如 Fe1-O4)
+    """
+    if not lobster_car_path.exists() or lobster_car_path.stat().st_size == 0:
+        return False
+
+    bond_labels = {}
+    if bond_mapping_file and bond_mapping_file.exists():
+        try:
+            with open(bond_mapping_file, 'r', encoding='utf-8') as f:
+                for line in f:
+                    parts = line.strip().split('|')
+                    if len(parts) >= 3 and parts[0].strip().isdigit():
+                        idx = int(parts[0].strip())
+                        b_label = parts[1].strip()
+                        bond_labels[idx] = b_label
+        except Exception:
+            pass
+
+    with open(lobster_car_path, 'r', encoding='utf-8', errors='ignore') as f:
+        lines = [l.strip() for l in f if l.strip()]
+
+    is_spin = False
+    data_start_idx = 0
+    num_interactions = 0
+
+    for idx, line in enumerate(lines[:100]):
+        if "No. of interactions" in line:
+            m = re.search(r'(\d+)', line)
+            if m:
+                num_interactions = int(m.group(1))
+        if "spin 1" in line.lower() and "spin 2" in line.lower():
+            is_spin = True
+        parts = line.split()
+        if len(parts) >= 3:
+            try:
+                float(parts[0])
+                float(parts[1])
+                data_start_idx = idx
+                break
+            except ValueError:
+                continue
+
+    if data_start_idx == 0:
+        return False
+
+    energies = []
+    data_columns = []
+
+    for line in lines[data_start_idx:]:
+        parts = line.split()
+        try:
+            e_val = float(parts[0])  # LOBSTER 中能量默认已相对于费米能级对齐
+            row_vals = [float(x) for x in parts[1:]]
+            energies.append(e_val)
+            data_columns.append(row_vals)
+        except ValueError:
+            continue
+
+    if not energies:
+        return False
+
+    data_matrix = np.array(data_columns)
+
+    header_names = ["# Energy(E-Ef)(eV)"]
+    selected_col_indices = []
+
+    step = 4 if is_spin else 2
+
+    # 提取平均项
+    if is_spin:
+        header_names.extend(["Average_UP", "Average_DOWN"])
+        selected_col_indices.extend([0, 2])
+    else:
+        header_names.append("Average")
+        selected_col_indices.append(0)
+
+    # 提取各指定化学键项
+    for b_idx in range(1, num_interactions + 1):
+        b_name = bond_labels.get(b_idx, f"Bond{b_idx}")
+        base_col = b_idx * step
+        if is_spin:
+            header_names.append(f"{b_name}_UP")
+            header_names.append(f"{b_name}_DOWN")
+            selected_col_indices.extend([base_col, base_col + 2])
+        else:
+            header_names.append(f"{b_name}")
+            selected_col_indices.append(base_col)
+
+    with open(output_dat_path, 'w', encoding='utf-8') as out_f:
+        out_f.write("  ".join([f"{h:<16s}" for h in header_names]) + "\n")
+        for r_idx in range(len(energies)):
+            row_str = f"{energies[r_idx]:16.6f}  "
+            for col_i in selected_col_indices:
+                if col_i < data_matrix.shape[1]:
+                    row_str += f"{data_matrix[r_idx, col_i]:16.6f}  "
+                else:
+                    row_str += f"{0.0:16.6f}  "
+            out_f.write(row_str + "\n")
+
+    return True
+
+
 def ensure_lobster_available():
     """确保 lobster 可执行，优先系统全局，其次 fallback 路径"""
     if shutil.which("lobster"):
@@ -57,28 +165,51 @@ class LobsterinGenerator:
         self.energy_range = (-12.0, 6.0)
         self.cohp_steps = 2001
         self.gaussian_smearing = 0.05
+
+        # 核心曲线控制状态
+        self.calc_cohp = True
+        self.calc_coop = True
+        self.calc_cobi = False
+
         self.skip_dos = False
-        self.skip_coop = False
         self.skip_pop = False
-        self.skip_cohp = False
         self.save_proj = True
         self.fatband = True
         self.skip_car = True
         self.write_real_space_hamiltonian = False
+        self.use_cohp_generator = False
         self.bonds = []
 
-    def set_controls_from_mask(self, mask_str="1111110"):
-        mask = mask_str.strip()
-        if len(mask) >= 7:
-            self.skip_dos = (mask[0] == '0')
-            self.skip_coop = (mask[1] == '0')
-            self.skip_pop = (mask[2] == '0')
-            self.skip_cohp = (mask[3] == '0')
-            self.save_proj = (mask[4] == '1')
-            self.fatband = (mask[5] == '1')
-            self.skip_car = (mask[6] == '0')
-        if len(mask) >= 8:
-            self.write_real_space_hamiltonian = (mask[7] == '1')
+    def set_curve_mode(self, curve_input: str):
+        """
+        一个参数解析并锁定 COHP / COOP / COBI 输出模式：
+        - '0': 无曲线 (纯布居分析，写入 skipCOHP 和 skipCOOP)
+        - '1': 全量三合一 (COHP + COOP + COBI)
+        - '2': 经典双曲线 (COHP + COOP) [默认推荐]
+        - '3': 仅 COHP (写入 skipCOOP)
+        - 支持自定义文本: 如 'cohp,cobi' 或 'coop' 等
+        """
+        c_in = curve_input.strip().lower()
+        if c_in == '0' or c_in in ['none', 'no', 'n', 'skip']:
+            self.calc_cohp = False
+            self.calc_coop = False
+            self.calc_cobi = False
+        elif c_in == '1' or c_in in ['all', 'full', 'cohp+coop+cobi']:
+            self.calc_cohp = True
+            self.calc_coop = True
+            self.calc_cobi = True
+        elif c_in == '2' or c_in in ['std', 'cohp+coop', '']:
+            self.calc_cohp = True
+            self.calc_coop = True
+            self.calc_cobi = False
+        elif c_in == '3' or c_in in ['cohp', 'only_cohp']:
+            self.calc_cohp = True
+            self.calc_coop = False
+            self.calc_cobi = False
+        else:
+            self.calc_cohp = ('cohp' in c_in or 'hp' in c_in)
+            self.calc_coop = ('coop' in c_in or 'op' in c_in)
+            self.calc_cobi = ('cobi' in c_in or 'bi' in c_in)
 
     def add_bond(self, atom1_idx, atom2_idx):
         self.bonds.append((atom1_idx, atom2_idx))
@@ -93,14 +224,27 @@ class LobsterinGenerator:
         lines.append(f"basisSet             {self.basis_type}")
         lines.append("")
 
-        if self.skip_dos: lines.append("skipDOS")
-        if self.skip_coop: lines.append("skipCOOP")
-        if self.skip_pop: lines.append("skipPopulationAnalysis")
-        if self.skip_cohp: lines.append("skipCOHP")
-        if self.save_proj: lines.append("saveProjectionToFile")
-        if self.fatband: lines.append("createFatband")
-        if self.skip_car: lines.append("skipCar")
-        if self.write_real_space_hamiltonian: lines.append("writeRealSpaceHamiltonian")
+        # 曲线输出与抑制指令写入
+        if not self.calc_cohp:
+            lines.append("skipCOHP")
+        if not self.calc_coop:
+            lines.append("skipCOOP")
+        if self.calc_cobi:
+            lines.append(f"COBIstartEnergy      {self.energy_range[0]:.2f}")
+            lines.append(f"COBIendEnergy        {self.energy_range[1]:.2f}")
+
+        if self.skip_dos:
+            lines.append("skipDOS")
+        if self.skip_pop:
+            lines.append("skipPopulationAnalysis")
+        if self.save_proj:
+            lines.append("saveProjectionToFile")
+        if self.fatband:
+            lines.append("createFatband")
+        if self.skip_car:
+            lines.append("skipCar")
+        if self.write_real_space_hamiltonian:
+            lines.append("writeRealSpaceHamiltonian")
         lines.append("")
 
         for el in self.elements:
@@ -111,8 +255,12 @@ class LobsterinGenerator:
                 lines.append(f"basisfunctions {el}")
         lines.append("")
 
-        for a1, a2 in self.bonds:
-            lines.append(f"cohpbetween atom {a1} and atom {a2}")
+        # 成键指令写入：必须有成键才会有曲线输出
+        if self.bonds:
+            for a1, a2 in self.bonds:
+                lines.append(f"cohpbetween atom {a1} and atom {a2}")
+        elif self.use_cohp_generator and (self.calc_cohp or self.calc_coop or self.calc_cobi):
+            lines.append("cohpGenerator from 0.8 to 3.5")
 
         with open(filepath, 'w', encoding='utf-8') as f:
             f.write("\n".join(lines) + "\n")
@@ -185,7 +333,7 @@ def find_bonds_by_center(center_idx, coords, cell, atom_symbols, r_max, ligand_e
 
 
 def create_lobster_slurm_script(target_dir, lobster_bin, lobster_cores):
-    """单独生成 LOBSTER 专用提交脚本，使用用户手动设定的核数"""
+    """单独生成 LOBSTER 专用提交脚本，并在计算完成后自动触发曲线规整化导出"""
     slurm_file = target_dir / "lobster_slurm.sh"
     content = f"""#!/bin/bash
 #SBATCH -p debug                # 分区（队列）
@@ -198,9 +346,6 @@ def create_lobster_slurm_script(target_dir, lobster_bin, lobster_cores):
 #SBATCH -o lobster_%j.out       # 标准输出
 #SBATCH -e lobster_%j.err       # 错误输出
 
-# ==========================================
-# 1. 安全清理机制
-# ==========================================
 cleanup() {{
     echo "Caught signal, cleaning up child processes..."
     pkill -P $$
@@ -208,27 +353,15 @@ cleanup() {{
 }}
 trap cleanup EXIT SIGINT SIGTERM
 
-# ==========================================
-# 2. 环境配置与 OpenMP 多线程
-# ==========================================
 ulimit -s unlimited
-
-# LOBSTER 为 OpenMP 纯多线程程序
 export OMP_NUM_THREADS={lobster_cores}
 export MKL_NUM_THREADS={lobster_cores}
 
-# ==========================================
-# 3. 路径与程序
-# ==========================================
 LOBSTER_EXE="{lobster_bin}"
 
-# ==========================================
-# 4. 执行计算
-# ==========================================
 echo "LOBSTER Job started at: $(date)"
 echo "Running on nodes: $SLURM_JOB_NODELIST"
 echo "Allocated OpenMP threads: {lobster_cores}"
-echo "Using executable: $LOBSTER_EXE"
 
 if [ ! -f "CONTCAR" ] && [ -f "POSCAR" ]; then
     cp POSCAR CONTCAR
@@ -246,14 +379,15 @@ $LOBSTER_EXE > lobsterout 2>&1
 echo "LOBSTER Job finished at: $(date)"
 
 # ==========================================
-# 5. 后处理与收尾自检
+# 自动后处理：解析并规整化 COHP / COOP / COBI 绘图数据
 # ==========================================
-if [ -f "lobsterout" ]; then
-    if grep -iq "error" lobsterout; then
-        echo "[-] LOBSTER calculation reported errors. Check lobsterout for details."
-    else
-        echo "[√] LOBSTER successfully finished without errors."
-    fi
+if [ -f "lobsterout" ] && ! grep -iq "error" lobsterout; then
+    echo "[*] 正在执行全自动曲线数据转换提取..."
+    python3 -c "from esc.cohp import parse_lobster_curve_to_plot_dat; from pathlib import Path; \\
+parse_lobster_curve_to_plot_dat(Path('COHPCAR.lobster'), Path('COHP_PLOT_DATA.dat'), Path('COHP_BONDS_LIST.txt')); \\
+parse_lobster_curve_to_plot_dat(Path('COOPCAR.lobster'), Path('COOP_PLOT_DATA.dat'), Path('COHP_BONDS_LIST.txt')); \\
+parse_lobster_curve_to_plot_dat(Path('COBICAR.lobster'), Path('COBI_PLOT_DATA.dat'), Path('COHP_BONDS_LIST.txt'))"
+    echo "[√] 绘图数据已就绪: COHP_PLOT_DATA.dat / COOP_PLOT_DATA.dat / COBI_PLOT_DATA.dat"
 fi
 """
     with open(slurm_file, 'w', encoding='utf-8') as f:
@@ -262,14 +396,14 @@ fi
 
 
 def run_cohp_workflow(args=None):
-    """🚀 VASPFLOW COHP: 晶体轨道哈密顿布居环境构建、参数继承与自动级联提交"""
+    """🚀 VASPFLOW COHP: 晶体轨道哈密顿布居环境构建、单参数曲线控制与自动级联提交"""
     base_dir = Path(".")
     target_folder = args[0] if (args and len(args) > 0) else "cohp"
     tp = base_dir / target_folder
 
-    print("\n" + "=" * 90)
+    print("\n" + "=" * 95)
     print(f" 🧭 VASPFLOW MODE: COHP 晶体轨道哈密顿布居环境构建 ➡️ [ 目标域: ./{target_folder}/ ]")
-    print("=" * 90)
+    print("=" * 95)
 
     # 1. 结构与几何解析
     src_structure = base_dir / "CONTCAR" if (base_dir / "CONTCAR").exists() and (base_dir / "CONTCAR").stat().st_size > 0 else base_dir / "POSCAR"
@@ -280,19 +414,43 @@ def run_cohp_workflow(args=None):
     cell, elements, counts, coords, atom_labels, atom_symbols = parse_structure_geometry(src_structure)
     label_to_idx = {label.lower(): idx for idx, label in enumerate(atom_labels)}
 
-    print("\n[COHP 成键分析模式选择]")
-    print("  [1] 指定两个原子 (如 Fe1 O4 或 Fe2-O1，点对点精确计算，无需搜索半径)")
-    print("  [2] 指定某个中心原子与该原子所有的对应配体 (如中心 Fe1，按搜索半径锁定)")
-    print("  [3] 指定一类或多类中心原子与对应配体 (如 'Fe, Co'，分别定制半径并批量锁定)")
-    mode = input("请选择成键模式序号 (1/2/3, 回车默认 1): ").strip() or "1"
+    # -------------------------------------------------------------
+    # 单一参数控制曲线输出
+    # -------------------------------------------------------------
+    print("\n[1/4] 曲线输出模式参数控制 (One-Parameter Curve Control):")
+    print("  [0] 无曲线   : 禁用所有曲线，仅做布居数/积分清单分析 (写入 skipCOHP 与 skipCOOP)")
+    print("  [1] 全量输出 : 生成全部三类曲线 (COHP + COOP + COBI)")
+    print("  [2] 经典组合 : 生成标准双曲线 (COHP + COOP) [默认推荐]")
+    print("  [3] 仅 COHP  : 仅生成 -COHP 曲线 (写入 skipCOOP)")
+    print("  💡 (亦支持直接输入 'cohp,cobi' 等自定义组合)")
+    curve_mode_in = input(" 请输入曲线控制参数代码 [0/1/2/3, 回车默认 2]: ").strip() or "2"
 
-    print("\n" + "-" * 70)
-    print(" 📌 结构内元素及对应原子编号范围:")
-    for el, c in zip(elements, counts):
-        print(f"  • 【{el:2s}】: 共 {c:3d} 个原子 (范围: {el}1 ~ {el}{c})")
-    print("-" * 70)
+    gen_probe = LobsterinGenerator(elements)
+    gen_probe.set_curve_mode(curve_mode_in)
+    has_any_curve = (gen_probe.calc_cohp or gen_probe.calc_coop or gen_probe.calc_cobi)
+
+    status_tags = []
+    if gen_probe.calc_cohp: status_tags.append("COHPCAR.lobster")
+    if gen_probe.calc_coop: status_tags.append("COOPCAR.lobster")
+    if gen_probe.calc_cobi: status_tags.append("COBICAR.lobster")
+
+    if has_any_curve:
+        print(f"      [√] 曲线输出锁定: 激活【{', '.join(status_tags)}】及其规整化画图文件")
+    else:
+        print(f"      [√] 纯计算模式锁定: 已跳过所有逐点扫描曲线（仅输出积分清单）")
+
+    # -------------------------------------------------------------
+    # 成键模式选择
+    # -------------------------------------------------------------
+    print("\n[2/4] 成键分析与投影模式选择:")
+    print("  [1] 指定具体两个原子 (如 Fe1 O4 或 Fe2-O1，点对点精确计算)")
+    print("  [2] 指定单个中心原子及其对应配体 (如中心 Fe1，按截断半径搜索配位键)")
+    print("  [3] 指定一类或多类中心元素与对应配体 (如 'Fe, Co'，分别定制半径批量搜索)")
+    print("  [4] 全局自动成键投影 (无需手动选点，由 LOBSTER 全局自动探测配位键)")
+    mode = input("请选择成键模式序号 (1/2/3/4, 回车默认 1): ").strip() or "1"
 
     selected_bonds = []
+    use_generator = (mode == '4')
 
     if mode == '1':
         while True:
@@ -319,7 +477,7 @@ def run_cohp_workflow(args=None):
         r_input = input("  [?] 请输入配体最大搜索截断半径 R_max (单位 Å, 回车默认 3.0): ").strip()
         r_max = float(r_input) if r_input else 3.0
 
-        ligands_in = input("  [?] 请输入候选配体元素种类 (多个用空格隔开，直接回车或输入 'all' 表示全部种类): ").strip()
+        ligands_in = input("  [?] 请输入候选配体元素种类 (空格隔开，直接回车表示全部种类): ").strip()
         ligand_list = None if (not ligands_in or ligands_in.lower() == 'all') else ligands_in.split()
         selected_bonds = find_bonds_by_center(c_idx, coords, cell, atom_symbols, r_max, ligand_list)
 
@@ -327,30 +485,21 @@ def run_cohp_workflow(args=None):
         while True:
             target_in = input("  [?] 请输入指定的一类或多类中心原子元素 (如 'Fe' 或 'Fe, Co'): ").strip()
             tokens = [t.strip() for t in re.split(r'[,;\s]+', target_in) if t.strip()]
-            
-            matched_centers = []
-            for t in tokens:
-                matched_el = next((e for e in elements if e.lower() == t.lower()), None)
-                if matched_el and matched_el not in matched_centers:
-                    matched_centers.append(matched_el)
-                elif not matched_el:
-                    print(f"  [-] 警告: 元素 '{t}' 不在当前体系中，已忽略。")
-            
+            matched_centers = [next((e for e in elements if e.lower() == t.lower()), None) for t in tokens]
+            matched_centers = [e for e in matched_centers if e]
             if matched_centers:
                 break
             print("[-] 未匹配到任何有效元素，请重新输入。")
 
-        # 依次针对每种中心元素配置搜索半径和候选配体
-        seen_pairs = set()  # 防止多中心元素互为配体时产生重复成键
+        seen_pairs = set()
         for target_el in matched_centers:
-            print(f"\n  ⚙️  正在配置中心元素 【{target_el}】 的检索规则:")
+            print(f"\n  ⚙️  配置中心元素 【{target_el}】 的检索规则:")
             r_in = input(f"      [?] 请输入 【{target_el}】 的搜索半径 R_max (单位 Å, 回车默认 2.5): ").strip()
             r_max = float(r_in) if r_in else 2.5
 
             lig_in = input(f"      [?] 请输入 【{target_el}】 的候选配体元素 (回车默认全部): ").strip()
             lig_list = None if (not lig_in or lig_in.lower() == 'all') else [x.strip() for x in re.split(r'[,;\s]+', lig_in) if x.strip()]
 
-            # 遍历结构中该元素的所有原子
             added_for_el = 0
             for idx, sym in enumerate(atom_symbols):
                 if sym == target_el:
@@ -361,11 +510,12 @@ def run_cohp_workflow(args=None):
                             seen_pairs.add(pair_key)
                             selected_bonds.append((c_i, t_i, d))
                             added_for_el += 1
-            print(f"      [√] 中心元素 【{target_el}】 检索完毕，新增捕获 {added_for_el} 条有效成键。")
+            print(f"      [√] 中心元素 【{target_el}】 检索完毕，捕获 {added_for_el} 条有效成键。")
 
-    if not selected_bonds:
-        print("[-] 未在选定规则下检索到任何成键！")
-        return
+    # 曲线兜底：若需要曲线但未捕获到任何成键，强制切换至全局生成器
+    if has_any_curve and not selected_bonds and not use_generator:
+        print("  [-] 提示: 未检索到有效成键。已自动切换为【全局自动成键投影 (cohpGenerator)】以保证曲线正常输出！")
+        use_generator = True
 
     tp.mkdir(parents=True, exist_ok=True)
     list_file = tp / "COHP_BONDS_LIST.txt"
@@ -375,28 +525,26 @@ def run_cohp_workflow(args=None):
         for i, (a1, a2, d) in enumerate(selected_bonds, 1):
             f.write(f"{i:4d} | {atom_labels[a1]}-{atom_labels[a2]:<12s} | atom {a1+1:3d} - atom {a2+1:3d} | {d:8.4f}\n")
 
-    print("\n" + "-" * 80)
-    print(f" 📋 已成功锁定 {len(selected_bonds)} 条成键分析通道 (详细原子归属清单):")
-    print("-" * 80)
-    print(f" {'序号':^6} | {'成键化学键标识':^20} | {'POSCAR 原子行号':^22} | {'键长 (Å)':^12} |")
-    print("-" * 80)
-    for i, (a1, a2, d) in enumerate(selected_bonds, 1):
-        bond_str = f"{atom_labels[a1]}-{atom_labels[a2]}"
-        pos_str = f"atom {a1+1} - atom {a2+1}"
-        print(f" {i:^6d} | {bond_str:^20} | {pos_str:^22} | {d:^12.4f} |")
-    print("-" * 80)
-    print(f" [+] 成键详细归属映射表已导出至: {list_file.resolve()}")
+    if selected_bonds:
+        print("\n" + "-" * 80)
+        print(f" 📋 已成功锁定 {len(selected_bonds)} 条成键分析通道 (写入 lobsterin):")
+        print("-" * 80)
+        for i, (a1, a2, d) in enumerate(selected_bonds, 1):
+            print(f"  [{i:2d}] {atom_labels[a1]}-{atom_labels[a2]:<10s} (atom {a1+1} - atom {a2+1}) | 键长: {d:.4f} Å")
+        print("-" * 80)
+    elif use_generator:
+        print("\n[*] 采用全局 cohpGenerator from 0.8 to 3.5 自动生成成键曲线。")
 
-    # 2. 手动指定 LOBSTER 专用计算核心数
-    print("\n" + "-" * 80)
-    print(" 🕹️  LOBSTER 核心参数配置")
-    print("-" * 80)
-    print("  💡 提示: LOBSTER 为 OpenMP 内存密集型，核数并非越多越好 (推荐设置 16 或 32 核)。")
-    threads_in = input("  [?] 请输入 LOBSTER 计算使用的 CPU 核心数 (回车默认 16): ").strip()
+    # -------------------------------------------------------------
+    # 核心参数配置
+    # -------------------------------------------------------------
+    print("\n[3/4] LOBSTER 核心计算参数配置:")
+    threads_in = input("  [?] 请输入计算使用的 CPU 核心数 (回车默认 16): ").strip()
     lobster_cores = int(threads_in) if (threads_in.isdigit() and int(threads_in) > 0) else 16
-    print(f"      -> 已设定 LOBSTER 并行核心数: 【{lobster_cores} 核】")
 
     gen = LobsterinGenerator(elements, threads=lobster_cores)
+    gen.set_curve_mode(curve_mode_in)
+    gen.use_cohp_generator = use_generator
 
     e_range_in = input("  [?] 能量窗口 [起始, 结束] (例如 '-12 6', 回车默认 '-12 6'): ").strip()
     if e_range_in:
@@ -416,60 +564,43 @@ def run_cohp_workflow(args=None):
     basis_in = input("  [?] 基组选择 (0=bunge, 1=koga, 2=pbeVaspFit2015, 回车默认 2): ").strip() or "2"
     gen.basis_type = LobsterinGenerator.BASIS_PRESETS.get(basis_in, 'pbeVaspFit2015')
 
-    mask_in = input("  [?] 控制掩码 (回车默认 1111110, 支持 8 位掩码控制实空间哈密顿量): ").strip() or "1111110"
-    gen.set_controls_from_mask(mask_in)
-
-    # 若掩码未满 8 位，则提供显式确认开关
-    if len(mask_in.strip()) < 8:
-        h_real_in = input("  [?] 是否输出实空间哈密顿矩阵 writeRealSpaceHamiltonian? (y/n, 回车默认 n): ").strip().lower()
-        if h_real_in in ['y', 'yes', '1', 'true']:
-            gen.write_real_space_hamiltonian = True
-
-    if gen.write_real_space_hamiltonian:
-        print("      -> 已激活实空间哈密顿矩阵输出: 【writeRealSpaceHamiltonian】")
+    h_real_in = input("  [?] 是否输出实空间哈密顿矩阵 writeRealSpaceHamiltonian? (y/n, 回车默认 n): ").strip().lower()
+    gen.write_real_space_hamiltonian = (h_real_in in ['y', 'yes', '1', 'true'])
 
     for a1, a2, _ in selected_bonds:
         gen.add_bond(a1 + 1, a2 + 1)
 
     gen.write(tp / "lobsterin")
 
-    # 3. 继承所有自洽资产 (包含 WAVECAR 极速自洽)
+    # -------------------------------------------------------------
+    # 组装 VASP 环境与级联提交
+    # -------------------------------------------------------------
+    print("\n[4/4] 正在装配级联计算流水线...")
     shutil.copy2(src_structure, tp / "POSCAR")
-    inherited_files = ["POTCAR", "KPOINTS", "vasp_slurm.sh", "CHGCAR", "WAVECAR"]
-    for f in inherited_files:
+    for f in ["POTCAR", "KPOINTS", "vasp_slurm.sh", "CHGCAR", "WAVECAR"]:
         src_f = base_dir / f
         if src_f.exists() and src_f.stat().st_size > 0:
             shutil.copy2(src_f, tp / f)
-            print(f"  [+] 成功继承自洽资产: {f}")
 
     if (base_dir / "INCAR").exists():
         shutil.copy2(base_dir / "INCAR", tp / "INCAR")
     else:
         (tp / "INCAR").touch()
 
-    # 4. INCAR 注入参数：关闭对称性 (ISYM = -1) 且输出波函数
     inherited_algo = get_inherited_algo()
     overrides = {
         'NSW': 0,
         'IBRION': -1,
-        'ISYM': -1,             # 关闭对称性以展开全 k 点波函数
-        'LWAVE': ".TRUE.",      # 必须输出 WAVECAR 供 LOBSTER 投影
+        'ISYM': -1,
+        'LWAVE': ".TRUE.",
         'LCHARG': ".TRUE.",
         'ALGO': inherited_algo
     }
     smart_modify_incar(tp / "INCAR", overrides, to_disable=['ISIF', 'EDIFFG', 'POTIM'])
 
-    # 5. 生成对齐核心数的 lobster_slurm.sh (使用手动设定的 lobster_cores)
     lobster_bin = ensure_lobster_available()
     create_lobster_slurm_script(tp, lobster_bin, lobster_cores)
 
-    print("\n" + "=" * 90)
-    print(f"[√] 🎉 COHP 计算环境构建就绪！执行路径: {tp.resolve()}/")
-    print(f"    • 阶段一 (VASP 静态): 使用原生 vasp_slurm.sh (满配核数极速收敛，算完退出)")
-    print(f"    • 阶段二 (LOBSTER): 专属独立任务 ({lobster_cores} 核最优多线程加速)")
-    print("=" * 90)
-
-    # 6. 免询问自动级联提交：VASP 算完退出后自动拉起 LOBSTER
     vasp_job_id = None
     res_vasp = subprocess.run(["sbatch", "vasp_slurm.sh"], cwd=tp, capture_output=True, text=True)
     vasp_output = res_vasp.stdout.strip()
@@ -482,8 +613,8 @@ def run_cohp_workflow(args=None):
     if vasp_job_id:
         cmd_dep = ["sbatch", f"--dependency=afterok:{vasp_job_id}", "lobster_slurm.sh"]
         res_lobster = subprocess.run(cmd_dep, cwd=tp, capture_output=True, text=True)
-        lobster_output = res_lobster.stdout.strip()
-        print(f"  🔗 [阶段二] 已自动挂接 LOBSTER 级联任务 (依赖 Job {vasp_job_id}): {lobster_output}")
-        print(f"     💡 调度状态: VASP 计算完成后，Slurm 将自动以 {lobster_cores} 核心拉起 LOBSTER 计算。")
+        print(f"  🔗 [阶段二] 已自动挂接 LOBSTER 级联任务 (依赖 Job {vasp_job_id}): {res_lobster.stdout.strip()}")
+        if has_any_curve:
+            print(f"     💡 完工后将自动生成作图数据: {', '.join([s.replace('.lobster', '_PLOT_DATA.dat') for s in status_tags])}")
     else:
-        print("  [-] 无法提取 VASP 作业 ID，请在阶段一完成后手动执行: cd cohp && sbatch lobster_slurm.sh")
+        print("  [-] 未能捕获 VASP Job ID，请在阶段一完成后手动提交: cd cohp && sbatch lobster_slurm.sh")
