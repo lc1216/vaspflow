@@ -8,7 +8,7 @@ import shutil
 import subprocess
 from pathlib import Path
 from core import parse_poscar, smart_modify_incar, get_fft_grid_from_outcar
-from ui import TaskSubmitter
+from ui import TaskSubmitter, job_is_running
 
 # =====================================================================
 # 🛠️ VTST Scripts 路径配置中心
@@ -196,11 +196,14 @@ def run_bader_vtst_workflow(args):
         if not src_structure.exists() or src_structure.stat().st_size == 0:
             print(f"[-] 错误: 当前目录下未检测到任何有效的 POSCAR 或 CONTCAR 资产！")
             return
-        shutil.copy2(src_structure, tp / "POSCAR")
+        # tp 与 base_dir 可能是同一个目录（例如在名为 bader_vtst 的目录里运行 bader_vtst），
+        # 那时 copy2 会变成"复制到自身"，在 POSIX 上抛 SameFileError。
+        if tp.resolve() != base_dir.resolve():
+            shutil.copy2(src_structure, tp / "POSCAR")
 
-        for f in ["POTCAR", "KPOINTS", "vasp_slurm.sh", "WAVECAR", "CHGCAR"]:
-            if (base_dir / f).exists() and (base_dir / f).stat().st_size > 0:
-                shutil.copy2(base_dir / f, tp / f)
+            for f in ["POTCAR", "KPOINTS", "vasp_slurm.sh", "WAVECAR", "CHGCAR"]:
+                if (base_dir / f).exists() and (base_dir / f).stat().st_size > 0:
+                    shutil.copy2(base_dir / f, tp / f)
 
         if (base_dir / "INCAR").exists():
             shutil.copy2(base_dir / "INCAR", tp / "INCAR")
@@ -236,8 +239,7 @@ def run_bader_vtst_workflow(args):
         
         while True:
             time.sleep(10)
-            sq_res = subprocess.run(["squeue", "-j", str(job_id)], capture_output=True, text=True)
-            if str(job_id) not in sq_res.stdout:
+            if not job_is_running(job_id):
                 print(f"\n  [√] Job ID {job_id} 已运行完毕离开队列！开始检验资产完整度...")
                 break
 

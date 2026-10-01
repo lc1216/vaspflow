@@ -16,27 +16,17 @@ except ImportError:
     ASE_AVAILABLE = False
 
 from core import smart_modify_incar, parse_poscar, setup_magmom_and_u, TM_DATA, get_fft_grid_from_outcar
-from ui import TaskSubmitter
+from ui import TaskSubmitter, job_is_running
 
 
 def wait_slurm_jobs(job_records, log, interval=20):
-    """监听 Slurm 队列状态"""
+    """监听 Slurm 队列状态（统一使用 ui.job_is_running）"""
     remaining = list(job_records)
     while remaining:
         time.sleep(interval)
         active = []
         for jid, folder, name in remaining:
-            sq = subprocess.run(["squeue", "-j", str(jid)], capture_output=True, text=True)
-            is_active = False
-            if sq.returncode == 0 and "Invalid job id" not in sq.stderr and "Invalid job id" not in sq.stdout:
-                lines = sq.stdout.strip().splitlines()
-                if len(lines) > 1:
-                    for row in lines[1:]:
-                        tokens = row.split()
-                        if tokens and str(jid) in tokens[0]:
-                            is_active = True
-                            break
-            if is_active:
+            if job_is_running(jid):
                 active.append((jid, folder, name))
             else:
                 log.write(f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] [√] {name} (Job {jid}) 已离开队列！\n")
@@ -106,30 +96,42 @@ def _daemon_arrhenius_supervision_loop(arrhenius_dir, opt_jid, temp_list, aimd_p
         temp_job_queue = []
         for temp_k in temp_list:
             t_dir = arrhenius_dir / f"{int(temp_k)}K"
-            t_dir.mkdir(exist_ok=True)
+            try:
+                t_dir.mkdir(exist_ok=True)
 
-            # 复制结构优化收敛后的 CONTCAR 作为 AIMD 初始 POSCAR
-            shutil.copy2(opt_contcar, t_dir / "POSCAR")
+                # 复制结构优化收敛后的 CONTCAR 作为 AIMD 初始 POSCAR
+                shutil.copy2(opt_contcar, t_dir / "POSCAR")
 
-            for f in ["POTCAR", "KPOINTS", "vasp_slurm.sh"]:
-                if (opt_dir / f).exists():
-                    shutil.copy2(opt_dir / f, t_dir / f)
+                for f in ["POTCAR", "KPOINTS", "vasp_slurm.sh"]:
+                    if (opt_dir / f).exists():
+                        shutil.copy2(opt_dir / f, t_dir / f)
 
-            # 注入当前温度下的 AIMD INCAR 控制参数
-            setup_aimd_incar_for_temp(
-                src_incar=opt_dir / "INCAR",
-                dest_incar=t_dir / "INCAR",
-                poscar_path=t_dir / "POSCAR",
-                temp_k=temp_k,
-                nsw=aimd_params['nsw'],
-                potim=aimd_params['potim'],
-                mdalgo=aimd_params['mdalgo'],
-                isif=aimd_params['isif'],
-                nblock=aimd_params['nblock']
-            )
+                # 注入当前温度下的 AIMD INCAR 控制参数
+                setup_aimd_incar_for_temp(
+                    src_incar=opt_dir / "INCAR",
+                    dest_incar=t_dir / "INCAR",
+                    poscar_path=t_dir / "POSCAR",
+                    temp_k=temp_k,
+                    nsw=aimd_params['nsw'],
+                    potim=aimd_params['potim'],
+                    mdalgo=aimd_params['mdalgo'],
+                    isif=aimd_params['isif'],
+                    nblock=aimd_params['nblock']
+                )
 
-            temp_job_queue.append((f"{int(temp_k)}K", t_dir, f"AIMD-{int(temp_k)}K"))
-            log.write(f"    [+] 温度域 【{int(temp_k)}K】 部署就绪: {t_dir.resolve()}\n")
+                temp_job_queue.append((f"{int(temp_k)}K", t_dir, f"AIMD-{int(temp_k)}K"))
+                log.write(f"    [+] 温度域 【{int(temp_k)}K】 部署就绪: {t_dir.resolve()}\n")
+            except (Exception, SystemExit) as e:
+                # core.parse_poscar 用 sys.exit(1) 报错（SystemExit 不属于 Exception），
+                # 所以两者都要捕获：否则单个温区失败会直接杀掉守护进程，
+                # 留下半部署目录且零作业提交、无任何回滚。
+                log.write(f"    [-] 温度域 【{int(temp_k)}K】 部署失败，已跳过: {e!r}\n")
+            log.flush()
+
+        if not temp_job_queue:
+            log.write("[-] 所有温区部署均失败，未提交任何 AIMD 作业，守护进程退出。\n")
+            log.flush()
+            return
 
         log.write(f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] 阶段 3: 正在向 Slurm 调度系统批量派发所有温度任务...\n")
         log.flush()
@@ -280,12 +282,25 @@ def run_arrhenius_workflow(args=None):
     t_max = float(input("  [?] 2. 请输入模拟最高温度 T_max (单位 K, 默认 1200): ").strip() or 1200)
     t_step = float(input("  [?] 3. 请输入温度间隔梯度 T_step (单位 K, 默认 200): ").strip() or 200)
 
+    # 输入校验：T_step <= 0 会让下面的 while 永不终止（静默卡死直到内存耗尽）；
+    # T_min > T_max 会产出空温区，守护进程随后"零目录 + 零作业"却仍打印成功。
+    if t_step <= 0:
+        print(f"[-] 错误: 温度间隔 T_step 必须为正数，收到 {t_step}。")
+        return
+    if t_min > t_max:
+        print(f"[-] 错误: 最低温度 T_min ({t_min}) 不能高于最高温度 T_max ({t_max})。")
+        return
+
     # 自动折算温度网格
     temp_list = []
     curr_t = t_min
     while curr_t <= t_max + 1e-4:
         temp_list.append(curr_t)
         curr_t += t_step
+
+    if len(temp_list) > 200:
+        print(f"[-] 错误: 该温度网格会产生 {len(temp_list)} 个温区（上限 200），请增大 T_step。")
+        return
 
     print(f"      -> 规划生成的温度梯度 ({len(temp_list)} 个温区): {[f'{int(t)}K' for t in temp_list]}")
 

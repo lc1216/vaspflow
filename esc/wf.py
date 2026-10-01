@@ -93,9 +93,10 @@ def run_wf_workflow(args=None):
             shutil.copy2(src_f, target_dir / f)
             print(f"  [+] 继承关键运行资产: {f}")
 
-    # 若未找到 POTCAR 则调用 vaspkit 生成
-    if not (target_dir / "POTCAR").exists():
-        print(f"  [*] 未检测到 POTCAR，正在调用 vaspkit 103 生成...")
+    # 若未找到 POTCAR 则调用 vaspkit 生成（同时检查非空，避免残留 0 字节文件抑制生成）
+    _potcar = target_dir / "POTCAR"
+    if not _potcar.exists() or _potcar.stat().st_size == 0:
+        print(f"  [*] 未检测到有效 POTCAR，正在调用 vaspkit 103 生成...")
         subprocess.run(['vaspkit'], cwd=target_dir, input="103\n", text=True, capture_output=True)
 
     # 4. INCAR 参数覆盖与功函数标签注入

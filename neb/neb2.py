@@ -65,7 +65,8 @@ def show_neb_endpoint_diff(is_atoms, fs_atoms, threshold=0.8):
     return diff_mic, displacements
 
 
-def run_neb2_workflow(args=None, auto_mode=False, n_replicas=7, interp_method='linear', spring_val=-5.0, nsw_val=500):
+def run_neb2_workflow(args=None, auto_mode=False, n_replicas=7, interp_method='linear',
+                      spring_val=-5.0, nsw_val=500, out_dir=None, is_path=None, fs_path=None):
     diff_only_mode = False
     specified_method = None
     clean_args = []
@@ -79,6 +80,17 @@ def run_neb2_workflow(args=None, auto_mode=False, n_replicas=7, interp_method='l
                 specified_method = a_lower
             else:
                 clean_args.append(a)
+
+    # 分段模式（供 multi_neb 这类逐段推进的流水线使用）：调用方显式给出本段的
+    # 起止结构与输出目录。不传时完全保持原有的 IS/FS + path/ 行为。
+    if (is_path is None) != (fs_path is None):
+        print("[-] 错误: is_path 与 fs_path 必须成对提供！")
+        sys.exit(1)
+    explicit_endpoints = (is_path is not None) and (fs_path is not None)
+    # 必须在 chdir(neb_dir) 之前解析成绝对路径，否则相对路径会以新工作目录为基准
+    resolved_is = Path(is_path).expanduser().resolve() if explicit_endpoints else None
+    resolved_fs = Path(fs_path).expanduser().resolve() if explicit_endpoints else None
+    resolved_out = Path(out_dir).expanduser().resolve() if out_dir is not None else None
 
     if clean_args:
         neb_dir = Path(clean_args[0])
@@ -99,13 +111,20 @@ def run_neb2_workflow(args=None, auto_mode=False, n_replicas=7, interp_method='l
     print(f" 🧭 VASPFLOW NEB 工作流 (二): 跨周期路径插值控制台 ➡️ [ 工作域: {neb_dir.resolve()} ]")
     print("======================================================================================")
 
-    if not Path("IS").exists() or not Path("FS").exists():
-        print("[-] 错误: 工作空间内未检测到标准的端点文件夹 IS 或 FS！")
-        os.chdir(current_origin)
-        sys.exit(1)
+    if explicit_endpoints:
+        is_structure = resolved_is
+        fs_structure = resolved_fs
+        # 模板资产 (POTCAR/KPOINTS/INCAR/vasp_slurm.sh) 从起点的同级目录取
+        template_dir = is_structure.parent
+    else:
+        if not Path("IS").exists() or not Path("FS").exists():
+            print("[-] 错误: 工作空间内未检测到标准的端点文件夹 IS 或 FS！")
+            os.chdir(current_origin)
+            sys.exit(1)
 
-    is_structure = Path("IS/CONTCAR") if (Path("IS/CONTCAR").exists() and Path("IS/CONTCAR").stat().st_size > 0) else Path("IS/POSCAR")
-    fs_structure = Path("FS/CONTCAR") if (Path("FS/CONTCAR").exists() and Path("FS/CONTCAR").stat().st_size > 0) else Path("FS/POSCAR")
+        is_structure = Path("IS/CONTCAR") if (Path("IS/CONTCAR").exists() and Path("IS/CONTCAR").stat().st_size > 0) else Path("IS/POSCAR")
+        fs_structure = Path("FS/CONTCAR") if (Path("FS/CONTCAR").exists() and Path("FS/CONTCAR").stat().st_size > 0) else Path("FS/POSCAR")
+        template_dir = Path("IS")
 
     if not is_structure.exists() or is_structure.stat().st_size == 0:
         print(f"[-] 致命错误: 未检测到有效的初态结构 {is_structure.resolve()}！")
@@ -132,7 +151,20 @@ def run_neb2_workflow(args=None, auto_mode=False, n_replicas=7, interp_method='l
         return
 
     if not auto_mode:
-        n_replicas = int(input("[?] 请输入期望的 NEB 路径总图像数 NUMBER_OF_REPLICA (含端点IS/FS, 默认 7): ").strip() or 7)
+        n_replicas_in = input("[?] 请输入期望的 NEB 路径总图像数 NUMBER_OF_REPLICA (含端点IS/FS, 默认 7): ").strip() or "7"
+        try:
+            n_replicas = int(n_replicas_in)
+        except ValueError:
+            print(f"[-] 错误: 图像数必须是整数，收到 '{n_replicas_in}'。")
+            os.chdir(current_origin)
+            return
+
+    # 至少 3 个图像（IS + 至少一个中间态 + FS）；否则 images_count <= 0，
+    # 下游 `current_tasks // images_count` 会抛 ZeroDivisionError。
+    if n_replicas < 3:
+        print(f"[-] 错误: NUMBER_OF_REPLICA 至少为 3（含两端端点），当前为 {n_replicas}。")
+        os.chdir(current_origin)
+        return
 
     end_folder = f"{n_replicas - 1:02d}"
     images_count = n_replicas - 2
@@ -166,10 +198,10 @@ def run_neb2_workflow(args=None, auto_mode=False, n_replicas=7, interp_method='l
         neb_obj = NEB(images, method='improvedtangent')
         neb_obj.interpolate(method='linear', mic=False)
 
-    path_base = Path("path")
-    path_base.mkdir(exist_ok=True)
+    path_base = resolved_out if resolved_out is not None else Path("path")
+    path_base.mkdir(parents=True, exist_ok=True)
 
-    print(f"\n>>> 正在向 path/00 - path/{end_folder} 序列派发镜像结构...")
+    print(f"\n>>> 正在向 {path_base.name}/00 - {path_base.name}/{end_folder} 序列派发镜像结构...")
     for idx in range(n_replicas):
         img_dir = path_base / f"{idx:02d}"
         img_dir.mkdir(parents=True, exist_ok=True)
@@ -182,18 +214,21 @@ def run_neb2_workflow(args=None, auto_mode=False, n_replicas=7, interp_method='l
             ase_write(str(img_dir / "POSCAR"), images[idx], format="vasp", direct=True)
 
         for f in ["POTCAR", "KPOINTS"]:
-            if Path(f"IS/{f}").exists():
-                shutil.copy2(f"IS/{f}", img_dir / f)
+            src_f = template_dir / f
+            if src_f.exists():
+                shutil.copy2(src_f, img_dir / f)
 
     for f in ["INCAR", "KPOINTS", "POTCAR", "vasp_slurm.sh"]:
-        if Path(f"IS/{f}").exists():
-            shutil.copy2(f"IS/{f}", path_base / f)
+        src_f = template_dir / f
+        if src_f.exists():
+            shutil.copy2(src_f, path_base / f)
 
     shutil.copy2(is_structure, path_base / "POSCAR")
     print(f"  [√] 成功向主干路径域分发主参考结构: ./{path_base}/POSCAR")
 
-    if Path("IS/vasp_slurm.sh").exists():
-        with open("IS/vasp_slurm.sh", 'r') as sf:
+    slurm_src = template_dir / "vasp_slurm.sh"
+    if slurm_src.exists():
+        with open(slurm_src, 'r') as sf:
             slurm_lines = sf.readlines()
         modified_slurm = []
         task_pattern = re.compile(r'^(\s*#SBATCH\s+(?:--ntasks-per-node|--ntasks|-n)\s*=?\s*)(\d+)(.*)')

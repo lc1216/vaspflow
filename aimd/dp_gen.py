@@ -143,16 +143,36 @@ def run_dp_gen_workflow(args=None):
 
         print(f"\n  [>>>] 处理浓度 {conc:.2f}: 需剥离 {num_del}/{total_count} 个 {target_el} 原子 (共 {num_samples} 组无序)")
 
+        n_sites = len(target_global_indices)
+        # 互不相同的缺陷组合总数 C(n, num_del)：请求的样本数一旦超过它，
+        # 旧实现的 `continue` 就永远抽不到新组合 -> 静默死循环（无输出、无 sleep）。
+        combo_space = 1
+        for i in range(num_del):
+            combo_space = combo_space * (n_sites - i) // (i + 1)
+        require_unique = combo_space >= num_samples
+        if not require_unique:
+            print(f"    [!] 提示: {target_el} 共 {n_sites} 个位点、每次剥离 {num_del} 个，只有 {combo_space} 种"
+                  f"互不相同的组合，少于请求的 {num_samples} 组；本浓度将允许重复构型。")
+
         generated_unique_patterns = set()
         sample_idx = 1
 
         while sample_idx <= num_samples:
-            rng = random.Random(global_seed_counter)
-            global_seed_counter += 1
-            picked_indices = tuple(sorted(rng.sample(target_global_indices, num_del)))
-
-            if picked_indices in generated_unique_patterns and len(target_global_indices) > 5:
-                continue
+            picked_indices = None
+            for _ in range(2000):        # 有上限的重抽，保证必然终止
+                rng = random.Random(global_seed_counter)
+                global_seed_counter += 1
+                cand = tuple(sorted(rng.sample(target_global_indices, num_del)))
+                if not require_unique or cand not in generated_unique_patterns:
+                    picked_indices = cand
+                    break
+            if picked_indices is None:
+                # 组合空间已被占满（或长期抽不到）：退化为允许重复，而不是死循环
+                rng = random.Random(global_seed_counter)
+                global_seed_counter += 1
+                picked_indices = tuple(sorted(rng.sample(target_global_indices, num_del)))
+                require_unique = False
+                print(f"    [!] 提示: 已用尽 {combo_space} 种不同组合，后续构型允许重复。")
             generated_unique_patterns.add(picked_indices)
 
             surviving_atoms = [atoms[i] for i in range(len(atoms)) if i not in set(picked_indices)]

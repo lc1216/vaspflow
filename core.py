@@ -65,28 +65,44 @@ def parse_poscar(poscar_path="POSCAR"):
         
     with open(path, 'r', encoding='utf-8', errors='ignore') as f:
         raw_lines = f.readlines()
-    
-    # 过滤空行并收集有效行
-    valid_lines = [l.strip() for l in raw_lines if l.strip()]
-    if len(valid_lines) < 6:
+
+    def _is_float(tok):
+        try:
+            float(tok)
+            return True
+        except ValueError:
+            return False
+
+    def _is_number_line(text):
+        parts = text.split()
+        return bool(parts) and all(_is_float(p) for p in parts)
+
+    # POSCAR 前 5 行位置固定: 0:Title, 1:Scale, 2/3/4:Lattice。
+    # 旧实现先过滤掉所有空行、再用固定下标 5 取元素行: 一旦标题行本身为空,
+    # 整体会上移一位, 原子计数行被当成元素行 -> 判为 VASP4 -> 元素名退化成
+    # X1/X2 -> has_tm 恒为 False, 从而静默关闭 MAGMOM/DFT+U。
+    if len(raw_lines) >= 5 and all(_is_number_line(raw_lines[i]) for i in (1, 2, 3, 4)):
+        body = [l.strip() for l in raw_lines[5:] if l.strip()]
+    else:
+        # 表头内混入空行等异常格式: 退回"过滤空行"的稳健路径
+        body = [l.strip() for l in raw_lines if l.strip()][5:]
+
+    if len(body) < 1:
         print(f"[-] V-MATE 错误: {poscar_path} 文件行数不足，不是有效的 POSCAR！")
         sys.exit(1)
 
-    # 游标定位：前5行依次为 0:Title, 1:Scale, 2,3,4: Lattice
-    ptr = 5
-    tokens = valid_lines[ptr].split()
-    
+    tokens = body[0].split()
+
     # 判断是否为 VASP5 包含元素符号的格式
     if tokens and tokens[0].isalpha():
         elements = tokens
-        ptr += 1
-        if ptr >= len(valid_lines):
+        if len(body) < 2:
             print(f"[-] V-MATE 错误: {poscar_path} 缺失原子计数行！")
             sys.exit(1)
         try:
-            counts = [int(x) for x in valid_lines[ptr].split()]
+            counts = [int(x) for x in body[1].split()]
         except ValueError:
-            print(f"[-] V-MATE 错误: {poscar_path} 原子计数行格式异常: {valid_lines[ptr]}")
+            print(f"[-] V-MATE 错误: {poscar_path} 原子计数行格式异常: {body[1]}")
             sys.exit(1)
     else:
         # VASP4 格式（无元素行，直接为计数行）
@@ -94,7 +110,7 @@ def parse_poscar(poscar_path="POSCAR"):
             counts = [int(x) for x in tokens]
             elements = [f"X{i+1}" for i in range(len(counts))]
         except ValueError:
-            print(f"[-] V-MATE 错误: 无法解析 {poscar_path} 的元素或原子数: {valid_lines[ptr]}")
+            print(f"[-] V-MATE 错误: 无法解析 {poscar_path} 的元素或原子数: {body[0]}")
             sys.exit(1)
         
     total_atoms = sum(counts)
@@ -179,7 +195,6 @@ def smart_modify_incar(filepath, overrides, to_disable=None):
     key_pattern = re.compile(r"^\s*#?\s*([A-Za-z0-9_]+)\s*=\s*([^#\n(]+)?(.*)?")
     
     best_occ = {}
-    original_algo_line = None
     
     for idx, line in enumerate(lines):
         match = key_pattern.match(line)
@@ -189,8 +204,6 @@ def smart_modify_incar(filepath, overrides, to_disable=None):
             description = match.group(3) if match.group(3) else ""
             if key not in best_occ or is_active or not best_occ[key]['is_active']:
                 best_occ[key] = {'idx': idx, 'is_active': is_active, 'desc': description.strip()}
-            if key == 'ALGO' and is_active:
-                original_algo_line = line
 
     valid_indices = {v['idx'] for v in best_occ.values()}
     intermediate_lines = []
@@ -200,7 +213,9 @@ def smart_modify_incar(filepath, overrides, to_disable=None):
         if match:
             if idx in valid_indices:
                 key = match.group(1).upper()
-                desc = best_occ[key]['desc']
+                # 剔除本工具自己留下的标记：否则被"重新启用"的标签会继续带着
+                # "# Disabled by VASPFLOW" 出现在新生成的 INCAR 里
+                desc = best_occ[key]['desc'].replace('# Disabled by VASPFLOW', '').strip()
                 if key in to_disable:
                     val_str = match.group(2).strip() if match.group(2) else ""
                     intermediate_lines.append(f"#{key:10} = {val_str:<15} {desc} # Disabled by VASPFLOW\n")
@@ -209,6 +224,10 @@ def smart_modify_incar(filepath, overrides, to_disable=None):
                     intermediate_lines.append(f"{key:10} = {str(new_val):<15} {desc}\n")
                 else:
                     intermediate_lines.append(line)
+            else:
+                # 同一键的"非最佳出现"（重复键的旧行、被注释掉的参考行）原样保留。
+                # 旧实现在这里不追加任何内容，会静默删除这些行。
+                intermediate_lines.append(line)
         else:
             intermediate_lines.append(line)
             

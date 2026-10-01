@@ -24,7 +24,7 @@ except ImportError:
 from core import parse_poscar, setup_magmom_and_u, get_fft_grid_from_outcar, smart_modify_incar, TM_DATA
 from .neb2 import run_neb2_workflow
 import conv
-from ui import TaskSubmitter
+from ui import TaskSubmitter, job_is_running
 
 
 def check_relaxation_converged(folder_path):
@@ -42,10 +42,7 @@ def check_relaxation_converged(folder_path):
 
 
 def wait_until_job_ends(job_id, interval=20):
-    while True:
-        res = subprocess.run(["squeue", "-j", str(job_id)], capture_output=True, text=True)
-        if str(job_id) not in res.stdout:
-            break
+    while job_is_running(job_id):
         time.sleep(interval)
 
 
@@ -93,8 +90,7 @@ def monitor_and_early_stop_neb(path_dir, path_jid, log, check_interval=20):
     log.flush()
 
     while True:
-        sq = subprocess.run(["squeue", "-j", str(path_jid)], capture_output=True, text=True)
-        is_running = str(path_jid) in sq.stdout
+        is_running = job_is_running(path_jid)
 
         history = get_current_neb_barrier_history(path_dir)
         if len(history) >= 10:
@@ -162,9 +158,17 @@ def _daemon_multi_neb_loop(root_dir, state_names, stage_tuples, spring_val, nsw_
 
         for sname in state_names:
             s_dir = root_dir / sname
+            warned_unconverged = False
             while True:
                 has_c, reached = check_relaxation_converged(s_dir)
                 if has_c:
+                    # 只等到 CONTCAR 出现即推进：若强行要求 reached 标记，遇到
+                    # NSW 耗尽而正常结束的端点会永久卡死。未收敛时明确告警。
+                    if not reached and not warned_unconverged:
+                        log.write(f"[!] 提示: 端点 [{sname}] 已生成 CONTCAR，但未检测到 "
+                                  f"'reached required accuracy'，可能未完全收敛，仍继续推进。\n")
+                        log.flush()
+                        warned_unconverged = True
                     break
                 time.sleep(20)
 
@@ -181,23 +185,33 @@ def _daemon_multi_neb_loop(root_dir, state_names, stage_tuples, spring_val, nsw_
             log.write(f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] 🚀 正在启动第 {seg_idx + 1}/{len(stage_tuples)} 段 NEB: [{st_start} -> {st_end}]\n")
             log.flush()
 
-            path_dir.mkdir(exist_ok=True)
+            path_dir.mkdir(parents=True, exist_ok=True)
+
+            # 显式指定本段的起止结构，并让 neb2 直接输出到本段目录；
+            # 否则 neb2 会写死到共享的 root/path/，与本段的 path_dir 失配。
+            is_struct = root_dir / st_start / "CONTCAR"
+            if not is_struct.exists() or is_struct.stat().st_size == 0:
+                is_struct = root_dir / st_start / "POSCAR"
+            fs_struct = root_dir / st_end / "CONTCAR"
+            if not fs_struct.exists() or fs_struct.stat().st_size == 0:
+                fs_struct = root_dir / st_end / "POSCAR"
+
+            if not is_struct.exists() or not fs_struct.exists():
+                log.write(f"[-] 错误: 段 [{st_start} -> {st_end}] 缺少有效的端点结构，中止。\n")
+                log.flush()
+                return
+
             run_neb2_workflow(
                 args=[str(root_dir)],
                 auto_mode=True,
                 n_replicas=7,
                 interp_method=interp_method,
                 spring_val=spring_val,
-                nsw_val=nsw_val
+                nsw_val=nsw_val,
+                out_dir=str(path_dir),
+                is_path=str(is_struct),
+                fs_path=str(fs_struct)
             )
-
-            is_c = root_dir / st_start / "CONTCAR"
-            fs_c = root_dir / st_end / "CONTCAR"
-            if is_c.exists() and fs_c.exists():
-                shutil.copy2(is_c, path_dir / "00" / "POSCAR")
-                img_dirs = sorted([d for d in path_dir.iterdir() if d.is_dir() and re.match(r'^\d\d$', d.name)])
-                if img_dirs:
-                    shutil.copy2(fs_c, path_dir / img_dirs[-1].name / "POSCAR")
 
             neb_slurm = path_dir / "vasp_slurm.sh"
             if not neb_slurm.exists():
@@ -255,6 +269,35 @@ def _daemon_multi_neb_loop(root_dir, state_names, stage_tuples, spring_val, nsw_
         log.write(f"\n🎉 多段链式 NEB 全流程已全部执行完成！\n")
         log.write(f"{'=' * 85}\n")
         log.flush()
+
+
+def build_shared_endpoint_base(atoms, global_pts):
+    """按统一锚点构造所有端点共用的基底结构。
+
+    多段 NEB 的每个状态必须是"同一批原子、只有迁移原子位置不同"。旧实现为
+    每个状态删除不同的位点集合，导致迁移原子落在不同的数组槽位；而 neb2 是
+    按索引插值的，于是它会把不同物理原子配对，静默生成错误的路径与势垒。
+
+    这里改为：固定一个锚点原子（取全局索引最小者），一次性删掉其余所有目标
+    位点，得到所有状态共用的 base。
+
+    返回 (base_atoms, anchor_slot)，anchor_slot 是锚点原子在 base 中的数组下标。
+    """
+    anchor_global = min(global_pts)
+    other_globals = [g for g in global_pts if g != anchor_global]
+    base_atoms = atoms.copy()
+    del base_atoms[sorted(other_globals, reverse=True)]
+    anchor_slot = anchor_global - sum(1 for g in other_globals if g < anchor_global)
+    return base_atoms, anchor_slot
+
+
+def build_endpoint_structure(atoms, base_atoms, anchor_slot, target_global):
+    """把统一基底的锚点原子移动到 target_global 的坐标，得到单个端点结构。"""
+    st_atoms = base_atoms.copy()
+    positions = st_atoms.get_positions().copy()
+    positions[anchor_slot] = atoms.get_positions()[target_global]
+    st_atoms.set_positions(positions)
+    return st_atoms
 
 
 def run_multi_neb_workflow(args=None):
@@ -340,14 +383,17 @@ def run_multi_neb_workflow(args=None):
     global_pts = [el_indices[p - 1] for p in pts]
     job_queue = []
 
+    # 所有端点共用同一基底与同一锚点原子，确保各端点的原子数组顺序一致
+    base_atoms, anchor_slot = build_shared_endpoint_base(atoms, global_pts)
+
     print("\n[*] 正在生成各端点文件夹并按序提交优化计算...")
+    print(f"    [索引对齐] 统一迁移原子锚点: 全局 #{min(global_pts) + 1} (数组槽位 {anchor_slot})；"
+          f"各端点仅该原子位置不同，其余原子顺序完全一致。")
     for s_idx, (sname, current_global) in enumerate(zip(state_names, global_pts)):
         s_dir = root_dir / sname
         s_dir.mkdir(exist_ok=True)
 
-        other_globals = [g for g in global_pts if g != current_global]
-        st_atoms = atoms.copy()
-        del st_atoms[sorted(other_globals, reverse=True)]
+        st_atoms = build_endpoint_structure(atoms, base_atoms, anchor_slot, current_global)
 
         ase_write(str(s_dir / "POSCAR"), st_atoms, format="vasp", direct=True)
 
@@ -365,7 +411,10 @@ def run_multi_neb_workflow(args=None):
 
         if parent_has_spin and not p_only_metals:
             mag_str, ldaul, ldauu, ldauj = setup_magmom_and_u(p_elements, p_counts, p_has_tm, context_name=f"MULTI-{sname}", u_dict=shared_u_dict)
-            overrides.update({'ISPIN': 2, 'MAGMOM': mag_str})
+            overrides['ISPIN'] = 2
+            # 无过渡金属时 helper 返回空串，绝不能写出无值的 MAGMOM 行
+            if mag_str:
+                overrides['MAGMOM'] = mag_str
             if p_has_tm:
                 overrides.update({'LDAU': ".TRUE.", 'LDAUTYPE': 2, 'LDAUL': ldaul, 'LDAUU': ldauu, 'LDAUJ': ldauj})
         else:

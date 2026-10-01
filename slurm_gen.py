@@ -168,7 +168,8 @@ def get_cluster_hardware_summary():
         idle_cpu = max(0, tot_cpu - alloc_cpu)
         
         # 物理核数计算：默认基于超线程架构（物理核 = 总逻辑核的一半）
-        phy_cores = native_hw['physical_cores'] if native_hw['threads_per_core'] >= 2 else max(1, tot_cpu // 2)
+        # 未开启超线程时逻辑线程数即为物理核数（旧实现的 //2 会把核数少算一半）
+        phy_cores = native_hw['physical_cores'] if native_hw['threads_per_core'] >= 2 else max(1, tot_cpu)
 
         tot_gpu = slurm_info['total_gpus'] if slurm_info['total_gpus'] > 0 else native_hw['gpus']
         alloc_gpu = slurm_info['alloc_gpus']
@@ -324,7 +325,7 @@ if ! grep -iq "LSOL" INCAR; then
     echo "[!] 提示: INCAR 中未检测到 'LSOL' 关键字，将以常规气相/真空态计算运行。"
 fi
 
-mpirun -np \(SLURM_NTASKS\)VASP_EXE > vasp.log
+mpirun -np $SLURM_NTASKS $VASP_EXE > vasp.log
 
 echo "VASP+VASPsol Job finished at: $(date)"
 """
@@ -361,8 +362,8 @@ trap cleanup EXIT SIGINT SIGTERM
 conda deactivate > /dev/null 2>&1
 
 export NV_MPI_OMPI=/opt/nvidia/hpc_sdk/Linux_x86_64/26.1/comm_libs/13.1/hpcx/hpcx-2.25.1/ompi
-export PATH=\(NV_MPI_OMPI/bin:\)PATH
-export LD_LIBRARY_PATH=\(NV_MPI_OMPI/lib:\)LD_LIBRARY_PATH
+export PATH=$NV_MPI_OMPI/bin:$PATH
+export LD_LIBRARY_PATH=$NV_MPI_OMPI/lib:$LD_LIBRARY_PATH
 export OPAL_PREFIX=$NV_MPI_OMPI
 
 export LD_LIBRARY_PATH=/opt/intel/oneapi/mkl/2025.3/lib:$LD_LIBRARY_PATH
@@ -394,7 +395,7 @@ for file in INCAR POSCAR POTCAR KPOINTS; do
     fi
 done
 
-mpirun -np \(SLURM_NTASKS\)VASP_EXE > vasp.log
+mpirun -np $SLURM_NTASKS $VASP_EXE > vasp.log
 
 echo "VASP GPU Job finished at: $(date)"
 """
@@ -463,7 +464,7 @@ else
     echo "Detected IMAGES = $IMAGES"
 
     if [ $((SLURM_NTASKS % IMAGES)) -ne 0 ]; then
-        echo "Error: Total tasks (\(SLURM_NTASKS) cannot be evenly divided by IMAGES (\)IMAGES)!"
+        echo "Error: Total tasks ($SLURM_NTASKS) cannot be evenly divided by IMAGES ($IMAGES)!"
         exit 1
     fi
 

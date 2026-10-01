@@ -275,7 +275,9 @@ def run_sym_workflow(args):
                             u_dict=shared_u_dict
                         )
                         overrides['ISPIN'] = 2
-                        overrides['MAGMOM'] = mag_str
+                        # 无过渡金属时 setup_magmom_and_u 返回空串，绝不能写出无值的 MAGMOM 行
+                        if mag_str:
+                            overrides['MAGMOM'] = mag_str
                         overrides['AMIX'] = amix_val
                         overrides['BMIX'] = "0.0001"
                         overrides['AMIX_MAG'] = amix_mag_val
@@ -286,6 +288,10 @@ def run_sym_workflow(args):
                                 'LDAU': ".TRUE.", 'LDAUTYPE': 2, 
                                 'LDAUL': ldaul, 'LDAUU': ldauu, 'LDAUJ': ldauj
                             })
+                        else:
+                            # 母版是 ISPIN=2 且带 LDAU，但派生结构已无过渡金属：
+                            # 必须显式关闭继承来的 LDAU 数组，否则会与新的元素列表错位
+                            to_disable.extend(['LDAU', 'LDAUTYPE', 'LDAUL', 'LDAUU', 'LDAUJ'])
                     else:
                         overrides['ISPIN'] = 1
                         overrides['AMIX'] = amix_val

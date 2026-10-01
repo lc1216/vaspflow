@@ -96,7 +96,9 @@ def deploy_single_cell_calc(target_dir, base_dir, spin_choice, user_inputs, pare
 
             mag_str, ldaul, ldauu, ldauj = setup_magmom_and_u(p_elements, p_counts, p_has_tm, context_name="Relax-Cell", u_dict=shared_u_dict)
             overrides['ISPIN'] = 2
-            overrides['MAGMOM'] = mag_str
+            # 无过渡金属时 setup_magmom_and_u 返回空串，绝不能写出无值的 MAGMOM 行
+            if mag_str:
+                overrides['MAGMOM'] = mag_str
             if p_has_tm:
                 overrides.update({'LDAU': ".TRUE.", 'LDAUTYPE': 2, 'LDAUL': ldaul, 'LDAUU': ldauu, 'LDAUJ': ldauj})
     else:

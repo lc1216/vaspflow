@@ -96,7 +96,15 @@ def parse_outcar_last_magnetic_moments(outcar_path="OUTCAR"):
     if not block_indices:
         return {}
     last_idx = block_indices[-1]
-    start_row = last_idx + 4
+    # 从表头往下找第一条数据行（以原子序号开头），不再假定固定偏移 4 行：
+    # 若 OUTCAR 表头没有空行，固定偏移会正好落在 "-----" 规则行上并立即 break，
+    # 使所有磁矩静默变成 0.0。
+    start_row = last_idx + 1
+    while start_row < len(lines):
+        _s = lines[start_row].strip()
+        if _s and not _s.startswith("---") and _s.split()[0].isdigit():
+            break
+        start_row += 1
     for line in lines[start_row:]:
         line_str = line.strip()
         if not line_str or line_str.startswith("---") or line_str.startswith("tot") or "total charge" in line_str:
@@ -188,16 +196,26 @@ def extract_single_atom_p_dos(g_idx, tag, dest_file, cwd="."):
 
 
 def parse_pdos_file(dat_path):
-    with open(dat_path, 'r', encoding='utf-8', errors='ignore') as f:
-        header = None
-        for line in f:
-            if line.strip().startswith("#Energy") or line.strip().startswith("# Energy"):
-                header = line.strip()
-                break
-    if not header:
+    # 先做存在性/有效性检查：旧实现在调用方未校验文件时直接 open()，
+    # 提取失败会抛 FileNotFoundError 打断整个流程，而不是被 "energy is None" 跳过。
+    dat_path = Path(dat_path)
+    if not dat_path.exists() or dat_path.stat().st_size == 0:
         return None, None, None
-    col_names = re.split(r'\s+', header.lstrip('#').strip())
-    raw_data = np.loadtxt(dat_path, comments='#')
+    try:
+        with open(dat_path, 'r', encoding='utf-8', errors='ignore') as f:
+            header = None
+            for line in f:
+                if line.strip().startswith("#Energy") or line.strip().startswith("# Energy"):
+                    header = line.strip()
+                    break
+        if not header:
+            return None, None, None
+        col_names = re.split(r'\s+', header.lstrip('#').strip())
+        raw_data = np.loadtxt(dat_path, comments='#', ndmin=2)
+    except Exception:
+        return None, None, None
+    if raw_data.size == 0 or raw_data.shape[0] == 0:
+        return None, None, None
     return raw_data[:, 0], col_names, raw_data
 
 
@@ -481,6 +499,12 @@ def run_pbc_workflow(args=None):
 
         target_data_cache.append({'tag': t['tag'], 'line_label': t['line_label'], 'mag': t['mag'], 'dos': tot_p})
         sum_total_dos += tot_p
+
+    # 若所有任务都被跳过（文件缺失或缺少 #Energy 表头），sum_total_dos/common_energy
+    # 仍是 None；旧实现在这里 len(None) 直接 TypeError，后面还会把 None 传给 np.min。
+    if common_energy is None or sum_total_dos is None:
+        print("[-] 错误: 未能解析到任何有效的 PDOS 数据（文件缺失或缺少 #Energy 表头），流程中止。")
+        return
 
     max_d = float(np.max(sum_total_dos)) if len(sum_total_dos) > 0 else 1.0
     rec_tol = max(0.05, round(max_d * 0.008, 4))

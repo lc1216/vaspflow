@@ -7,6 +7,43 @@ import subprocess
 from pathlib import Path
 
 
+def job_is_running(job_id, retries=3, retry_interval=5):
+    """精确判断 Slurm 作业是否仍在队列中（全仓统一实现）。
+
+    与旧的子串匹配相比：
+      1. 按 JOBID 列做精确比对，避免作业号 120 被 1120 / 1200 误匹配；
+      2. 显式区分"作业已消失"与"查询失败"——只有 squeue 明确报告
+         Invalid job id、或正常返回但列表里没有该作业，才判定为已结束；
+         其它失败（控制节点抖动等）会重试，仍然失败则保守地按"仍在运行"
+         处理并打印警告，绝不静默推进流水线。
+    """
+    attempts = max(1, int(retries))
+    for attempt in range(attempts):
+        try:
+            res = subprocess.run(["squeue", "-j", str(job_id)], capture_output=True, text=True)
+        except Exception as e:
+            if attempt < attempts - 1:
+                time.sleep(retry_interval)
+                continue
+            print(f"  [!] 警告: 无法调用 squeue 查询作业 {job_id} ({e})，暂按'仍在运行'处理。", file=sys.stderr)
+            return True
+
+        combined = (res.stdout or "") + (res.stderr or "")
+        if "Invalid job id" in combined:
+            return False
+        if res.returncode == 0:
+            for row in (res.stdout or "").strip().splitlines()[1:]:
+                tokens = row.split()
+                if tokens and tokens[0] == str(job_id):
+                    return True
+            return False
+        if attempt < attempts - 1:
+            time.sleep(retry_interval)
+
+    print(f"  [!] 警告: squeue 查询作业 {job_id} 连续 {attempts} 次失败，暂按'仍在运行'处理。", file=sys.stderr)
+    return True
+
+
 class TaskSubmitter:
     """
     VASPFLOW 统一作业提交与守护中心 (UI)
@@ -149,6 +186,13 @@ class TaskSubmitter:
         log_file = Path(log_file)
         print(f"\n  🚀 正在将监听进程注入后台守护系统...")
         print(f"  📄 实时守护日志保存在: ./{log_file.name}")
+
+        # Windows 等无 fork 的平台不存在 os.fork 属性，访问时会抛 AttributeError
+        # （并非 OSError，无法被下方的 except 捕获），这里显式检测并降级为前台阻塞监听。
+        if not hasattr(os, "fork"):
+            print(f"  [-] 当前平台不支持 os.fork()，自动降级为前台阻塞监听。")
+            listener_callback(*args, log_file_path=log_file, **kwargs)
+            return
 
         try:
             pid = os.fork()

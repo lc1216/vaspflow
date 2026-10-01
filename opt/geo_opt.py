@@ -59,7 +59,12 @@ def run_geo_workflow(args=None):
         overrides.update(grid)
         print(f"  [√] [FFT格点互锁成功] 成功锁定并缝合了母版的三维精细空间网格尺寸: {grid}")
 
-    smart_modify_incar(target_dir / "INCAR", overrides, to_disable=[])
+    incar_target = target_dir / "INCAR"
+    if not incar_target.exists():
+        print("  [-] 提示: 母版目录未提供 INCAR，已创建空白 INCAR 供后续写入显式参数。")
+        incar_target.touch()
+
+    smart_modify_incar(incar_target, overrides, to_disable=[])
     print("=" * 80 + "\n[√] 🎉 固定单胞几何结构弛豫环境组装大功告成！\n")
 
     # 统一使用 TaskSubmitter 处理提交

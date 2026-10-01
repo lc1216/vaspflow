@@ -4,7 +4,13 @@ import sys
 import re
 import numpy as np
 from pathlib import Path
-from scipy.linalg import expm
+
+try:
+    from scipy.linalg import expm
+    SCIPY_AVAILABLE = True
+except ImportError:
+    expm = None
+    SCIPY_AVAILABLE = False
 
 
 def parse_poscar_full(poscar_path="POSCAR"):
@@ -176,8 +182,19 @@ def parse_real_space_hamiltonian(file_path):
     return basis_labels, spin_blocks
 
 
+def orbital_part(orb_name):
+    """从完整基组标签中剥离原子标签，只保留轨道部分。
+
+    LOBSTER 的基组标签形如 "Fe1_3d_z2" / "O1_2p_x"：首个下划线之前是原子标签
+    （含元素符号）。判定轨道前必须先剥离，否则元素符号里的字母会污染判定 ——
+    例如 S 的 's' 会让所有 S 的 p 轨道被判非法，Pd 的 'd' 会让 5s 被当成 d 轨道。
+    """
+    text = str(orb_name)
+    return text.split('_', 1)[1] if '_' in text else text
+
+
 def classify_tm_orbital(orb_name):
-    orb_clean = orb_name.lower().replace('_', '').replace('^', '')
+    orb_clean = orbital_part(orb_name).lower().replace('_', '').replace('^', '')
     if 'd' not in orb_clean:
         return None
     if any(k in orb_clean for k in ['z2', 'z^2', 'x2-y2', 'x2y2', 'x^2-y^2']):
@@ -188,7 +205,7 @@ def classify_tm_orbital(orb_name):
 
 
 def is_valid_ligand_orbital(orb_name):
-    orb_clean = orb_name.lower().replace('_', '')
+    orb_clean = orbital_part(orb_name).lower().replace('_', '')
     return 'p' in orb_clean and 's' not in orb_clean
 
 
@@ -282,8 +299,9 @@ def extract_hopping_for_spin(basis_labels, H_mat, target_pairs, coord_lookup, la
     results = {}
     for tm_elem, lig_elem in target_pairs:
         r_cut = pair_rcuts.get((tm_elem, lig_elem), 2.4)
-        tm_atoms = [a for a in atom_indices if a.rstrip('0123456789') == tm_elem]
-        lig_atoms = [a for a in atom_indices if a.rstrip('0123456789') == lig_elem]
+        # 大小写不敏感匹配：POSCAR 里元素是标准大小写，但用户可能输入小写
+        tm_atoms = [a for a in atom_indices if a.rstrip('0123456789').lower() == tm_elem.lower()]
+        lig_atoms = [a for a in atom_indices if a.rstrip('0123456789').lower() == lig_elem.lower()]
 
         for tm in tm_atoms:
             for lig in lig_atoms:
@@ -329,7 +347,9 @@ def extract_hopping_for_spin(basis_labels, H_mat, target_pairs, coord_lookup, la
 
                 tau_coh, p_max = calc_quantum_coherence_and_transfer_prob(delta, top['t'])
                 alpha, alpha_str = hybridization_mixing_coefficient(top['t'], delta)
-                alpha_sq = (top['t']**2) / max(delta**2, 1e-4)
+                # α² 必须与上面的 α 自洽：α = t/√(t²+(Δ/2)²)，故 α² = t²/(t²+Δ²/4)。
+                # 旧实现写成 t²/Δ²，与旁边打印的 α 列互相矛盾。
+                alpha_sq = alpha ** 2
 
                 results[pair_key] = {
                     'pair': pair_key, 'local_pair': local_pair, 'r_dist': real_r,
@@ -404,6 +424,11 @@ def write_comprehensive_report(comp_results, u_eff, cwd="."):
 
 
 def run_rsh_workflow(args=None):
+    # 顶层 scipy 依赖缺失时给出友好提示，而不是裸 ModuleNotFoundError 栈
+    if not SCIPY_AVAILABLE:
+        print("[-] 核心依赖缺失: rsh 模块需要 scipy (from scipy.linalg import expm)。")
+        print("    请在当前 Python 环境中执行: pip install scipy")
+        return
     base_dir = Path(".")
     ham_file = locate_hamiltonian_file(base_dir)
 
@@ -474,12 +499,16 @@ def run_rsh_workflow(args=None):
         dd_ct = (delta_dw - delta_up) if has_dw else 0.0
 
         alpha, _ = hybridization_mixing_coefficient(t_avg, delta_avg)
-        alpha_sq = (t_avg**2) / max(delta_avg**2, 1e-4)
+        alpha_sq = alpha ** 2
         tau_coh, p_max = calc_quantum_coherence_and_transfer_prob(delta_avg, t_avg)
 
         zsa = "CT-ref" if delta_avg < u_eff else "MH-ref"
-        e_tm = ((up['e_tm'] if up else 0) + (dw['e_tm'] if dw else (up['e_tm'] if up else 0))) / 2
-        e_lig = ((up['e_lig'] if up else 0) + (dw['e_lig'] if dw else (up['e_lig'] if up else 0))) / 2
+        # 只对实际存在的自旋通道求平均：旧实现在只有 dw 时会把占位 0 也平均进去，
+        # 结果恰好折半（当前仅用于 redox 比较，但数值本身是错的）。
+        e_tm_samples = [r['e_tm'] for r in (up, dw) if r]
+        e_lig_samples = [r['e_lig'] for r in (up, dw) if r]
+        e_tm = sum(e_tm_samples) / len(e_tm_samples) if e_tm_samples else 0.0
+        e_lig = sum(e_lig_samples) / len(e_lig_samples) if e_lig_samples else 0.0
         redox = "TM-3d Favored" if e_tm >= e_lig else "Ligand-Anionic"
         gamma = t_avg / delta_avg if delta_avg > 1e-4 else 99.0
         regime = "Strong Covalent" if gamma >= 1.0 else ("Intermediate" if gamma >= 0.5 else "Localized")
@@ -493,6 +522,13 @@ def run_rsh_workflow(args=None):
             'p_max': p_max, 'delta_delta_ct': dd_ct, 'tau_coh': tau_coh,
             'zsa_state': zsa, 'redox_center': redox, 'regime': regime
         })
+
+    if not comp:
+        print("\n" + "=" * 90)
+        print("[-] 未找到任何满足条件的 TM-配体 p-d 成对跳跃，未生成综合报告。")
+        print("    请检查: R_cut 是否偏小 / 元素符号与 POSCAR 是否一致 / LOBSTER 基组标签是否被识别。")
+        print("=" * 90)
+        return
 
     comp_report = write_comprehensive_report(comp, u_eff, cwd=base_dir)
 

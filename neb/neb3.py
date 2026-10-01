@@ -19,6 +19,7 @@ def run_neb3_workflow(args=None):
         print("[-] 错误: 在当前执行目录下未检测到合规的 NEB 镜像文件夹序列 (00, 01...)")
         return
         
+    first_folder = img_dirs[0].name
     end_folder = img_dirs[-1].name
     restart_base = cwd.parent / "path_restart" if cwd.name == "path" else cwd / "path_restart"
         
@@ -31,7 +32,7 @@ def run_neb3_workflow(args=None):
         target_img_dir = restart_base / d
         target_img_dir.mkdir(parents=True, exist_ok=True)
         
-        if d == "00" or d == end_folder:
+        if d == first_folder or d == end_folder:
             shutil.copy2(d_path / "POSCAR", target_img_dir / "POSCAR")
             print(f"  [+] 边界端点 {d} : 继承固定格点 POSCAR 成功")
         else:
@@ -51,14 +52,18 @@ def run_neb3_workflow(args=None):
         if (cwd / f).exists():
             shutil.copy2(cwd / f, restart_base / f)
         
-    shutil.copy2(restart_base / "00" / "POSCAR", restart_base / "POSCAR")
+    shutil.copy2(restart_base / first_folder / "POSCAR", restart_base / "POSCAR")
     print(f"  [√] 主干环境 : 主启动参考文件 ./{restart_base.name}/POSCAR 部署成功")
 
     print("-" * 86)
     spin_choice = input("[?] 是否开启自旋极化计算以进行更精准的续算？ (y/n, 默认 y): ").strip().lower() or 'y'
     
-    shutil.copy2(cwd / "INCAR", restart_base / "INCAR")
-    p_elements, p_counts, p_has_tm, _, p_only_metals = parse_poscar(restart_base / "00" / "POSCAR")
+    if (cwd / "INCAR").exists() and (cwd / "INCAR").stat().st_size > 0:
+        shutil.copy2(cwd / "INCAR", restart_base / "INCAR")
+    else:
+        print("  [-] 提示: 未找到母版 INCAR，已创建空白 INCAR。")
+        (restart_base / "INCAR").touch()
+    p_elements, p_counts, p_has_tm, _, p_only_metals = parse_poscar(restart_base / first_folder / "POSCAR")
     
     if spin_choice == 'y':
         print(f"  [*] 正在为续算 INCAR 重组自旋及 Hubbard U 资产矩阵...")
@@ -79,7 +84,7 @@ def run_neb3_workflow(args=None):
                             parent_ldauu = v.split()
                             break
                 if parent_ldauu and len(parent_ldauu) == len(p_elements):
-                    for el, u_val_str in zip(parent_elements, parent_ldauu):
+                    for el, u_val_str in zip(p_elements, parent_ldauu):
                         try:
                             shared_u_dict[el] = float(u_val_str)
                         except ValueError:
@@ -88,7 +93,10 @@ def run_neb3_workflow(args=None):
                 pass
             
             mag_str, ldaul, ldauu, ldauj = setup_magmom_and_u(p_elements, p_counts, p_has_tm, context_name="NEB-Restart", u_dict=shared_u_dict)
-            overrides = {'ISPIN': 2, 'MAGMOM': mag_str}
+            overrides = {'ISPIN': 2}
+            # 无过渡金属时 helper 返回空串，绝不能写出无值的 MAGMOM 行
+            if mag_str:
+                overrides['MAGMOM'] = mag_str
             to_disable = []
             if p_has_tm:
                 overrides.update({'LDAU': ".TRUE.", 'LDAUTYPE': 2, 'LDAUL': ldaul, 'LDAUU': ldauu, 'LDAUJ': ldauj})

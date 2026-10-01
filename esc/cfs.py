@@ -93,7 +93,15 @@ def parse_outcar_last_magnetic_moments(outcar_path="OUTCAR"):
     if not block_indices:
         return {}
     last_idx = block_indices[-1]
-    start_row = last_idx + 4
+    # 从表头往下找第一条数据行（以原子序号开头），不再假定固定偏移 4 行：
+    # 若 OUTCAR 表头没有空行，固定偏移会正好落在 "-----" 规则行上并立即 break，
+    # 使所有磁矩静默变成 0.0。
+    start_row = last_idx + 1
+    while start_row < len(lines):
+        _s = lines[start_row].strip()
+        if _s and not _s.startswith("---") and _s.split()[0].isdigit():
+            break
+        start_row += 1
     for line in lines[start_row:]:
         line_str = line.strip()
         if not line_str or line_str.startswith("---") or line_str.startswith("tot") or "total charge" in line_str:
@@ -428,7 +436,11 @@ def run_cfs_workflow(args=None):
             try:
                 parts = re.split(r'[,;\s]+', user_in)
                 n_d = int(parts[0])
-                state_str = "High-Spin" if len(parts) > 1 and "H" in parts[1].upper() else "Low-Spin"
+                if len(parts) > 1:
+                    state_str = "High-Spin" if "H" in parts[1].upper() else "Low-Spin"
+                else:
+                    # 只给了电子数：沿用上方打印的建议自旋态，而不是静默判成低自旋
+                    state_str = state_sugg
                 config_note = "user-confirmed"
             except Exception:
                 n_d, state_str = n_d_sugg, state_sugg

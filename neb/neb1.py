@@ -174,7 +174,10 @@ def run_neb1_workflow(args=None, target_base=None):
                 to_disable.extend(['MAGMOM', 'LDAU', 'LDAUTYPE', 'LDAUL', 'LDAUU', 'LDAUJ'])
             else:
                 mag_str, ldaul, ldauu, ldauj = setup_magmom_and_u(p_elements, p_counts, p_has_tm, context_name=f"NEB-{folder}", u_dict=shared_u_dict)
-                overrides.update({'ISPIN': 2, 'MAGMOM': mag_str})
+                overrides['ISPIN'] = 2
+                # 无过渡金属时 helper 返回空串，绝不能写出无值的 MAGMOM 行
+                if mag_str:
+                    overrides['MAGMOM'] = mag_str
                 if p_has_tm:
                     overrides.update({'LDAU': ".TRUE.", 'LDAUTYPE': 2, 'LDAUL': ldaul, 'LDAUU': ldauu, 'LDAUJ': ldauj})
         else:

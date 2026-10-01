@@ -215,19 +215,49 @@ def run_mag_workflow(args):
 def run_chgspin():
     if not Path("CHGCAR").exists(): print("[-] 错误: 未找到 CHGCAR 文件！"); sys.exit(1)
     print("=== [VASPFLOW MODE: CHGSPIN] 流式提取纯自旋密度 ===")
-    grid_pattern = re.compile(r'^\s*(\d+)\s+(\d+)\s+(\d+)\s*$'); grid_nums = None
+    grid_pattern = re.compile(r'^\s*(\d+)\s+(\d+)\s+(\d+)\s*$')
     try:
-        with open("CHGCAR", 'r') as f_in, open("CHGCARspin", 'w') as f_out:
-            for line in f_in:
-                f_out.write(line); match = grid_pattern.match(line)
-                if match: grid_nums = match.groups(); break
-            if not grid_nums: return
-            found_spin = False
-            for line in f_in:
-                match = grid_pattern.match(line)
-                if match and match.groups() == grid_nums: found_spin = True; break
-            if not found_spin: print("[-] 错误：未找到自旋格点区块，请确认计算开启了 ISPIN=2。"); return
-            for line in f_in: f_out.write(line)
+        with open("CHGCAR", 'r') as f_in:
+            lines = f_in.readlines()
+
+        # 1. 先走完 POSCAR 格式的几何头，精确定位"电荷密度格点行"。
+        #    旧实现从第 1 行就开始匹配"恰好 3 个整数"：当体系正好有 3 个元素时，
+        #    几何头的原子计数行（如 "8 16 24"）会最先命中，随后第二次扫描永远
+        #    找不到同规格行 -> 误报"未开启 ISPIN=2"，并留下截断的 CHGCARspin。
+        if len(lines) < 8:
+            print("[-] 错误: CHGCAR 文件不完整！"); return
+        counts_idx = 6 if (lines[5].split() and lines[5].split()[0].isalpha()) else 5
+        try:
+            total_atoms = sum(int(x) for x in lines[counts_idx].split())
+        except ValueError:
+            print("[-] 错误: CHGCAR 几何头解析失败（原子计数行异常）！"); return
+
+        cursor = counts_idx + 1
+        if cursor < len(lines) and lines[cursor].strip().lower().startswith('s'):
+            cursor += 1        # Selective dynamics
+        cursor += 1            # 坐标类型行 (Direct / Cartesian)
+        cursor += total_atoms  # 原子坐标块
+        while cursor < len(lines) and not lines[cursor].strip():
+            cursor += 1        # 跳到电荷密度格点行
+
+        if cursor >= len(lines) or not grid_pattern.match(lines[cursor]):
+            print("[-] 错误: 未能在 CHGCAR 中定位电荷密度格点行！"); return
+        grid_nums = grid_pattern.match(lines[cursor]).groups()
+
+        # 2. 在格点行之后寻找"自旋密度区块"的同规格格点行
+        spin_grid_idx = None
+        for i in range(cursor + 1, len(lines)):
+            m = grid_pattern.match(lines[i])
+            if m and m.groups() == grid_nums:
+                spin_grid_idx = i
+                break
+        if spin_grid_idx is None:
+            print("[-] 错误：未找到自旋格点区块，请确认计算开启了 ISPIN=2。"); return
+
+        # 3. 确认找到自旋区块后才落盘，避免失败时留下截断的 CHGCARspin
+        with open("CHGCARspin", 'w') as f_out:
+            f_out.writelines(lines[:cursor + 1])
+            f_out.writelines(lines[spin_grid_idx + 1:])
         print("[√] 纯自旋密度成功保存至: CHGCARspin")
     except Exception as e: print(f"[-] 异常错误: {e}")
 
@@ -253,7 +283,10 @@ def run_post_workflow(task, args):
         "LCHARG": ".FALSE.",
         "ALGO": inherited_algo,
         "ICHARG": "11",
-        "LELF": ".TRUE."
+        "LELF": ".TRUE.",
+        # VASP 明确要求设置 LELF 时必须同时给出 NPAR=1，
+        # 否则多 rank 运行时无法产出 ELFCAR（本流程的唯一目的）。
+        "NPAR": "1"
     }
 
     if grid:

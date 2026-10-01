@@ -110,7 +110,15 @@ def parse_outcar_last_magnetic_moments(outcar_path="OUTCAR"):
     if not block_indices:
         return {}
     last_idx = block_indices[-1]
-    start_row = last_idx + 4
+    # 从表头往下找第一条数据行（以原子序号开头），不再假定固定偏移 4 行：
+    # 若 OUTCAR 表头没有空行，固定偏移会正好落在 "-----" 规则行上并立即 break，
+    # 使所有磁矩静默变成 0.0。
+    start_row = last_idx + 1
+    while start_row < len(lines):
+        _s = lines[start_row].strip()
+        if _s and not _s.startswith("---") and _s.split()[0].isdigit():
+            break
+        start_row += 1
     for line in lines[start_row:]:
         line_str = line.strip()
         if not line_str or line_str.startswith("---") or line_str.startswith("tot") or "total charge" in line_str:
@@ -139,16 +147,26 @@ def extract_single_atom_dos(g_idx, tag, dest_file, orbitals, cwd="."):
 
 
 def parse_pdos_file(dat_path):
-    with open(dat_path, 'r', encoding='utf-8', errors='ignore') as f:
-        header = None
-        for line in f:
-            if line.strip().startswith("#Energy") or line.strip().startswith("# Energy"):
-                header = line.strip()
-                break
-    if not header:
+    # 先做存在性/有效性检查：旧实现在调用方未校验文件时直接 open()，
+    # 提取失败会抛 FileNotFoundError 打断整个流程，而不是被 "energy is None" 跳过。
+    dat_path = Path(dat_path)
+    if not dat_path.exists() or dat_path.stat().st_size == 0:
         return None, None, None
-    col_names = re.split(r'\s+', header.lstrip('#').strip())
-    raw_data = np.loadtxt(dat_path, comments='#')
+    try:
+        with open(dat_path, 'r', encoding='utf-8', errors='ignore') as f:
+            header = None
+            for line in f:
+                if line.strip().startswith("#Energy") or line.strip().startswith("# Energy"):
+                    header = line.strip()
+                    break
+        if not header:
+            return None, None, None
+        col_names = re.split(r'\s+', header.lstrip('#').strip())
+        raw_data = np.loadtxt(dat_path, comments='#', ndmin=2)
+    except Exception:
+        return None, None, None
+    if raw_data.size == 0 or raw_data.shape[0] == 0:
+        return None, None, None
     return raw_data[:, 0], col_names, raw_data
 
 
@@ -187,7 +205,9 @@ def calc_band_moments(energy, dos, e_min, e_max):
     sub_e = energy[mask]
     sub_dos = np.abs(dos[mask])
     int_val = integrate_curve(sub_dos, sub_e)
-    center = (integrate_curve(sub_e * sub_dos, sub_e) / int_val) if int_val > 1e-5 else 0.0
+    # 该窗口内没有态时返回 NaN（而不是 0.0）：0.0 会被下游当成"真实能带中心"，
+    # 进而算出貌似合理但毫无意义的 10Dq / Δ(d-p)，甚至翻转成键判定。
+    center = (integrate_curve(sub_e * sub_dos, sub_e) / int_val) if int_val > 1e-5 else float('nan')
     return center, int_val
 
 
@@ -381,6 +401,9 @@ def run_bca_workflow(args=None):
     first_tag = atom_map[first_tm][0]['tag']
     sample_dat = base_dir / f"{first_tm}_pdos" / f"{first_tag}_pdos.dat"
     energy, _, _ = parse_pdos_file(sample_dat)
+    if energy is None:
+        print(f"[-] 错误: 无法解析 {sample_dat}（文件缺失、为空或缺少 #Energy 表头），流程中止。")
+        return
 
     sum_pdos = np.zeros_like(energy)
 
@@ -390,6 +413,8 @@ def run_bca_workflow(args=None):
             dat = base_dir / f"{tm}_pdos" / f"{a['tag']}_pdos.dat"
             if dat.exists():
                 _, cols, data = parse_pdos_file(dat)
+                if cols is None or data is None:
+                    continue
                 dos_tot = np.zeros_like(energy)
                 for orb in d_orbitals:
                     u_c, d_c = find_orbital_cols(cols, a['global_idx'], orb)
@@ -404,6 +429,8 @@ def run_bca_workflow(args=None):
             dat = base_dir / f"{lig}_pdos" / f"{a['tag']}_pdos.dat"
             if dat.exists():
                 _, cols, data = parse_pdos_file(dat)
+                if cols is None or data is None:
+                    continue
                 dos_tot = np.zeros_like(energy)
                 for orb in p_orbitals:
                     u_c, d_c = find_orbital_cols(cols, a['global_idx'], orb)
@@ -479,8 +506,10 @@ def run_bca_workflow(args=None):
                 c, occ = calc_band_moments(energy, a_data['dos'], w_min, w_max)
                 centers.append(c)
                 occs.append(occ)
+            valid_centers = [c for c in centers if not np.isnan(c)]
             lig_mean_stats[lig] = {
-                'p_center': float(np.mean(centers)) if centers else 0.0,
+                # 窗口内确实没有 p 态时保留 NaN，不再用 0.0 冒充真实能带中心
+                'p_center': float(np.mean(valid_centers)) if valid_centers else float('nan'),
                 'p_int': float(np.mean(occs)) if occs else 0.0
             }
 

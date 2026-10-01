@@ -8,29 +8,17 @@ import subprocess
 from pathlib import Path
 
 from core import smart_modify_incar, parse_poscar, setup_magmom_and_u, TM_DATA
-from ui import TaskSubmitter
+from ui import TaskSubmitter, job_is_running
 
 
 def wait_slurm_jobs(job_records, log, interval=20):
-    """监听 Slurm 队列 (修复子串与错误文本误匹配)"""
+    """监听 Slurm 队列（统一使用 ui.job_is_running 的精确匹配 + 查询失败重试）"""
     remaining = list(job_records)
     while remaining:
         time.sleep(interval)
         active = []
         for jid, folder, name in remaining:
-            sq = subprocess.run(["squeue", "-j", str(jid)], capture_output=True, text=True)
-            is_active = False
-            # 严格使用正则边界匹配数字作业号，且排查无效作业号报错
-            if sq.returncode == 0 and "Invalid job id" not in sq.stderr and "Invalid job id" not in sq.stdout:
-                lines = sq.stdout.strip().splitlines()
-                if len(lines) > 1:
-                    for row in lines[1:]:
-                        tokens = row.split()
-                        if tokens and str(jid) in tokens[0]:
-                            is_active = True
-                            break
-
-            if is_active:
+            if job_is_running(jid):
                 active.append((jid, folder, name))
             else:
                 log.write(f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] [√] {name} (Job {jid}) 已执行完毕！\n")

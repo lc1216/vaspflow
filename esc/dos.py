@@ -7,7 +7,7 @@ import shutil
 import subprocess
 from pathlib import Path
 from core import get_fft_grid_from_outcar, smart_modify_incar, parse_poscar
-from ui import TaskSubmitter
+from ui import TaskSubmitter, job_is_running
 
 # =========================================================================
 # 常量定义与公共工具函数
@@ -183,11 +183,15 @@ def execute_dos_post_processing(dos_dir: Path, target_summary_dir: Path, log=Non
 # 后台守护进程（监听 Slurm 队列并在完结时触发自动流水线）
 # =========================================================================
 
-def _daemon_dos_listener(base_container_dir: Path, target_folder_name: str, job_records: list, log_file_path: Path):
+def _daemon_dos_listener(base_container_dir: Path, target_folder_name: str, job_records: list, log_file_path: Path,
+                         collect_dir_name: str = "dos"):
     """
     后台独立轮询 Slurm 队列：
-    - 任务完成一个，立即执行 vaspkit 提取 5 个文件拷贝到 defect/dos//
-    - 全部完成后，将 defect/dos 打包为 defect/dos_all_results.tar.gz 并删除 defect/dos/
+    - 任务完成一个，立即执行 vaspkit 提取 5 个文件归集到 <容器>/<collect_dir_name>/<子目录名>/
+    - 全部完成后，将 <容器>/<collect_dir_name> 打包为 dos_all_results.tar.gz 并删除该"收纳"目录
+
+    collect_dir_name 必须与作业工作目录区分开：单目录模式下两者若同名，
+    归档后的 rmtree 会把刚算完的 dos/（含原始 DOSCAR/OUTCAR/CHGCAR/WAVECAR）一起删掉。
     """
     with open(log_file_path, "a", encoding="utf-8") as log:
         log.write(f"\n{'='*80}\n")
@@ -197,15 +201,14 @@ def _daemon_dos_listener(base_container_dir: Path, target_folder_name: str, job_
         log.flush()
 
         pending_jobs = list(job_records)
-        master_dos_dir = base_container_dir / "dos"
+        master_dos_dir = base_container_dir / collect_dir_name
         master_dos_dir.mkdir(exist_ok=True)
 
         while pending_jobs:
             time.sleep(20)
             still_active = []
             for calc_dir, jid in pending_jobs:
-                sq = subprocess.run(["squeue", "-j", str(jid)], capture_output=True, text=True)
-                if str(jid) in sq.stdout:
+                if job_is_running(jid):
                     still_active.append((calc_dir, jid))
                 else:
                     log.write(f"\n[{time.strftime('%Y-%m-%d %H:%M:%S')}] [√] 子目录 [{calc_dir.name}] (Job ID: {jid}) 已离开队列！\n")
@@ -219,27 +222,27 @@ def _daemon_dos_listener(base_container_dir: Path, target_folder_name: str, job_
                     log.flush()
             pending_jobs = still_active
 
-        # 所有任务完工后：打包 defect/dos 并彻底删除 defect/dos 文件夹
-        log.write(f"\n[{time.strftime('%Y-%m-%d %H:%M:%S')}] [*] 所有子目录任务均已处理完毕！开始执行 defect/dos 总归档打包...\n")
+        # 所有任务完工后：打包收纳目录并删除它（作业工作目录不受影响）
+        log.write(f"\n[{time.strftime('%Y-%m-%d %H:%M:%S')}] [*] 所有子目录任务均已处理完毕！开始执行 {collect_dir_name}/ 总归档打包...\n")
         log.flush()
 
         final_tar = base_container_dir / "dos_all_results.tar.gz"
         has_pigz = shutil.which("pigz") is not None
         try:
             if has_pigz:
-                tar_cmd = ["tar", "-I", "pigz", "-cf", str(final_tar.name), "dos"]
+                tar_cmd = ["tar", "-I", "pigz", "-cf", str(final_tar.name), collect_dir_name]
             else:
-                tar_cmd = ["tar", "-czf", str(final_tar.name), "dos"]
+                tar_cmd = ["tar", "-czf", str(final_tar.name), collect_dir_name]
 
             res = subprocess.run(tar_cmd, cwd=base_container_dir, capture_output=True, text=True)
             if res.returncode == 0:
                 shutil.rmtree(master_dos_dir)
                 log.write(f"[√] 归档打包圆满成功: {final_tar.name}\n")
-                log.write(f"[√] 已彻底删除 defect/dos/ 临时收纳目录（各子计算目录内的 dos 文件夹完好无损保留）。\n")
+                log.write(f"[√] 已删除临时收纳目录 {collect_dir_name}/（各子计算目录内的 dos/ 与原始产物完好保留）。\n")
             else:
-                log.write(f"[-] 打包失败: {res.stderr.strip()}，保留 defect/dos/ 目录。\n")
+                log.write(f"[-] 打包失败: {res.stderr.strip()}，保留 {collect_dir_name}/ 目录。\n")
         except Exception as e:
-            log.write(f"[-] 归档异常 ({e})，保留 defect/dos/ 目录。\n")
+            log.write(f"[-] 归档异常 ({e})，保留 {collect_dir_name}/ 目录。\n")
         log.flush()
 
         log.write(f"\n{'='*80}\n")
@@ -304,7 +307,12 @@ def run_dos_workflow(args):
         jid = _execute_single_dos(base_dir, target_dir_name)
         if jid:
             log_file = base_dir / "dos_daemon.log"
-            TaskSubmitter.daemonize(_daemon_dos_listener, base_dir, target_dir_name, [(base_dir, jid)], log_file=log_file)
+            # 收纳目录必须与作业工作目录(dos/)分离：否则归档后的 rmtree 会把刚算完的
+            # dos/（含原始 DOSCAR/OUTCAR/CHGCAR/WAVECAR）一并删除。
+            collect_name = f"{target_dir_name}_collected"
+            print(f"  [*] 归档收纳目录: ./{collect_name}/ （作业工作目录 ./{target_dir_name}/ 及原始 DOSCAR 将完整保留）")
+            TaskSubmitter.daemonize(_daemon_dos_listener, base_dir, target_dir_name, [(base_dir, jid)],
+                                    log_file=log_file, collect_dir_name=collect_name)
         return
 
     # -------------------------------------------------------------
@@ -652,8 +660,10 @@ def run_dos_90_workflow(args):
         "LCHARG": ".FALSE.",
         "ISYM": "0"
     }
-    if ispin == 2:
-        targets["LWANNIER90_RUN"] = ".TRUE."
+    # LWANNIER90 只负责写出接口文件；真正运行 wannier90（产出 wannier90.dos，
+    # 即本流程的目标）需要 LWANNIER90_RUN。旧实现只在 ISPIN=2 时设置，
+    # 导致 ISPIN=1 静默不运行 wannier90、dos_90 无产出。
+    targets["LWANNIER90_RUN"] = ".TRUE."
 
     if grid:
         targets.update(grid)

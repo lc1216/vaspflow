@@ -7,7 +7,7 @@ import shutil
 import subprocess
 from pathlib import Path
 from core import get_fft_grid_from_outcar, smart_modify_incar
-from ui import TaskSubmitter
+from ui import TaskSubmitter, job_is_running
 
 def get_inherited_algo():
     """继承当前工作目录下 INCAR 中的 ALGO 设置"""
@@ -47,17 +47,14 @@ def get_sigma_from_incar(incar_path="INCAR"):
 
 def parse_parchg_bands(st, bt):
     """解析 EIGENVAL 文件，计算并提取单轨道（VBM/CBM）的积分能量上下界"""
-    if not Path("EIGENVAL").exists():
+    is_spin, up_bands, dn_bands = _parse_eigenval_structure()
+    if not up_bands:
         return None
-    with open("EIGENVAL", 'r', encoding='utf-8', errors='ignore') as f:
-        lines = f.readlines()
-    nb = int(lines[5].split()[2])
-    ab = []
-    for i in range(nb):
-        d = lines[8 + i].split()
-        ab.append({'e': float(d[1]), 'o': float(d[3]), 's': 'u'})
-        if len(d) > 4:
-            ab.append({'e': float(d[2]), 'o': float(d[4]), 's': 'd'})
+
+    ab = [{'e': b['e'], 'o': b['occ'], 's': 'u'} for b in up_bands]
+    if is_spin:
+        ab.extend({'e': b['e'], 'o': b['occ'], 's': 'd'} for b in dn_bands)
+
     ab.sort(key=lambda x: x['e'])
     fl = [b for b in ab if st == 't' or b['s'] == st]
     t = None
@@ -73,38 +70,76 @@ def parse_parchg_bands(st, bt):
                 break
     if not t:
         return None
-    te, idx = t['e'], ab.index(t)
+    # 用身份定位而不是 list.index()：ab 里是普通 dict，index() 走的是值相等，
+    # 遇到简并能级（同能量同占据）会定位到更早的那条带，EINT 窗口随之偏移。
+    te, idx = t['e'], next(i for i, b in enumerate(ab) if b is t)
     le = ab[idx - 1]['e'] if idx > 0 else te - 0.1
     ue = ab[idx + 1]['e'] if idx < len(ab) - 1 else te + 0.1
     return {'bounds': ((te + le) / 2, (te + ue) / 2)}
 
 def _parse_eigenval_structure():
-    """解析 EIGENVAL，返回所有能带信息、自旋状态以及各通道数组"""
+    """解析 EIGENVAL，返回 (is_spin, up_bands, dn_bands)。
+
+    刻意不依赖表头的绝对行号与列序：不同 VASP 版本 / 自旋设置下，EIGENVAL
+    表头的行数与各列含义并不统一（旧实现把 ISPIN 当成了能带数、还写死了
+    起始行号），因此这里改为定位第一个 k 点的能带区块来解析：
+      k 点行 : 4 个浮点数 (kx, ky, kz, weight)
+      能带行 : 升序整数序号 + 能量 + 占据数
+               非自旋  3 列 : idx  E  occ
+               自旋极化 5 列 : idx  E_up  E_dn  occ_up  occ_dn
+    """
     if not Path("EIGENVAL").exists():
         return False, [], []
 
     with open("EIGENVAL", 'r', encoding='utf-8', errors='ignore') as f:
         lines = [l.strip() for l in f if l.strip()]
 
-    header_parts = lines[0].split()
-    is_spin = (int(header_parts[-1]) == 2)
-    total_bands = int(lines[5].split()[2])
+    def _is_float(tok):
+        try:
+            float(tok)
+            return True
+        except ValueError:
+            return False
 
+    # 1. 定位第一个能带区块：k 点行之后紧跟着序号为 1 的能带行
+    start_line = None
+    for i in range(len(lines) - 1):
+        k_parts = lines[i].split()
+        first_band = lines[i + 1].split()
+        if (len(k_parts) == 4 and all(_is_float(p) for p in k_parts)
+                and len(first_band) in (3, 5)
+                and first_band[0] == '1'
+                and _is_float(first_band[1])):
+            start_line = i + 1
+            break
+
+    if start_line is None:
+        return False, [], []
+
+    # 2. 连续读取该 k 点的所有能带行（序号必须严格递增 1,2,3...）
     up_bands = []
     dn_bands = []
+    is_spin = False
+    expected_idx = 1
+    for line in lines[start_line:]:
+        parts = line.split()
+        if len(parts) not in (3, 5):
+            break
+        if not parts[0].isdigit() or int(parts[0]) != expected_idx:
+            break
+        if not _is_float(parts[1]):
+            break
 
-    start_line = 7
-    for i in range(total_bands):
-        parts = lines[start_line + i].split()
-        b_idx = int(parts[0])
-        e_up = float(parts[1])
-        occ_up = float(parts[3])
-        up_bands.append({'idx': b_idx, 'e': e_up, 'occ': occ_up, 's': 'u'})
+        if len(parts) == 5:
+            is_spin = True
+            up_bands.append({'idx': expected_idx, 'e': float(parts[1]), 'occ': float(parts[3]), 's': 'u'})
+            dn_bands.append({'idx': expected_idx, 'e': float(parts[2]), 'occ': float(parts[4]), 's': 'd'})
+        else:
+            up_bands.append({'idx': expected_idx, 'e': float(parts[1]), 'occ': float(parts[2]), 's': 'u'})
+        expected_idx += 1
 
-        if is_spin and len(parts) >= 5:
-            e_dn = float(parts[2])
-            occ_dn = float(parts[4])
-            dn_bands.append({'idx': b_idx, 'e': e_dn, 'occ': occ_dn, 's': 'd'})
+    if not up_bands:
+        return False, [], []
 
     return is_spin, up_bands, dn_bands
 
@@ -230,13 +265,16 @@ def scan_forbidden_bands_joint(e_min, e_max, sigma_threshold=0.05, use_sigma=Tru
         })
 
         # 2. 禁带下界 - 自旋向下 (Lower Edge, Spin-Dn)
-        gap_info['states'].append({
-            'name': f"gap{g_id}_lower_spin-dn",
-            'spin': 'd' if is_spin else 'u', 'pos': 'lower',
-            'band': g['d_low']['idx'],
-            'e': g['d_low']['e'],
-            'bounds': calc_bounds(g['d_low'], dn_bands if is_spin else up_bands)
-        })
+        #    仅自旋极化体系才有独立的向下通道；非自旋时 dn 与 up 是同一套能带，
+        #    再追加会退化成重复状态，并让下游的 'd' 查找落空（StopIteration）。
+        if is_spin:
+            gap_info['states'].append({
+                'name': f"gap{g_id}_lower_spin-dn",
+                'spin': 'd', 'pos': 'lower',
+                'band': g['d_low']['idx'],
+                'e': g['d_low']['e'],
+                'bounds': calc_bounds(g['d_low'], dn_bands)
+            })
 
         # 3. 禁带上界 - 自旋向上 (Upper Edge, Spin-Up)
         gap_info['states'].append({
@@ -247,14 +285,15 @@ def scan_forbidden_bands_joint(e_min, e_max, sigma_threshold=0.05, use_sigma=Tru
             'bounds': calc_bounds(g['u_high'], up_bands)
         })
 
-        # 4. 禁带上界 - 自旋向下 (Upper Edge, Spin-Dn)
-        gap_info['states'].append({
-            'name': f"gap{g_id}_upper_spin-dn",
-            'spin': 'd' if is_spin else 'u', 'pos': 'upper',
-            'band': g['d_high']['idx'],
-            'e': g['d_high']['e'],
-            'bounds': calc_bounds(g['d_high'], dn_bands if is_spin else up_bands)
-        })
+        # 4. 禁带上界 - 自旋向下 (Upper Edge, Spin-Dn) —— 同上，仅自旋极化体系
+        if is_spin:
+            gap_info['states'].append({
+                'name': f"gap{g_id}_upper_spin-dn",
+                'spin': 'd', 'pos': 'upper',
+                'band': g['d_high']['idx'],
+                'e': g['d_high']['e'],
+                'bounds': calc_bounds(g['d_high'], dn_bands)
+            })
 
         final_results.append(gap_info)
 
@@ -318,8 +357,7 @@ def _daemon_parchg_listener(master_dir, target_names, job_records, log_file_path
             time.sleep(15)
             active_jobs = []
             for sub_name, tp, jid in job_records:
-                sq = subprocess.run(["squeue", "-j", str(jid)], capture_output=True, text=True)
-                if str(jid) in sq.stdout:
+                if job_is_running(jid):
                     active_jobs.append((sub_name, tp, jid))
                 else:
                     log.write(f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] [√] 任务 [{sub_name}] (Job ID: {jid}) 已计算完成离开队列！\n")
@@ -418,17 +456,20 @@ def run_fband_workflow(args):
             print(f"\n  🎯 识别到【禁带 #{g['id']}】: {type_tag}")
             print(f"      共同能量带隙区间 : [{g['gap_low']:.4f}, {g['gap_high']:.4f}] eV (带隙宽度: {g['gap_size']:.4f} eV)")
 
-            # 判断上下自旋在边缘是否对齐
-            s_u_low = next(s for s in g['states'] if s['pos'] == 'lower' and s['spin'] == 'u')
-            s_d_low = next(s for s in g['states'] if s['pos'] == 'lower' and s['spin'] == 'd')
-            s_u_high = next(s for s in g['states'] if s['pos'] == 'upper' and s['spin'] == 'u')
-            s_d_high = next(s for s in g['states'] if s['pos'] == 'upper' and s['spin'] == 'd')
+            # 判断上下自旋在边缘是否对齐（非自旋体系没有向下通道，不做对齐核验）
+            s_u_low = next((s for s in g['states'] if s['pos'] == 'lower' and s['spin'] == 'u'), None)
+            s_d_low = next((s for s in g['states'] if s['pos'] == 'lower' and s['spin'] == 'd'), None)
+            s_u_high = next((s for s in g['states'] if s['pos'] == 'upper' and s['spin'] == 'u'), None)
+            s_d_high = next((s for s in g['states'] if s['pos'] == 'upper' and s['spin'] == 'd'), None)
 
-            lower_aligned = abs(s_u_low['e'] - s_d_low['e']) <= min_gap_rule
-            upper_aligned = abs(s_u_high['e'] - s_d_high['e']) <= min_gap_rule
+            if s_u_low and s_d_low and s_u_high and s_d_high:
+                lower_aligned = abs(s_u_low['e'] - s_d_low['e']) <= min_gap_rule
+                upper_aligned = abs(s_u_high['e'] - s_d_high['e']) <= min_gap_rule
 
-            print(f"      禁带下界自旋对齐 : {'[√] 已对齐 (ΔE ≤ 2*SIGMA)' if lower_aligned else '[-] 未对齐 (自旋分裂明显)'}")
-            print(f"      禁带上界自旋对齐 : {'[√] 已对齐 (ΔE ≤ 2*SIGMA)' if upper_aligned else '[-] 未对齐 (自旋分裂明显)'}")
+                print(f"      禁带下界自旋对齐 : {'[√] 已对齐 (ΔE ≤ 2*SIGMA)' if lower_aligned else '[-] 未对齐 (自旋分裂明显)'}")
+                print(f"      禁带上界自旋对齐 : {'[√] 已对齐 (ΔE ≤ 2*SIGMA)' if upper_aligned else '[-] 未对齐 (自旋分裂明显)'}")
+            else:
+                print(f"      非自旋极化体系 : 无向下自旋通道，跳过自旋对齐核验")
 
             for s in g['states']:
                 bnd = s['bounds']
@@ -522,14 +563,17 @@ def run_batch_parchg_workflow():
 
     for spin_t, band_t in targets:
         sub_name = f"{spin_t}_{band_t}"
-        target_names.append(sub_name)
-        tp = master_dir / sub_name
-        tp.mkdir(exist_ok=True)
 
         ex_data = parse_parchg_bands(spin_t, band_t)
         if not ex_data:
             print(f"[-] 警告: 无法解析轨道 {sub_name} 的能量区间，跳过该项。")
             continue
+
+        # 解析成功后才登记并建目录：避免跳过项留下空目录、
+        # 并让守护进程去收集一个从未提交过的任务
+        target_names.append(sub_name)
+        tp = master_dir / sub_name
+        tp.mkdir(exist_ok=True)
 
         for f in ["KPOINTS", "WAVECAR", "CHGCAR", "INCAR", "vasp_slurm.sh", "POTCAR"]:
             if (base_dir / f).exists() and (base_dir / f).stat().st_size > 0:

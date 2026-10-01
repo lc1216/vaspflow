@@ -10,7 +10,7 @@ from pathlib import Path
 from .neb1 import run_neb1_workflow
 from .neb2 import run_neb2_workflow
 import conv
-from ui import TaskSubmitter
+from ui import TaskSubmitter, job_is_running
 
 
 def check_vasp_convergence(calc_dir):
@@ -36,8 +36,7 @@ def wait_slurm_jobs(job_records, log, interval=20):
         time.sleep(interval)
         active = []
         for jid, folder, name in remaining:
-            sq = subprocess.run(["squeue", "-j", str(jid)], capture_output=True, text=True)
-            if str(jid) in sq.stdout:
+            if job_is_running(jid):
                 active.append((jid, folder, name))
             else:
                 has_contcar, reached_acc = check_vasp_convergence(folder)

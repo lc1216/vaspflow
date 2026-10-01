@@ -8,6 +8,7 @@ import numpy as np
 from pathlib import Path
 
 from core import parse_poscar, TM_DATA, smart_modify_incar
+from ui import TaskSubmitter
 from .esc_core import get_inherited_algo
 
 LOBSTER_PATH_FALLBACK = "/home/user/conda3/lobster-6.0.0/lobster-6.0.0"
@@ -601,20 +602,18 @@ def run_cohp_workflow(args=None):
     lobster_bin = ensure_lobster_available()
     create_lobster_slurm_script(tp, lobster_bin, lobster_cores)
 
-    vasp_job_id = None
-    res_vasp = subprocess.run(["sbatch", "vasp_slurm.sh"], cwd=tp, capture_output=True, text=True)
-    vasp_output = res_vasp.stdout.strip()
-    print(f"\n  🚀 [阶段一] 已自动提交 VASP 静态自洽: {vasp_output}")
-
-    m = re.search(r'(\d+)', vasp_output)
-    if m:
-        vasp_job_id = m.group(1)
+    # 必须走 TaskSubmitter：否则 --no-submit 演练模式拦不住这里的直接 sbatch
+    vasp_job_id = TaskSubmitter.submit_job(tp, "vasp_slurm.sh", desc="COHP VASP 静态自洽")
 
     if vasp_job_id:
-        cmd_dep = ["sbatch", f"--dependency=afterok:{vasp_job_id}", "lobster_slurm.sh"]
-        res_lobster = subprocess.run(cmd_dep, cwd=tp, capture_output=True, text=True)
-        print(f"  🔗 [阶段二] 已自动挂接 LOBSTER 级联任务 (依赖 Job {vasp_job_id}): {res_lobster.stdout.strip()}")
+        lobster_jid = TaskSubmitter.submit_dependent_job(
+            tp, vasp_job_id, script_name="lobster_slurm.sh", desc="COHP LOBSTER 级联"
+        )
+        if lobster_jid:
+            print(f"  🔗 [阶段二] 已挂接 LOBSTER 级联任务 (依赖 Job {vasp_job_id} -> Job {lobster_jid})")
+        else:
+            print(f"  [-] 级联提交未成功，请在一阶段完成后手动提交: cd cohp && sbatch lobster_slurm.sh")
         if has_any_curve:
             print(f"     💡 完工后将自动生成作图数据: {', '.join([s.replace('.lobster', '_PLOT_DATA.dat') for s in status_tags])}")
     else:
-        print("  [-] 未能捕获 VASP Job ID，请在阶段一完成后手动提交: cd cohp && sbatch lobster_slurm.sh")
+        print("  [-] 未能提交 VASP 作业（或处于 --no-submit 模式），请手动提交: cd cohp && sbatch vasp_slurm.sh")
