@@ -12,14 +12,25 @@ from ui import TaskSubmitter
 
 
 def wait_slurm_jobs(job_records, log, interval=20):
-    """监听 Slurm 队列"""
+    """监听 Slurm 队列 (修复子串与错误文本误匹配)"""
     remaining = list(job_records)
     while remaining:
         time.sleep(interval)
         active = []
         for jid, folder, name in remaining:
             sq = subprocess.run(["squeue", "-j", str(jid)], capture_output=True, text=True)
-            if str(jid) in sq.stdout:
+            is_active = False
+            # 严格使用正则边界匹配数字作业号，且排查无效作业号报错
+            if sq.returncode == 0 and "Invalid job id" not in sq.stderr and "Invalid job id" not in sq.stdout:
+                lines = sq.stdout.strip().splitlines()
+                if len(lines) > 1:
+                    for row in lines[1:]:
+                        tokens = row.split()
+                        if tokens and str(jid) in tokens[0]:
+                            is_active = True
+                            break
+
+            if is_active:
                 active.append((jid, folder, name))
             else:
                 log.write(f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] [√] {name} (Job {jid}) 已执行完毕！\n")
@@ -50,10 +61,15 @@ def setup_aimd_incar(src_incar, dest_incar, poscar_path, tebeg, teend, nsw, poti
         'KBLOCK': 1
     }
 
+    p_elements, p_counts, p_has_tm, _, p_only_metals = parse_poscar(poscar_path)
+
     if mdalgo == 1:
         overrides['ANDERSEN_PROB'] = 0.5
     elif mdalgo == 2:
         overrides['SMASS'] = 0
+    elif mdalgo == 3:
+        # 修复缺陷 2: 注入 Langevin 控温器必备的摩擦阻尼系数 LANGEVIN_GAMMA
+        overrides['LANGEVIN_GAMMA'] = " ".join(["10.0"] * len(p_elements))
 
     to_disable = ['EDIFFG', 'SPRING', 'IMAGES', 'LCLIMB', 'ICHAIN', 'IOPT']
 
@@ -70,13 +86,13 @@ def setup_aimd_incar(src_incar, dest_incar, poscar_path, tebeg, teend, nsw, poti
     except Exception:
         pass
 
-    if poscar_path.exists() and parent_has_spin:
-        p_elements, p_counts, p_has_tm, _, p_only_metals = parse_poscar(poscar_path)
-        if not p_only_metals:
-            mag_str, ldaul, ldauu, ldauj = setup_magmom_and_u(p_elements, p_counts, p_has_tm, context_name="AIMD-Anneal", u_dict=shared_u_dict)
+    # 修复缺陷 7: 仅当 mag_str 非空时才设置 MAGMOM
+    if poscar_path.exists() and parent_has_spin and not p_only_metals:
+        mag_str, ldaul, ldauu, ldauj = setup_magmom_and_u(p_elements, p_counts, p_has_tm, context_name="AIMD-Anneal", u_dict=shared_u_dict)
+        if mag_str:
             overrides['MAGMOM'] = mag_str
-            if p_has_tm:
-                overrides.update({'LDAU': ".TRUE.", 'LDAUTYPE': 2, 'LDAUL': ldaul, 'LDAUU': ldauu, 'LDAUJ': ldauj})
+        if p_has_tm:
+            overrides.update({'LDAU': ".TRUE.", 'LDAUTYPE': 2, 'LDAUL': ldaul, 'LDAUU': ldauu, 'LDAUJ': ldauj})
 
     smart_modify_incar(dest_incar, overrides, to_disable=to_disable)
 
@@ -294,7 +310,6 @@ def run_anneal_workflow(args=None):
         nblock=nblock_val
     )
 
-    # 统一使用 TaskSubmitter 派发升温作业
     heat_jid = TaskSubmitter.submit_job(heat_dir, "vasp_slurm.sh", desc="AIMD Heat Stage")
     if not heat_jid:
         print("[-] 提交失败，退出。")
@@ -326,5 +341,4 @@ def run_anneal_workflow(args=None):
     print("  💡 终端控制权已释放，您可以继续在此窗口进行其他操作。")
     print("-" * 90)
 
-    # 统一使用 TaskSubmitter 注入守护
     TaskSubmitter.daemonize(_daemon_aimd_anneal_loop, anneal_dir, heat_jid, cool_params, log_file=log_file)

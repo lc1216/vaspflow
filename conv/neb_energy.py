@@ -151,17 +151,21 @@ def run_neb_energy_workflow(args=None):
 
     matrix_data = {}
     max_steps = 0
-    print(f"\n[*] 正在流式扫描各演化镜像 (01 ~ {inter_dirs[-1].name}) 的分散式标准输出流...")
 
-    for d in inter_dirs:
-        engs, src_file = harvest_image_energies(d, path_dir)
-        matrix_data[d.name] = engs
-        if engs:
-            print(f"  [√] 镜像 [{d.name}]: 成功捕获 {len(engs):3d} 个离子步 (捕获自: {src_file.name})")
-            if len(engs) > max_steps:
-                max_steps = len(engs)
-        else:
-            print(f"  [-] 镜像 [{d.name}]: 暂未提取到有效离子步输出。")
+    # 修复缺陷 1: 避免当 inter_dirs 为空时引起 IndexError
+    if inter_dirs:
+        print(f"\n[*] 正在流式扫描各演化镜像 (01 ~ {inter_dirs[-1].name}) 的分散式标准输出流...")
+        for d in inter_dirs:
+            engs, src_file = harvest_image_energies(d, path_dir)
+            matrix_data[d.name] = engs
+            if engs:
+                print(f"  [√] 镜像 [{d.name}]: 成功捕获 {len(engs):3d} 个离子步 (捕获自: {src_file.name})")
+                if len(engs) > max_steps:
+                    max_steps = len(engs)
+            else:
+                print(f"  [-] 镜像 [{d.name}]: 暂未提取到有效离子步输出。")
+    else:
+        print("\n[*] 提示: 当前路径仅包含两端端点镜像 (无中间中间镜像)。")
 
     if max_steps == 0:
         max_steps = 1
@@ -169,7 +173,7 @@ def run_neb_energy_workflow(args=None):
     header = f" {'Step':^6} | {'IS (eV)':^12} |"
     for d in inter_dirs:
         header += f" {d.name + ' (eV)':^12} |"
-    header += f" {'FS (eV)':^12} | {'Max-Min(eV)':^12} | {'Shape':^10} |"
+    header += f" {'FS (eV)':^12} | {'Ea_fwd(eV)':^12} | {'Ea_rev(eV)':^12} | {'Shape':^10} |"
 
     sep_len_main = len(header)
     print("\n" + "=" * sep_len_main)
@@ -178,7 +182,8 @@ def run_neb_energy_workflow(args=None):
     print(header)
     print("-" * sep_len_main)
 
-    all_deltas = []
+    all_ea_fwd = []
+    all_ea_rev = []
     all_shapes = []
 
     for step_idx in range(max_steps):
@@ -199,8 +204,13 @@ def run_neb_energy_workflow(args=None):
                 row_str += f" {f'{v:.4f}*':^12} |"
 
         row_vals.append(fs_val)
-        delta_energy = max(row_vals) - min(row_vals)
-        all_deltas.append(delta_energy)
+
+        # 修复缺陷 4: 正规物理活化能垒计算（以初态/末态为基准，非峰谷极差）
+        max_e = max(row_vals)
+        ea_fwd = max(0.0, max_e - is_val)
+        ea_rev = max(0.0, max_e - fs_val)
+        all_ea_fwd.append(ea_fwd)
+        all_ea_rev.append(ea_rev)
 
         num_peaks, num_valleys = 0, 0
         for i in range(1, len(row_vals) - 1):
@@ -219,14 +229,14 @@ def run_neb_energy_workflow(args=None):
             shape_str = "Flat"
 
         all_shapes.append(shape_str)
-        row_str += f" {f'{fs_val:.4f}':^12} | {f'{delta_energy:.4f}':^12} | {shape_str:^10} |"
+        row_str += f" {f'{fs_val:.4f}':^12} | {f'{ea_fwd:.4f}':^12} | {f'{ea_rev:.4f}':^12} | {shape_str:^10} |"
         print(row_str)
 
     print("-" * sep_len_main)
 
-    total_steps = len(all_deltas)
+    total_steps = len(all_ea_fwd)
     if total_steps >= win_size:
-        last_window = all_deltas[-win_size:]
+        last_window = all_ea_fwd[-win_size:]
         mean_last = np.mean(last_window)
         std_last = np.std(last_window)
         amp_last = max(last_window) - min(last_window)
@@ -235,7 +245,7 @@ def run_neb_energy_workflow(args=None):
         best_window = None
         best_start_idx = 0
         for i in range(total_steps - win_size + 1):
-            cur = all_deltas[i : i + win_size]
+            cur = all_ea_fwd[i : i + win_size]
             c_std = np.std(cur)
             if c_std < best_std:
                 best_std, best_window, best_start_idx = c_std, cur, i
@@ -247,7 +257,7 @@ def run_neb_energy_workflow(args=None):
         header_summary = f" {'Type':^{w_type}} | {'Steps':^{w_steps}} | {'Mean (eV)':^{w_mean}} | {'Std Dev (eV)':^{w_std}} | {'Amp (eV)':^{w_amp}} |"
         sep_len_summary = len(header_summary)
 
-        print(f"\n📊 能垒剖面滚动统计面板 (采样步长: {win_size} 步)")
+        print(f"\n📊 正向能垒 (Ea_fwd) 滚动统计面板 (采样步长: {win_size} 步)")
         print("=" * sep_len_summary)
         print(header_summary)
         print("-" * sep_len_summary)
@@ -255,13 +265,17 @@ def run_neb_energy_workflow(args=None):
         print(f" {'Best Window':<{w_type}} | {f'{best_start_idx + 1}-{best_start_idx + win_size}':^{w_steps}} | {f'{mean_best:.4f}':^{w_mean}} | {f'{best_std:.6f}':^{w_std}} | {f'{amp_best:.4f}':^{w_amp}} |")
         print("=" * sep_len_summary)
 
-    rec_barrier = all_deltas[-1]
+    rec_barrier_fwd = all_ea_fwd[-1]
+    rec_barrier_rev = all_ea_rev[-1]
+    rxn_energy = fs_val - is_val
     rec_shape = all_shapes[-1]
     w_box = max(sep_len_main, 72)
     print(f"\n🎯 过渡态寻径拓扑诊断建议")
     print("=" * w_box)
     print(f"  当前最优演化步数 : Step {total_steps}")
-    print(f"  当前有效势垒极差 : {rec_barrier:.4f} eV (Max - Min)")
+    print(f"  正向活化能垒 Ea  : {rec_barrier_fwd:.4f} eV (TS - IS)")
+    print(f"  逆向活化能垒 Er  : {rec_barrier_rev:.4f} eV (TS - FS)")
+    print(f"  反应自由能变 ΔE  : {rxn_energy:.4f} eV (FS - IS)")
     print(f"  能带几何拓扑形态 : {rec_shape}")
     print("-" * w_box)
     if rec_shape == "Hump":

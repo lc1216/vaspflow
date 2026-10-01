@@ -161,20 +161,22 @@ def run_aimd_workflow(args=None):
         'KBLOCK': 1
     }
 
+    p_elements, p_counts, p_has_tm, _, p_only_metals = parse_poscar(tp / "POSCAR")
+
     if mdalgo_val == 1:
         aimd_overrides['ANDERSEN_PROB'] = 0.5
     elif mdalgo_val == 2:
         aimd_overrides['SMASS'] = 0
     elif mdalgo_val == 3:
-        mutated_unique = sorted(list(set(mutated_atoms.get_chemical_symbols())))
-        aimd_overrides['LANGEVIN_GAMMA'] = " ".join(["10.0"] * len(mutated_unique))
+        aimd_overrides['LANGEVIN_GAMMA'] = " ".join(["10.0"] * len(p_elements))
 
     to_disable = ['EDIFFG', 'SPRING', 'IMAGES', 'LCLIMB', 'ICHAIN', 'IOPT']
 
-    p_elements, p_counts, p_has_tm, _, p_only_metals = parse_poscar(tp / "POSCAR")
+    # 修复缺陷 7: 仅在存在过渡金属且 mag_str 非空时才注入 MAGMOM 与 LDAU
     if parent_has_spin and not p_only_metals:
         mag_str, ldaul, ldauu, ldauj = setup_magmom_and_u(p_elements, p_counts, p_has_tm, context_name="AIMD-Run", u_dict=shared_u_dict)
-        aimd_overrides['MAGMOM'] = mag_str
+        if mag_str:
+            aimd_overrides['MAGMOM'] = mag_str
         if p_has_tm:
             aimd_overrides.update({'LDAU': ".TRUE.", 'LDAUTYPE': 2, 'LDAUL': ldaul, 'LDAUU': ldauu, 'LDAUJ': ldauj})
 
@@ -185,7 +187,7 @@ def run_aimd_workflow(args=None):
     print(f"[√] 🎉 AIMD 动力学环境构筑完毕！目标区域: ./{target_folder}/")
     print("=" * 90)
 
-    # 统一使用 TaskSubmitter 提交
+    # 统一使用 TaskSubmitter 处理提交
     slurm_script = tp / "vasp_slurm.sh"
     if slurm_script.exists():
         sub_choice = input("[?] 是否立即调用 sbatch 提交该作业？ (y/n, 回车默认 y): ").strip().lower() or 'y'

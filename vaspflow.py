@@ -76,11 +76,17 @@ def main():
     elif cmd in ['freq', 'frequency']:
         freq.run_freq_workflow(args)
 
+    # --- AIMD 分子动力学与阿伦尼乌斯扩散 ---
+    elif cmd in ['arrhenius', 'arr']:
+        aimd.run_arrhenius_workflow(args)
+
     elif cmd == 'aimd':
         if len(args) > 0 and args[0].lower() in ['dp', 'nn', 'dp_gen']:
             aimd.run_dp_gen_workflow(args[1:])
         elif len(args) > 0 and args[0].lower() in ['grad', 'gradient']:
             aimd.run_aimd_gradient_workflow(args[1:])
+        elif len(args) > 0 and args[0].lower() in ['arrhenius', 'arr']:
+            aimd.run_arrhenius_workflow(args[1:])
         else:
             aimd.run_aimd_workflow(args)
 

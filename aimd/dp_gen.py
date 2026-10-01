@@ -201,15 +201,18 @@ def run_dp_gen_workflow(args=None):
                 elif mdalgo_val == 2:
                     aimd_overrides['SMASS'] = 0
                 elif mdalgo_val == 3:
+                    # 修复缺陷 2: 注入 Langevin 控温器阻尼
                     rem_elements = sorted(list(set(struct_atoms.get_chemical_symbols())))
                     aimd_overrides['LANGEVIN_GAMMA'] = " ".join(["10.0"] * len(rem_elements))
 
                 to_disable = ['EDIFFG', 'SPRING', 'IMAGES', 'LCLIMB', 'ICHAIN', 'IOPT']
 
                 p_elements, p_counts, p_has_tm, _, p_only_metals = parse_poscar(sub_dir / "POSCAR")
+                # 修复缺陷 7: 仅当 mag_str 非空时才设置 MAGMOM
                 if parent_has_spin and not p_only_metals:
                     mag_str, ldaul, ldauu, ldauj = setup_magmom_and_u(p_elements, p_counts, p_has_tm, context_name="AIMD-DP", u_dict=shared_u_dict)
-                    aimd_overrides['MAGMOM'] = mag_str
+                    if mag_str:
+                        aimd_overrides['MAGMOM'] = mag_str
                     if p_has_tm:
                         aimd_overrides.update({'LDAU': ".TRUE.", 'LDAUTYPE': 2, 'LDAUL': ldaul, 'LDAUU': ldauu, 'LDAUJ': ldauj})
 
@@ -222,7 +225,7 @@ def run_dp_gen_workflow(args=None):
     print(f"[√] 🎉 神经网络力场全套并行执行矩阵构建完毕！共生成 {len(generated_folders)} 个独立采样目录。")
     print("=" * 95)
 
-    # 6. 集群批量并发提交控制 (统一收归至 TaskSubmitter)
+    # 统一使用 TaskSubmitter 批量提交
     batch_sub = input("\n[?] 是否立即向集群批量提交上述所有生成的采样作业？ (y/n, 回车默认 n): ").strip().lower() or 'n'
     if batch_sub == 'y':
         job_queue = [(s_dir.name, s_dir, "AIMD-DP") for s_dir in generated_folders]

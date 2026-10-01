@@ -169,20 +169,24 @@ def run_aimd_gradient_workflow(args=None):
             'KBLOCK': 1
         }
 
+        rem_elements = sorted(list(set(new_atoms.get_chemical_symbols())))
+
         if mdalgo_val == 1:
             aimd_overrides['ANDERSEN_PROB'] = 0.5
         elif mdalgo_val == 2:
             aimd_overrides['SMASS'] = 0
         elif mdalgo_val == 3:
-            rem_elements = sorted(list(set(new_atoms.get_chemical_symbols())))
+            # 修复缺陷 2: 注入 Langevin 控温器阻尼
             aimd_overrides['LANGEVIN_GAMMA'] = " ".join(["10.0"] * len(rem_elements))
 
         to_disable = ['EDIFFG', 'SPRING', 'IMAGES', 'LCLIMB', 'ICHAIN', 'IOPT']
 
         p_elements, p_counts, p_has_tm, _, p_only_metals = parse_poscar(sub_dir / "POSCAR")
+        # 修复缺陷 7: 仅当 mag_str 非空时才设置 MAGMOM
         if parent_has_spin and not p_only_metals:
             mag_str, ldaul, ldauu, ldauj = setup_magmom_and_u(p_elements, p_counts, p_has_tm, context_name="AIMD-Grad", u_dict=shared_u_dict)
-            aimd_overrides['MAGMOM'] = mag_str
+            if mag_str:
+                aimd_overrides['MAGMOM'] = mag_str
             if p_has_tm:
                 aimd_overrides.update({'LDAU': ".TRUE.", 'LDAUTYPE': 2, 'LDAUL': ldaul, 'LDAUU': ldauu, 'LDAUJ': ldauj})
 

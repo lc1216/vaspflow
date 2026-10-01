@@ -10,7 +10,10 @@ def show_help():
  ╚████╔╝ ██║  ██║███████║██║     ██║     ███████╗╚██████╔╝╚███╔███╔╝   
   ╚═══╝  ╚═╝  ╚═╝╚══════╝╚═╝     ╚═╝     ╚══════╝ ╚═════╝  ╚══╝╚══╝    
 ********************************************************************************************************
-使用主入口命令: python ~/vasp/vaspflow/vaspflow.py <提示词/命令> [可选参数]
+使用主入口命令: python ~/vasp/vaspflow/vaspflow.py  [可选参数] [--no-submit]
+
+【💡 全局调度开关 - DRY-RUN 演练模式】
+ - 任意命令后添加 --no-submit: 全流程 100% 完整生成输入文件、POSCAR造样、继承参数与配置环境，但拦截向 Slurm 派发 sbatch，方便快速检查与调试
 
 【🖥️ SCRIPT 模块 - 集群硬件透视与 Slurm 提交脚本智能生成】
  - python vaspflow.py cpu                      : 🚀 生成 CPU 版 VASP 计算脚本 (自动扫描节点 CPU/GPU 配置与负载，默认调用一半物理核心发挥超线程最佳性能)
@@ -29,6 +32,7 @@ def show_help():
 
 【🔥 MD 模块 - 分子动力学与热力学退火】(母版 INCAR 泛函/自洽参数无损继承，严格控制 NVT 动力学参数)
  - python vaspflow.py aimd [文件夹名]          : 常规定温动力学控制台 (支持交互式精准切除原子，自动重置对齐自旋 MAGMOM，配置 NVT 系综与时间步长)
+ - python vaspflow.py arrhenius [文件夹名]     : 🚀 阿伦尼乌斯公式 (Arrhenius) 离子扩散激活能流水线 (第一阶段自动随机造样并弛豫 opt/，后台守护监听收敛后，全自动生成多温区工作区并批量下发 AIMD)
  - python vaspflow.py aimd gradient [目录名]   : 可复现随机接续梯度脱出高通量中心 (指定元素、步长与 Seed 严格递进缺损，继承母版 INCAR，统一下发动力学参数)
  - python vaspflow.py aimd dp [目录名]         : 🚀 神经网络力场 (NN/DP) 高通量造样矩阵 (多浓度 × 各浓度多组独立无序 × 多温区笛卡尔积采样，目录格式为 浓度_无序_温度)
  - python vaspflow.py anneal [文件夹名]        : 升温熔融-降温退火全自动控温流水线 (后台静默双阶段自动衔接，生成连续 XDATCAR_anneal 与 AIMD_THERMO.dat)
@@ -54,7 +58,7 @@ def show_help():
  - python vaspflow.py elf [文件夹名]           : 建立电子定位函数静态分析子目录 (LELF=.TRUE. 静态计算环境一键切换并自动提交 sbatch)
  - python vaspflow.py dos [文件夹名]           : 态密度高密网格分析执行环境 (LORBIT=11 高阶投影、NEDOS 采样对齐、KPATH 自动重构并自动提交 sbatch)
  - python vaspflow.py dos_90 [文件夹名]        : 🚀 Wannier90 辅助态密度前处理 (LWANNIER90=.TRUE. 接口激活)
- - python vaspflow.py cohp [文件夹名]          : 🚀 晶体轨道哈密顿布居分析 (支持点对点成键、单中心配体及类中心全配体搜索，生成 Fe1-O1 归属清单与 lobsterin)
+ - python vaspflow.py cohp [文件夹名]          : 🚀 晶体轨道哈密顿布居分析 (支持单一参数代码控制 COHP/COOP/COBI 曲线开关，自动生成 Origin 绘图大表 COHP_PLOT_DATA.dat，VASP 算完后自动级联拉起 LOBSTER)
  - python vaspflow.py wf [文件夹名]            : 🚀 表面静电势与功函数计算 (自动锁定真空层轴并开启 LVHAR/LVTOT 与 IDIPOL 偶极修正，默认目录 wf)
  - python vaspflow.py chgspin                 : 流式扫描精细剥离 CHGCAR (无损快速提取三维自旋密度区块并自动导出纯自旋分区 CHGCARspin 文件)
  - python vaspflow.py mag [文件夹名]           : 磁矩三维空间矢量造样与演化追踪 (全量捕获自洽前后磁矩分量，自动导出 VESTA/MCIF 矢量图件)

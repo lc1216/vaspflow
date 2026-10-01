@@ -52,20 +52,50 @@ TM_DATA = {
 TRANSITION_METALS = set(TM_DATA.keys())
 
 def parse_poscar(poscar_path="POSCAR"):
+    """
+    稳健解析 POSCAR 结构：
+    修复点：
+    1. 增加非空有效行长度检查；
+    2. 基于游标顺序逐段定位（注释 -> 标度 -> 3行点阵 -> 元素名称行/原子计数行），不受额外空行干扰。
+    """
     path = Path(poscar_path)
     if not path.exists() or path.stat().st_size == 0:
         print(f"[-] V-MATE 错误: 未找到有效结构文件 {poscar_path}！")
         sys.exit(1)
+        
     with open(path, 'r', encoding='utf-8', errors='ignore') as f:
-        lines = [line.strip() for line in f if line.strip()]
+        raw_lines = f.readlines()
     
-    line5 = lines[5].split()
-    if line5[0].isalpha():
-        elements = line5
-        counts = [int(x) for x in lines[6].split()]
+    # 过滤空行并收集有效行
+    valid_lines = [l.strip() for l in raw_lines if l.strip()]
+    if len(valid_lines) < 6:
+        print(f"[-] V-MATE 错误: {poscar_path} 文件行数不足，不是有效的 POSCAR！")
+        sys.exit(1)
+
+    # 游标定位：前5行依次为 0:Title, 1:Scale, 2,3,4: Lattice
+    ptr = 5
+    tokens = valid_lines[ptr].split()
+    
+    # 判断是否为 VASP5 包含元素符号的格式
+    if tokens and tokens[0].isalpha():
+        elements = tokens
+        ptr += 1
+        if ptr >= len(valid_lines):
+            print(f"[-] V-MATE 错误: {poscar_path} 缺失原子计数行！")
+            sys.exit(1)
+        try:
+            counts = [int(x) for x in valid_lines[ptr].split()]
+        except ValueError:
+            print(f"[-] V-MATE 错误: {poscar_path} 原子计数行格式异常: {valid_lines[ptr]}")
+            sys.exit(1)
     else:
-        counts = [int(x) for x in line5]
-        elements = [f"X{i+1}" for i in range(len(counts))]
+        # VASP4 格式（无元素行，直接为计数行）
+        try:
+            counts = [int(x) for x in tokens]
+            elements = [f"X{i+1}" for i in range(len(counts))]
+        except ValueError:
+            print(f"[-] V-MATE 错误: 无法解析 {poscar_path} 的元素或原子数: {valid_lines[ptr]}")
+            sys.exit(1)
         
     total_atoms = sum(counts)
     has_tm = any(el in TRANSITION_METALS for el in elements)
@@ -128,14 +158,29 @@ def get_kspacing_from_kpoints(kpoints_path="KPOINTS"):
     return None
 
 def smart_modify_incar(filepath, overrides, to_disable=None):
+    """
+    智能重构与覆写 INCAR 参数：
+    修复点：
+    1. 深度复制 overrides 字典副本，禁止原地 pop 破坏调用方字典；
+    2. 当 algo_override 为 None 时，严格保留并继承原 INCAR 中已有的 ALGO 参数，绝不强制抹杀改写为 Fast；
+    3. 修复 ALGO 占位行逻辑，只在原文件确实缺少 ALGO 时才补充默认值。
+    """
     if to_disable is None: 
         to_disable = []
-    algo_override = overrides.get('ALGO', None)
+        
+    # 修复：创建字典浅拷贝，防止 pop 导致外部变量丢失键
+    local_overrides = dict(overrides)
+    has_algo_override = ('ALGO' in local_overrides)
+    algo_override_val = local_overrides.get('ALGO', None)
+    
     with open(filepath, 'r', encoding='utf-8', errors='ignore') as f: 
         raw_lines = f.readlines()
     lines = [l.replace('\xa0', ' ') for l in raw_lines]
     key_pattern = re.compile(r"^\s*#?\s*([A-Za-z0-9_]+)\s*=\s*([^#\n(]+)?(.*)?")
+    
     best_occ = {}
+    original_algo_line = None
+    
     for idx, line in enumerate(lines):
         match = key_pattern.match(line)
         if match:
@@ -144,8 +189,12 @@ def smart_modify_incar(filepath, overrides, to_disable=None):
             description = match.group(3) if match.group(3) else ""
             if key not in best_occ or is_active or not best_occ[key]['is_active']:
                 best_occ[key] = {'idx': idx, 'is_active': is_active, 'desc': description.strip()}
+            if key == 'ALGO' and is_active:
+                original_algo_line = line
+
     valid_indices = {v['idx'] for v in best_occ.values()}
     intermediate_lines = []
+    
     for idx, line in enumerate(lines):
         match = key_pattern.match(line)
         if match:
@@ -155,29 +204,52 @@ def smart_modify_incar(filepath, overrides, to_disable=None):
                 if key in to_disable:
                     val_str = match.group(2).strip() if match.group(2) else ""
                     intermediate_lines.append(f"#{key:10} = {val_str:<15} {desc} # Disabled by VASPFLOW\n")
-                elif key in overrides:
-                    new_val = overrides.pop(key)
+                elif key in local_overrides:
+                    new_val = local_overrides.pop(key)
                     intermediate_lines.append(f"{key:10} = {str(new_val):<15} {desc}\n")
                 else:
                     intermediate_lines.append(line)
         else:
             intermediate_lines.append(line)
-    for key, val in overrides.items():
+            
+    # 追加原 INCAR 中不存在的新增键
+    for key, val in local_overrides.items():
+        if key == 'ALGO':
+            continue
         intermediate_lines.append(f"{key:10} = {val}\n")
-    intermediate_lines = [l for l in intermediate_lines if not re.match(r"^\s*#?\s*ALGO\s*=", l.strip(), re.IGNORECASE)]
-    if algo_override:
-        algo_line = f"{'ALGO':10} = {str(algo_override):<15} # Set by VASPFLOW\n"
-    else:
-        algo_line = f"{'ALGO':10} = Fast            # (Normal | Fast | VeryFast)\n"
+        
+    # 处理 ALGO 参数继承与覆盖逻辑
     lines_with_algo = []
-    algo_inserted = False
-    for line in intermediate_lines:
-        lines_with_algo.append(line)
-        if re.search(r"^\s*#?\s*NGZF\s*=", line, re.IGNORECASE) and not algo_inserted:
+    if has_algo_override:
+        # 显式覆盖 ALGO
+        algo_line = f"{'ALGO':10} = {str(algo_override_val):<15} # Set by VASPFLOW\n"
+        intermediate_lines = [l for l in intermediate_lines if not re.match(r"^\s*#?\s*ALGO\s*=", l.strip(), re.IGNORECASE)]
+        algo_inserted = False
+        for line in intermediate_lines:
+            lines_with_algo.append(line)
+            if re.search(r"^\s*#?\s*NGZF\s*=", line, re.IGNORECASE) and not algo_inserted:
+                lines_with_algo.append(algo_line)
+                algo_inserted = True
+        if not algo_inserted:
             lines_with_algo.append(algo_line)
-            algo_inserted = True
-    if not algo_inserted: 
-        lines_with_algo.append(algo_line)
+    else:
+        # 未传 ALGO 覆盖：检查中间行中是否已有原版 ALGO
+        has_algo_in_file = any(re.match(r"^\s*ALGO\s*=", l.strip(), re.IGNORECASE) for l in intermediate_lines)
+        if has_algo_in_file:
+            # 完整保留母版原装 ALGO 设置
+            lines_with_algo = intermediate_lines
+        else:
+            # 原版没有 ALGO，且没有传入覆盖，补充安全默认值
+            algo_line = f"{'ALGO':10} = Fast            # (Normal | Fast | VeryFast)\n"
+            algo_inserted = False
+            for line in intermediate_lines:
+                lines_with_algo.append(line)
+                if re.search(r"^\s*#?\s*NGZF\s*=", line, re.IGNORECASE) and not algo_inserted:
+                    lines_with_algo.append(algo_line)
+                    algo_inserted = True
+            if not algo_inserted:
+                lines_with_algo.append(algo_line)
+
     final_lines = []
     headers = ["Calculation", "Parameters", "Relaxation", "Settings"] 
     i = 0
@@ -196,5 +268,6 @@ def smart_modify_incar(filepath, overrides, to_disable=None):
             if has_active: final_lines.append(line)
         else: final_lines.append(line)
         i += 1
+        
     with open(filepath, 'w', encoding='utf-8') as f: 
         f.writelines(final_lines)
