@@ -1,0 +1,42 @@
+# ML ESTBLOCK
+
+> 来源：[VASP Wiki · ML ESTBLOCK](https://vasp.at/wiki/ML_ESTBLOCK)
+
+**说明**：Calculation and output frequency of error estimates for RUN computations.
+
+| 字段 | 值 |
+| --- | --- |
+| 标签 | `ML ESTBLOCK` |
+| 类型 | [integer] |
+| 默认值 | ML_OUTBLOCK |
+
+## 官方文档
+
+Calculation and output frequency of error estimates for [ML_MODE](https://vasp.at/wiki/ML_MODE)=*RUN* computations.
+
+---
+
+> **Warning**: This tag was previously called ML_IERR in VASP versions 6.5.0 and earlier. Since VASP 6.5.1, ML_ESTBLOCK is the official variant (although ML_IERR is still supported for compatibility reasons).
+
+This tag sets the interval in units of molecular-dynamics steps at which the error estimates are written to the [ML_LOGFILE](https://vasp.at/wiki/ML_LOGFILE). The error estimate is computed by utilizing the [spilling factor](https://vasp.at/wiki/Machine_learning_force_field:_Theory#Spilling_factor) if a refit with [ML_MODE](https://vasp.at/wiki/ML_MODE)=*REFIT* was done. The [spilling factor](https://vasp.at/wiki/Machine_learning_force_field:_Theory#Spilling_factor) is calculated for each atom in the current structure and the maximum among all atoms is written to the [ML_LOGFILE](https://vasp.at/wiki/ML_LOGFILE) file marked with `SFF`.
+
+The [spilling factor](https://vasp.at/wiki/Machine_learning_force_field:_Theory#Spilling_factor) measures the similarity of the local environment of each atom in the current structure to that of the local reference configurations of the force field. The values of the spilling factor are in the range ${ [0,1] }$. If the atomic environment is "properly" represented by the local reference configurations the spilling factor approaches 0. Vice versa the [spilling factor](https://vasp.at/wiki/Machine_learning_force_field:_Theory#Spilling_factor) quickly approaches 1, if the force field is extrapolating.
+
+The calculation of the spilling factor scales quadratically with the number of local reference configurations and linearly with the number of species. For force fields containing many species and/or local reference configurations, the evaluation time of the spilling factor becomes of the order of the evaluation of a single force field step or more. Since it is sufficient to monitor the error every  ML_ESTBLOCK MD steps, the total time consumed by the evaluation of the spilling factor can become insignificantly compared to the total time.
+
+
+ML_ESTBLOCK=0 turns off the calculation of the spilling factor.
+
+ML_ESTBLOCK can be freely chosen only if [ML_MODE](https://vasp.at/wiki/ML_MODE)=*RUN*. In any other calculation mode, if ML_ESTBLOCK is not equal to 1, the code will exit with an error and provide an error description.
+
+For calculations using force fields obtained by [ML_MODE](https://vasp.at/wiki/ML_MODE)=*REFITBAYESIAN* or without any refitting, the Bayesian error estimates of energy, forces and stress (`BEFF`) are additionally written out to the [ML_LOGFILE](https://vasp.at/wiki/ML_LOGFILE) file and their output frequency is also controlled by ML_ESTBLOCK. Albeit having the advantage of an additional error estimate we still do not recommend using these force fields, since they are significantly slower than force fields obtained by [ML_MODE](https://vasp.at/wiki/ML_MODE)=*REFIT*.
+
+### Related tags and articles
+
+[ML_LMLFF](https://vasp.at/wiki/ML_LMLFF), [ML_MODE](https://vasp.at/wiki/ML_MODE), [ML_LFAST](https://vasp.at/wiki/ML_LFAST), [ML_OUTBLOCK](https://vasp.at/wiki/ML_OUTBLOCK), [ML_OUTPUT_MODE](https://vasp.at/wiki/ML_OUTPUT_MODE), [ML_CALGO](https://vasp.at/wiki/ML_CALGO)
+
+---
+
+---
+
+分类：INCAR tag、Machine-learned force fields

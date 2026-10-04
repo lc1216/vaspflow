@@ -1,0 +1,44 @@
+# NBANDSV
+
+> 来源：[VASP Wiki · NBANDSV](https://vasp.at/wiki/NBANDSV)
+
+**说明**：determines how many unoccupied orbitals are included in the Casida/BSE calculations or timepropagation.
+
+| 字段 | 值 |
+| --- | --- |
+| 标签 | `NBANDSV` |
+| 类型 | [integer] |
+| 默认值 | — |
+
+## 官方文档
+
+NBANDSV determines how many unoccupied orbitals are included in the Casida/[BSE calculations](https://vasp.at/wiki/BSE_calculations) or [timepropagation](https://vasp.at/wiki/Timepropagation).
+
+---
+
+For the time-propagation algorithm increasing NBANDSV only modestly increases the compute time.
+For BSE and Casida type calculations, the compute time  grows with the third power of the number of included occupied and unoccupied bands
+
+${  (N_{\mathrm{occ}} N_{\mathrm{virtual}} N_{\mathrm{k}})^{3}  }$
+
+and the memory requirements increase quadratically
+
+${  (N_{\mathrm{occ}}N_{\mathrm{virtual}} N_{\mathrm{k}})^{2}  }$
+
+Please be aware that symmetry is not exploited in the BSE code, hence memory requirements can be excessive. To allow for calculations on large systems, the BSE code distributes the BSE matrix among all available cores and uses ScaLAPACK for the diagonalization.
+
+VASP always uses the orbitals closest to the Fermi-level, and [NBANDSO](https://vasp.at/wiki/NBANDSO) (${ N_{\mathrm{occ}} }$) and NBANDSV (${ N_{\mathrm{virtual}} }$) determines how many occupied and unoccupied orbitals are included. The defaults are fairly "conservative" and equal the total number of electrons/2 (this usually implies that all occupied state are included). For highly accurate results, NBANDSV often needs to be increased, whereas for large systems one is often forced to reduce both values to much smaller numbers. Sometimes qualitative results for bandlike  Wannier-Mott excitons can be obtained even with a single conduction and valence band.
+
+### Related tag and articles
+
+[NBANDSO](https://vasp.at/wiki/NBANDSO),
+[BSE calculations](https://vasp.at/wiki/BSE_calculations),
+[timepropagation](https://vasp.at/wiki/Timepropagation)
+
+[Examples that use this tag](https://vasp.at/wiki/Special:Search/%22NBANDSV%22_incategory:%22Examples%22)
+
+---
+
+---
+
+分类：Bethe-Salpeter equations、INCAR tag、Many-body perturbation theory

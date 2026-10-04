@@ -1,0 +1,74 @@
+# ELPH SELFEN BROAD TOL
+
+> 来源：[VASP Wiki · ELPH SELFEN BROAD TOL](https://vasp.at/wiki/ELPH_SELFEN_BROAD_TOL)
+
+**说明**：defines the fraction of the total weight of the broadening function (derived from the imaginary part of the electron self-energy) that is excluded when setting the energy window beyond which the delta function is considered zero. Must be between 0 and 1. This tag is only used when .TRUE. and >0.
+
+| 字段 | 值 |
+| --- | --- |
+| 标签 | `ELPH SELFEN BROAD TOL` |
+| 类型 | [real] |
+| 默认值 | 1e-6 |
+
+## 官方文档
+
+defines the fraction of the total weight of the broadening function (derived from the imaginary part of the electron self-energy) that is excluded when setting the energy window beyond which the delta function is considered zero.
+Must be between 0 and 1. This tag is only used when [ELPH_SELFEN_IMAG_SKIP](https://vasp.at/wiki/ELPH_SELFEN_IMAG_SKIP)=.TRUE. and [ELPH_SELFEN_DELTA](https://vasp.at/wiki/ELPH_SELFEN_DELTA)>0.
+
+> **Mind**: Available as of VASP 6.5.0
+
+---
+
+When evaluating delta-like quantities from the imaginary part of the electron self-energy, a finite broadening function ${ f(\epsilon) }$ is used.
+ELPH_SELFEN_BROAD_TOL determines what fraction of the integral of this function is retained inside the energy window ${ [-y, y] }$ around the chemical potential, such that the remaining tails are ignored.
+
+For a Lorentzian broadening of the form
+
+${
+f(x) = \frac{\delta}{\delta^2 + x^2},
+ }$
+
+where ${ \delta \equiv }$ [ELPH_SELFEN_DELTA](https://vasp.at/wiki/ELPH_SELFEN_DELTA),
+the integral between ${ -y }$ and ${ y }$ is
+
+${
+\int_{-y}^{y} \frac{\delta}{\delta^2 + x^2} \, dx = 2 \arctan\!\left(\frac{y}{\delta}\right),
+ }$
+
+while the total integral over all energies (${ y \to \infty }$) is ${ \pi }$.
+We thus require
+
+${
+2 \arctan\!\left(\frac{y}{\delta}\right) = \pi (1 - \alpha),
+ }$
+
+where ${ \alpha \equiv }$ ELPH_SELFEN_BROAD_TOL.
+
+Solving for ${ y }$ gives the energy cutoff:
+
+${
+y = \delta \, \tan\!\left(\frac{\pi (1 - \alpha)}{2}\right).
+ }$
+
+Hence:
+
+- A small value of ELPH_SELFEN_BROAD_TOL (e.g. 1e-6) means that nearly the entire Lorentzian area is included — a wide energy window.
+
+- A large value (e.g. 0.1) restricts the integration to a smaller region around the resonance.
+
+This parameter ensures a consistent and physically meaningful truncation of the Lorentzian tails when transforming the imaginary part of the self-energy into an effective delta function.
+The width parameter ${ \delta }$ is directly controlled by [ELPH_SELFEN_DELTA](https://vasp.at/wiki/ELPH_SELFEN_DELTA).
+
+### Related tags and articles
+
+- [ELPH_RUN](https://vasp.at/wiki/ELPH_RUN)
+
+- [ELPH_SELFEN_IMAG_SKIP](https://vasp.at/wiki/ELPH_SELFEN_IMAG_SKIP)
+
+- [ELPH_SELFEN_DELTA](https://vasp.at/wiki/ELPH_SELFEN_DELTA)
+
+- [ELPH_TRANSPORT](https://vasp.at/wiki/ELPH_TRANSPORT)
+
+---
+
+分类：Electron-phonon_interactions、INCAR tag

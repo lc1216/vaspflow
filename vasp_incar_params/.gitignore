@@ -1,0 +1,6 @@
+# 原始抓取缓存（wikitext / 渲染 HTML），可由 fetch_incar_params.py 重新生成
+.cache/
+
+# Python 运行产物
+__pycache__/
+*.pyc

@@ -1,0 +1,50 @@
+# ML EPS REG
+
+> 来源：[VASP Wiki · ML EPS REG](https://vasp.at/wiki/ML_EPS_REG)
+
+**说明**：Initial value for the threshold of the eigenvalues of the covariance matrix in the evidence approximation.
+
+| 字段 | 值 |
+| --- | --- |
+| 标签 | `ML EPS REG` |
+| 类型 | [real] |
+| 默认值 | 1E-15 |
+
+## 官方文档
+
+Initial value for the threshold of the eigenvalues of the covariance matrix in the evidence approximation.
+
+---
+
+This threshold is used to determine which eigenvalues ${ \lambda_{k} }$ of the covariance matrix ${ \mathbf{\Phi}^{\mathrm{T}}\mathbf{\Phi}/\sigma^{2}_{\mathrm{v}} }$ are used in the optimization of the regularization parameters ${ \sigma^{2}_{\mathrm{w}} }$ and ${ \sigma^{2}_{\mathrm{v}} }$ determined by the following equations
+
+${
+\sigma^{2}_{\mathrm{w}}=\frac{|\mathbf{\bar{w}}|^{2}}{\gamma},
+ }$
+
+${
+\sigma^{2}_{\mathrm{v}}=\frac{|\mathbf{T}-\mathbf{\phi}\mathbf{\bar{w}}|^{2}}{M-\gamma},
+ }$
+
+${
+\gamma=\sum\limits_{k=1}^{N_{\mathrm{B}}} \frac{\lambda_{k}}{\lambda_{k}+1/\sigma^{2}_{\mathrm{w}}}
+ }$.
+
+All eigenvalues satisfying ${ \lambda_{i} / \lambda_{\mathrm{max}}  }$ > ML_EPS_REG are included in the above equations, whereas smaller eigenvalues are disregarded (they are anyway potentially inaccurate because of loss of significance).
+
+If at any point during iterating the above equations, the quadratic norm of errors (eight column of `REGR/REGRF` in [ML_LOGFILE](https://vasp.at/wiki/ML_LOGFILE)) becomes too large (more than 1.2 times larger than in previous iterations), the code assumes that numerical issues
+(loss of significance) have occurred, and  then ML_EPS_REG is automatically doubled. Furthermore, if the regression does not converge within 10 steps, ML_EPS_REG is also increased by a factor of 4. The maximum allowed iteration depths is 50 (the iteration number is the second entry of `REGR/REGRF` in [ML_LOGFILE](https://vasp.at/wiki/ML_LOGFILE)). When 50 iterations are reached, no force field is created and there is most likely something seriously wrong in the calculation.
+
+The seventh entry of `REGR/REGRF` in the [ML_LOGFILE](https://vasp.at/wiki/ML_LOGFILE) shows the ratio of the regularization (${ \sigma_{v}^{2}/ \sigma_{w}^{2} }$) and the largest eigenvalue. Usually this number is a number with many varying digits. If this number becomes a "well rounded" number (e.g. 1.00000000E-14), this is an indication that the cap for the current ML_EPS_REG is reached. That means that regularization becomes crucial.
+
+### Related tags and articles
+
+[ML_LMLFF](https://vasp.at/wiki/ML_LMLFF), [ML_IALGO_LINREG](https://vasp.at/wiki/ML_IALGO_LINREG), [ML_IREG](https://vasp.at/wiki/ML_IREG), [ML_SIGV0](https://vasp.at/wiki/ML_SIGV0), [ML_SIGW0](https://vasp.at/wiki/ML_SIGW0)
+
+[Examples that use this tag](https://vasp.at/wiki/Special:Search/%22ML_EPS_LOW%22_incategory:%22Examples%22)
+
+---
+
+---
+
+分类：INCAR tag、Machine-learned force fields
