@@ -1,0 +1,166 @@
+{
+  "tool": "vtst",
+  "usage_scope": "VTST 官网提供的示例 INCAR（NEB / Dimer / Lanczos）",
+  "used": [
+    {
+      "name": "EDIFF",
+      "count": 3,
+      "groups": [
+        "Lanczos",
+        "Dynamical Matrix"
+      ],
+      "default": "1E-8",
+      "file_key": "EDIFF"
+    },
+    {
+      "name": "EDIFFG",
+      "count": 3,
+      "groups": [
+        "Optimizers",
+        "Dynamical Matrix"
+      ],
+      "default": "-0.01",
+      "file_key": "EDIFFG"
+    },
+    {
+      "name": "IBRION",
+      "count": 3,
+      "groups": [
+        "Dimer",
+        "Lanczos",
+        "Optimizers",
+        "Dynamical Matrix"
+      ],
+      "default": "3",
+      "file_key": "IBRION"
+    },
+    {
+      "name": "ICHAIN",
+      "count": 3,
+      "groups": [
+        "NEB",
+        "Dimer",
+        "Lanczos",
+        "Dynamical Matrix"
+      ],
+      "default": "0",
+      "file_key": "ICHAIN"
+    },
+    {
+      "name": "NSW",
+      "count": 3,
+      "groups": [
+        "Optimizers",
+        "Dynamical Matrix"
+      ],
+      "default": "100",
+      "file_key": "NSW"
+    },
+    {
+      "name": "POTIM",
+      "count": 3,
+      "groups": [
+        "Dimer",
+        "Lanczos",
+        "Optimizers",
+        "Dynamical Matrix"
+      ],
+      "default": "0",
+      "file_key": "POTIM"
+    },
+    {
+      "name": "IOPT",
+      "count": 2,
+      "groups": [
+        "Optimizers"
+      ],
+      "default": "3",
+      "file_key": "IOPT"
+    },
+    {
+      "name": "IMAGES",
+      "count": 1,
+      "groups": [
+        "NEB"
+      ],
+      "default": "none",
+      "file_key": "IMAGES"
+    },
+    {
+      "name": "LCLIMB",
+      "count": 1,
+      "groups": [
+        "NEB"
+      ],
+      "default": ".TRUE.",
+      "file_key": "LCLIMB"
+    },
+    {
+      "name": "SdR",
+      "count": 1,
+      "groups": [
+        "Lanczos"
+      ],
+      "default": "0.001",
+      "file_key": "SDR"
+    },
+    {
+      "name": "SLTOL",
+      "count": 1,
+      "groups": [
+        "Lanczos"
+      ],
+      "default": "0.01",
+      "file_key": "SLTOL"
+    },
+    {
+      "name": "SNL",
+      "count": 1,
+      "groups": [
+        "Lanczos"
+      ],
+      "default": "20",
+      "file_key": "SNL"
+    },
+    {
+      "name": "SPRING",
+      "count": 1,
+      "groups": [
+        "NEB"
+      ],
+      "default": "-5.0",
+      "file_key": "SPRING"
+    }
+  ],
+  "unused": [
+    "FALPHA",
+    "FDSTEP",
+    "FNMIN",
+    "FTIMEDEC",
+    "FTIMEINC",
+    "FTIMEMAX",
+    "ILBFGSMEM",
+    "INVCURV",
+    "JACOBIAN",
+    "LAUTOSCALE",
+    "LDNEB",
+    "LGLOBAL",
+    "LLINEOPT",
+    "LNEBCELL",
+    "LTANGENTOLD",
+    "MAXMOVE",
+    "PYAMFF_CONV",
+    "PYAMFF_ETOL",
+    "PYAMFF_FCOEFF",
+    "PYAMFF_FTOL",
+    "PYAMFF_MAXEPOCH",
+    "PYAMFF_MAXITER",
+    "PYAMFF_MAXMOVE",
+    "PYAMFF_MODEL",
+    "PYAMFF_OPT",
+    "PYAMFF_SWFTOL",
+    "PYAMFF_TOL",
+    "SDALPHA",
+    "TIMESTEP"
+  ]
+}

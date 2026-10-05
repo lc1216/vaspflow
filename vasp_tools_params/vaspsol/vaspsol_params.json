@@ -1,0 +1,329 @@
+{
+  "tool": "vaspsol",
+  "fetched_utc": "2026-10-05T10:26:13Z",
+  "groups": [
+    {
+      "name": "General",
+      "dir": "general",
+      "note": "通用开关：是否开启溶剂化、溶剂化模型选择",
+      "params": [
+        {
+          "name": "LSOL",
+          "default": ".FALSE.",
+          "type": "",
+          "condition": "all solvation models",
+          "description": "* LSOL =.TRUE. turn on solvation * LSOL = turn off solvation",
+          "url": "https://github.com/VASPsol/VASPsol",
+          "file_key": "LSOL",
+          "usage_count": 1
+        },
+        {
+          "name": "ISOL",
+          "default": "1",
+          "type": "",
+          "condition": "all solvation models",
+          "description": "* ISOL = use the linear+local solvation model from the original VASPsol implementation * ISOL = 2 use the nonlinear+nonlocal solvation model",
+          "url": "https://github.com/VASPsol/VASPsol",
+          "file_key": "ISOL",
+          "usage_count": 1
+        },
+        {
+          "name": "LSOL_SCF",
+          "default": ".TRUE.",
+          "type": "",
+          "condition": "all solvation models",
+          "description": "* LSOL_SCF = include solvation in the SCF cycle * LSOL_SCF =.FALSE. (not recommended) do not include solvation in the SCF cycle, only as a correction at the end",
+          "url": "https://github.com/VASPsol/VASPsol",
+          "file_key": "LSOL_SCF",
+          "usage_count": 0
+        },
+        {
+          "name": "SOLTEMP",
+          "default": "298",
+          "type": "",
+          "condition": "ISOL=2",
+          "description": "Set the simulation temperature in K",
+          "url": "https://github.com/VASPsol/VASPsol",
+          "file_key": "SOLTEMP",
+          "usage_count": 0
+        },
+        {
+          "name": "A_K",
+          "default": "0.125",
+          "type": "",
+          "condition": "ISOL=2",
+          "description": "Set the smoothing length (Å) for eliminating FFT errors. The default value works well for the standard FFT grid used to represent the charge density in VASP.",
+          "url": "https://github.com/VASPsol/VASPsol",
+          "file_key": "A_K",
+          "usage_count": 0
+        }
+      ]
+    },
+    {
+      "name": "Cavity definition",
+      "dir": "cavity",
+      "note": "空腔定义：vdW 空腔判据与空腔生成自由能",
+      "params": [
+        {
+          "name": "NC_K",
+          "default": "0.0025（默认条件：ISOL=1）",
+          "type": "",
+          "condition": "both ISOL=1 and ISOL=2",
+          "description": "NC_K = Cut-off charge density (e/Å3) for determining the vdW cavity",
+          "url": "https://github.com/VASPsol/VASPsol",
+          "default_alternatives": "0.015（ISOL=2）",
+          "file_key": "NC_K",
+          "usage_count": 0
+        },
+        {
+          "name": "SIGMA",
+          "default": "0.6",
+          "type": "",
+          "condition": "both ISOL=1 and ISOL=2",
+          "description": "Smoothness of the cavity transition. Increasing this value will make the cavity transition smoother, decreasing will make it sharper.",
+          "url": "https://github.com/VASPsol/VASPsol",
+          "file_key": "SIGMA",
+          "usage_count": 0
+        },
+        {
+          "name": "TAU",
+          "default": "5.25e-4（默认条件：ISOL=1）",
+          "type": "",
+          "condition": "both ISOL=1 and ISOL=2",
+          "description": "TAU = Effective surface tension (eV/Å2) for computing the cavity formation free energy",
+          "url": "https://github.com/VASPsol/VASPsol",
+          "default_alternatives": "8.79e-4（ISOL=2）",
+          "file_key": "TAU",
+          "usage_count": 0
+        },
+        {
+          "name": "R_CAV",
+          "default": "0.",
+          "type": "",
+          "condition": "ISOL=2",
+          "description": "Offset (Å) for determining the solute surface area used for calculating the cavity formation free energy",
+          "url": "https://github.com/VASPsol/VASPsol",
+          "file_key": "R_CAV",
+          "usage_count": 0
+        }
+      ]
+    },
+    {
+      "name": "Solvent specification",
+      "dir": "solvent",
+      "note": "溶剂物性：介电常数、分子数密度、溶剂半径",
+      "params": [
+        {
+          "name": "EB_K",
+          "default": "78.4",
+          "type": "",
+          "condition": "both ISOL=1 and ISOL=2",
+          "description": "Bulk dielectric constant of the solvent",
+          "url": "https://github.com/VASPsol/VASPsol",
+          "file_key": "EB_K",
+          "usage_count": 0
+        },
+        {
+          "name": "LNLDIEL",
+          "default": ".TRUE.",
+          "type": "",
+          "condition": "ISOL=2",
+          "description": "* LNLDIEL = use a nonlinear dielectric screening model * LNLDIEL =.FALSE. use a linear dielectric screening model",
+          "url": "https://github.com/VASPsol/VASPsol",
+          "file_key": "LNLDIEL",
+          "usage_count": 0
+        },
+        {
+          "name": "EPSILON_INF",
+          "default": "1.78",
+          "type": "",
+          "condition": "ISOL=2",
+          "description": "Bulk optical dielectric constant of the solvent",
+          "url": "https://github.com/VASPsol/VASPsol",
+          "file_key": "EPSILON_INF",
+          "usage_count": 0
+        },
+        {
+          "name": "N_MOL",
+          "default": "0.0335",
+          "type": "",
+          "condition": "ISOL=2",
+          "description": "Density of solvent molecules in the bulk (Å-3)",
+          "url": "https://github.com/VASPsol/VASPsol",
+          "file_key": "N_MOL",
+          "usage_count": 0
+        },
+        {
+          "name": "P_MOL",
+          "default": "0.50",
+          "type": "",
+          "condition": "ISOL=2",
+          "description": "Dipole moment of a solvent molecule (e-Å)",
+          "url": "https://github.com/VASPsol/VASPsol",
+          "file_key": "P_MOL",
+          "usage_count": 0
+        },
+        {
+          "name": "R_SOLV",
+          "default": "1.40",
+          "type": "",
+          "condition": "ISOL=2",
+          "description": "Solvent radius (Å) for constructing the solvent cavity",
+          "url": "https://github.com/VASPsol/VASPsol",
+          "file_key": "R_SOLV",
+          "usage_count": 0
+        },
+        {
+          "name": "R_DIEL",
+          "default": "1.00",
+          "type": "",
+          "condition": "ISOL=2",
+          "description": "Dielectric radius (Å) for constructing the dielectric cavity",
+          "url": "https://github.com/VASPsol/VASPsol",
+          "file_key": "R_DIEL",
+          "usage_count": 0
+        },
+        {
+          "name": "R_B",
+          "default": "A_K",
+          "type": "",
+          "condition": "ISOL=2",
+          "description": "Smearing length (Å) for the bound charge, used to reduce FFT truncation error",
+          "url": "https://github.com/VASPsol/VASPsol",
+          "file_key": "R_B",
+          "usage_count": 0
+        }
+      ]
+    },
+    {
+      "name": "Electrolyte specification",
+      "dir": "electrolyte",
+      "note": "电解质：离子浓度、价态、德拜屏蔽",
+      "params": [
+        {
+          "name": "LAMBDA_D_K",
+          "default": "0",
+          "type": "",
+          "condition": "both ISOL=1 and ISOL=2",
+          "description": "Set the Debye screening length (Å) for ISOL=1. Setting LAMBDA_D_K ≤ 0 will turn off ionic screening. Can also be used with ISOL=2 as an alternative to C_MOLAR.",
+          "url": "https://github.com/VASPsol/VASPsol",
+          "file_key": "LAMBDA_D_K",
+          "usage_count": 0
+        },
+        {
+          "name": "LNLION",
+          "default": ".TRUE.",
+          "type": "",
+          "condition": "ISOL=2",
+          "description": "* LNLION = use a nonlinear ionic screening model * LNLION =.FALSE. use a linear ionic screening model",
+          "url": "https://github.com/VASPsol/VASPsol",
+          "file_key": "LNLION",
+          "usage_count": 0
+        },
+        {
+          "name": "C_MOLAR",
+          "default": "0.0",
+          "type": "",
+          "condition": "ISOL=2",
+          "description": "Concentration of the electrolyte (mol/L)",
+          "url": "https://github.com/VASPsol/VASPsol",
+          "file_key": "C_MOLAR",
+          "usage_count": 1
+        },
+        {
+          "name": "ZION",
+          "default": "1.0",
+          "type": "",
+          "condition": "ISOL=2",
+          "description": "Electrolyte valency",
+          "url": "https://github.com/VASPsol/VASPsol",
+          "file_key": "ZION",
+          "usage_count": 0
+        },
+        {
+          "name": "D_ION",
+          "default": "25/6R_ION",
+          "type": "",
+          "condition": "ISOL=2",
+          "description": "Packing diameter of the ions (Å), defaults to the close-packed diameter corresponding to R_ION",
+          "url": "https://github.com/VASPsol/VASPsol",
+          "file_key": "D_ION",
+          "usage_count": 0
+        },
+        {
+          "name": "R_ION",
+          "default": "R_SOLV",
+          "type": "",
+          "condition": "ISOL=2",
+          "description": "Ionic radius (Å) for constructing the ionic cavity",
+          "url": "https://github.com/VASPsol/VASPsol",
+          "file_key": "R_ION",
+          "usage_count": 1
+        }
+      ]
+    },
+    {
+      "name": "Constant potential calculations",
+      "dir": "constant_potential",
+      "note": "恒电位（grand canonical）计算",
+      "params": [
+        {
+          "name": "EFERMI_ref",
+          "default": "0",
+          "type": "",
+          "condition": "ISOL=2",
+          "description": "Electron chemical potential with respect to vacuum. Runs a constant potential calculation when EFERMI_ref < 0",
+          "url": "https://github.com/VASPsol/VASPsol",
+          "file_key": "EFERMI_REF",
+          "usage_count": 1
+        },
+        {
+          "name": "EFERMI_tol",
+          "default": "0",
+          "type": "",
+          "condition": "ISOL=2",
+          "description": "Convergence criteria for the Fermi level. If EFERMI_tol ≤ 0, it is set to 10×EDIFF",
+          "url": "https://github.com/VASPsol/VASPsol",
+          "file_key": "EFERMI_TOL",
+          "usage_count": 0
+        },
+        {
+          "name": "capacitance_init",
+          "default": "1.0",
+          "type": "",
+          "condition": "ISOL=2",
+          "description": "Initial guess for the capacitance of the unit cell (e/V), used for updating the number of electrons",
+          "url": "https://github.com/VASPsol/VASPsol",
+          "file_key": "CAPACITANCE_INIT",
+          "usage_count": 0
+        }
+      ]
+    }
+  ],
+  "legacy_params": [
+    {
+      "name": "LRHOB",
+      "type": "logical",
+      "default": ".FALSE.",
+      "description": "把束缚电荷密度按 CHGCAR 格式写成 RHOB 文件（原始版 VASPsol 文档；VASPsol++ 里对应功能由 LVHAR/LVTOT 触发写出 RHOB 等文件）。",
+      "url": "https://github.com/henniggroup/VASPsol/blob/master/docs/USAGE.md"
+    },
+    {
+      "name": "EB_k",
+      "type": "real",
+      "default": "78.4",
+      "description": "溶剂的相对介电常数（原始版 VASPsol 文档里的写法，VASPsol++ 中写作 EB_K）。",
+      "url": "https://github.com/henniggroup/VASPsol/blob/master/docs/USAGE.md"
+    }
+  ],
+  "examples": [
+    "LSOL = .TRUE.",
+    "ISOL = 2",
+    "C_MOLAR = 1.0        # set to the electrolyte concentration in mol/L",
+    "R_ION = 4.0          # set to the ionic radius in Angstrom",
+    "EFERMI_ref = -4.57   # set to the electron chemical potential in eV (read how to determine this value above)"
+  ],
+  "intro_markdown": "",
+  "usage_scope": "VASPsol++ README 推荐的 INCAR 片段",
+  "usage_total_files": 1
+}

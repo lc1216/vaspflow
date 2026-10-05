@@ -1,0 +1,5 @@
+# ICOBILIST.LCFO.lobster
+
+> 来源：Lobster_Users_Guide_6.0.0.pdf §3.1
+
+**说明**：, GROSSPOP.LCFO.lobster , CHARGE.LCFO.lobster: The same as above, but for the LCFO basis set described in P.

@@ -1,0 +1,1371 @@
+{
+  "tool": "lobster",
+  "version": "6.0.0",
+  "fetched_utc": "2026-10-05T10:26:25Z",
+  "sources": {
+    "users_guide": "LOBSTER 6.0.0 User's Guide",
+    "faq": "LOBSTER 6.0.0 FAQ",
+    "changelog": "LOBSTER CHANGELOG",
+    "paper": "Wang et al. 2025, LOPOSTER: A Cascading Postprocessor (J. Chem. Theory Comput.)"
+  },
+  "lobsterin_sections": [
+    {
+      "name": "Standard commands",
+      "dir": "standard",
+      "note": "标准命令：日常分析最常改的这些（都可选，不写就用默认）",
+      "params": [
+        {
+          "name": "basisSet",
+          "file_key": "basisset",
+          "default": "",
+          "type": "",
+          "description": "If you wish to override the basis set selected by default, you may do so with this keyword. It currently supports",
+          "used_in_examples": 0,
+          "usage_count": 0,
+          "usage_score": 0
+        },
+        {
+          "name": "cohpBetween",
+          "file_key": "cohpbetween",
+          "default": "",
+          "type": "",
+          "description": "This repeatable keyword selects a pair of two atoms for bonding analysis; seelobsterin",
+          "used_in_examples": 2,
+          "usage_count": 2,
+          "usage_score": 2002
+        },
+        {
+          "name": "orbitalWise",
+          "file_key": "orbitalwise",
+          "default": "",
+          "type": "",
+          "description": "Appending this keyword after thecohpBetweenor",
+          "used_in_examples": 0,
+          "usage_count": 3,
+          "usage_score": 3
+        },
+        {
+          "name": "COHPStartEnergy",
+          "file_key": "cohpstartenergy",
+          "default": "",
+          "type": "",
+          "description": "Energy in eV where bonding analysis (pDOS, pCOOP and",
+          "used_in_examples": 1,
+          "usage_count": 1,
+          "usage_score": 1001
+        },
+        {
+          "name": "COHPEndEnergy",
+          "file_key": "cohpendenergy",
+          "default": "",
+          "type": "",
+          "description": "Energy in eV where bonding analysis (pDOS, pCOOP and pCOHP) stops, relative to the Fermi level.",
+          "used_in_examples": 1,
+          "usage_count": 0,
+          "usage_score": 1000
+        },
+        {
+          "name": "COHPSteps",
+          "file_key": "cohpsteps",
+          "default": "",
+          "type": "",
+          "description": "The number of energy increments for yourbonding analysis;",
+          "used_in_examples": 0,
+          "usage_count": 0,
+          "usage_score": 0
+        },
+        {
+          "name": "forceEnergyRange",
+          "file_key": "forceenergyrange",
+          "default": "",
+          "type": "",
+          "description": "LOBSTER automatically adjuststhe energy boundaries",
+          "used_in_examples": 0,
+          "usage_count": 0,
+          "usage_score": 0
+        },
+        {
+          "name": "writeDOV",
+          "file_key": "writedov",
+          "default": "",
+          "type": "",
+          "description": "This generates the Density of Valences (DOV) which closely resembles the DOS but only includes density from",
+          "used_in_examples": 0,
+          "usage_count": 0,
+          "usage_score": 0
+        },
+        {
+          "name": "skipDOS",
+          "file_key": "skipdos",
+          "default": "",
+          "type": "",
+          "description": "If, for some reason, you do not want thedensity-of-states,",
+          "used_in_examples": 0,
+          "usage_count": 0,
+          "usage_score": 0
+        },
+        {
+          "name": "skipCOOP",
+          "file_key": "skipcoop",
+          "default": "",
+          "type": "",
+          "description": "Similar toskipDOS, this keywordwill make LOBSTER skipthe calculation and not write pCOOP and IpCOOP to disk.",
+          "used_in_examples": 0,
+          "usage_count": 0,
+          "usage_score": 0
+        },
+        {
+          "name": "skipCOHP",
+          "file_key": "skipcohp",
+          "default": "",
+          "type": "",
+          "description": "Similar toskipDOS, this keywordwill make LOBSTER",
+          "used_in_examples": 0,
+          "usage_count": 0,
+          "usage_score": 0
+        },
+        {
+          "name": "skipCOBI",
+          "file_key": "skipcobi",
+          "default": "",
+          "type": "",
+          "description": "Similar toskipDOS, this keywordwill make LOBSTER",
+          "used_in_examples": 0,
+          "usage_count": 0,
+          "usage_score": 0
+        },
+        {
+          "name": "skipPopulationAnalysis",
+          "file_key": "skippopulationanalysis",
+          "default": "",
+          "type": "",
+          "description": "Since the Mulliken and Löwdin population analysis is done by default and the results are written into the file CHARGE.lobster, it can be skipped with this keyword.",
+          "used_in_examples": 0,
+          "usage_count": 0,
+          "usage_score": 0
+        },
+        {
+          "name": "skipGrossPopulation",
+          "file_key": "skipgrosspopulation",
+          "default": "",
+          "type": "",
+          "description": "The orbitalwise Mulliken and Löwdin gross population for every atom are written into a file namedGROSSPOP.lobster",
+          "used_in_examples": 0,
+          "usage_count": 0,
+          "usage_score": 0
+        },
+        {
+          "name": "skipMadelungEnergy",
+          "file_key": "skipmadelungenergy",
+          "default": "",
+          "type": "",
+          "description": "The electrostatic energies and site-potentials are written into",
+          "used_in_examples": 0,
+          "usage_count": 0,
+          "usage_score": 0
+        },
+        {
+          "name": "skipCar",
+          "file_key": "skipcar",
+          "default": "",
+          "type": "",
+          "description": "If, for some reason, you are not interested in the energy-re-",
+          "used_in_examples": 0,
+          "usage_count": 0,
+          "usage_score": 0
+        },
+        {
+          "name": "skipOxidationScores",
+          "file_key": "skipoxidationscores",
+          "default": "",
+          "type": "",
+          "description": "Since the calculation of theab initooxidationscoresisdone",
+          "used_in_examples": 0,
+          "usage_count": 0,
+          "usage_score": 0
+        },
+        {
+          "name": "skipValences",
+          "file_key": "skipvalences",
+          "default": "",
+          "type": "",
+          "description": "The calculation of theab initovalences is also done by de-",
+          "used_in_examples": 0,
+          "usage_count": 0,
+          "usage_score": 0
+        },
+        {
+          "name": "skipProjection",
+          "file_key": "skipprojection",
+          "default": "",
+          "type": "",
+          "description": "If, for some reason, you just want to deal with the PAW part this keyword will make LOBSTER stop the calculation be-fore the projection. This can be useful if you, for instance,only want to plot PAW wavefunctions or look at the recom-",
+          "used_in_examples": 0,
+          "usage_count": 0,
+          "usage_score": 0
+        },
+        {
+          "name": "printLmosOnAtoms",
+          "file_key": "printlmosonatoms",
+          "default": "",
+          "type": "",
+          "description": "Followed by indices of targeted atoms, this keyword will calculate embedded localized molecular orbitals as formu-",
+          "used_in_examples": 0,
+          "usage_count": 1,
+          "usage_score": 1
+        },
+        {
+          "name": "printSomos",
+          "file_key": "printsomos",
+          "default": "",
+          "type": "",
+          "description": "Calculates single-occupancymolecular orbitals within the",
+          "used_in_examples": 0,
+          "usage_count": 0,
+          "usage_score": 0
+        },
+        {
+          "name": "skipMOFE",
+          "file_key": "skipmofe",
+          "default": "",
+          "type": "",
+          "description": "This skipsthe calculationof the molecular orbital formation",
+          "used_in_examples": 0,
+          "usage_count": 0,
+          "usage_score": 0
+        },
+        {
+          "name": "skipMolecularOrbitals",
+          "file_key": "skipmolecularorbitals",
+          "default": "",
+          "type": "",
+          "description": "This skipsgenerationof thecube files containing themolec-",
+          "used_in_examples": 0,
+          "usage_count": 0,
+          "usage_score": 0
+        },
+        {
+          "name": "basisFunctions",
+          "file_key": "basisfunctions",
+          "default": "",
+          "type": "",
+          "description": "（手册正文补录）This repeatable keyword lets you specify the employed basis functions for each element; see lobsterin file for syntax.",
+          "used_in_examples": 1,
+          "usage_count": 2,
+          "usage_score": 1002
+        },
+        {
+          "name": "includeOrbitals",
+          "file_key": "includeorbitals",
+          "default": "",
+          "type": "",
+          "description": "手册 §2.2 的示例 input 中使用该关键词；语法见示例。",
+          "used_in_examples": 1,
+          "usage_count": 0,
+          "usage_score": 1000
+        },
+        {
+          "name": "gaussianSmearingWidth",
+          "file_key": "gaussiansmearingwidth",
+          "default": "0.2 eV",
+          "type": "",
+          "description": "（手册正文补录）If using Gaussian broadening for energy integration (equiv-alent to ISMEAR = 0 in VASP), you may here select the smearing width in eV.",
+          "used_in_examples": 0,
+          "usage_count": 1,
+          "usage_score": 1
+        },
+        {
+          "name": "pbeVaspFit2015",
+          "file_key": "pbevaspfit2015",
+          "default": "",
+          "type": "",
+          "description": "（手册正文补录）(up to Lr; yes, that is Z = 103).",
+          "used_in_examples": 0,
+          "usage_count": 2,
+          "usage_score": 2
+        },
+        {
+          "name": "cohpGenerator",
+          "file_key": "cohpgenerator",
+          "default": "",
+          "type": "",
+          "description": "（手册正文补录）from 1.4 to 1.5 type Ga type Sr",
+          "used_in_examples": 2,
+          "usage_count": 2,
+          "usage_score": 2002
+        },
+        {
+          "name": "molecule",
+          "file_key": "molecule",
+          "default": "",
+          "type": "",
+          "description": "（手册正文补录）keyword is defined, in the lobsterin file, bonds involving molecules can be defined using: cohpbetween frag 1 frag 2 or cohpbetween frag 1 atom 2; in case atom 2 is not part of a molecule cohpGenerator This keyword makes LOBSTER build the list of atom pairs to be analyzed using given distance or element type criteria.",
+          "used_in_examples": 1,
+          "usage_count": 4,
+          "usage_score": 1004
+        },
+        {
+          "name": "cell",
+          "file_key": "cell",
+          "default": "",
+          "type": "",
+          "description": "（手册正文补录）the corre-sponding translation vector can be added by the keyword  cell ” like this: molecule atom 1 atom 2 atom 3 cell 1 0 0 If this keyword is set, a character table is automatically generated and printed, in addition to the molecular orbitals in a cube file format.",
+          "used_in_examples": 1,
+          "usage_count": 1,
+          "usage_score": 1001
+        },
+        {
+          "name": "writeDOSTotal",
+          "file_key": "writedostotal",
+          "default": "",
+          "type": "",
+          "description": "手册 §2.2 的示例 input 中使用该关键词；语法见示例。",
+          "used_in_examples": 0,
+          "usage_count": 0,
+          "usage_score": 0
+        },
+        {
+          "name": "writeDOSSite",
+          "file_key": "writedossite",
+          "default": "",
+          "type": "",
+          "description": "手册 §2.2 的示例 input 中使用该关键词；语法见示例。",
+          "used_in_examples": 0,
+          "usage_count": 0,
+          "usage_score": 0
+        },
+        {
+          "name": "writeDOSSiteTotal",
+          "file_key": "writedossitetotal",
+          "default": "",
+          "type": "",
+          "description": "手册 §2.2 的示例 input 中使用该关键词；语法见示例。",
+          "used_in_examples": 0,
+          "usage_count": 0,
+          "usage_score": 0
+        }
+      ],
+      "url": "Lobster_Users_Guide_6.0.0.pdf §2.3"
+    },
+    {
+      "name": "For experts only",
+      "dir": "experts",
+      "note": "专家命令：只在明确知道后果时才用",
+      "params": [
+        {
+          "name": "basisRotation",
+          "file_key": "basisrotation",
+          "default": "",
+          "type": "",
+          "description": "This enables rotation of the basis functions, useful for orbital-resolved bonding analysis (",
+          "used_in_examples": 0,
+          "usage_count": 0,
+          "usage_score": 0
+        },
+        {
+          "name": "autoRotate",
+          "file_key": "autorotate",
+          "default": "",
+          "type": "",
+          "description": "Engages a novel algorithm that spatially aligns all basis functions to the coordination polyhedra of eachatom individually. The rotation parameters are de-termined fully automatically and then send to a mod-",
+          "used_in_examples": 0,
+          "usage_count": 0,
+          "usage_score": 0
+        },
+        {
+          "name": "writeBasisFunctions",
+          "file_key": "writebasisfunctions",
+          "default": "",
+          "type": "",
+          "description": "If, for some reason,you want to take a look at the",
+          "used_in_examples": 0,
+          "usage_count": 0,
+          "usage_score": 0
+        },
+        {
+          "name": "printTotalSpilling",
+          "file_key": "printtotalspilling",
+          "default": "",
+          "type": "",
+          "description": "This keyword will instruct LOBSTER to print the absolute total spilling next to the absolute charge spilling.",
+          "used_in_examples": 0,
+          "usage_count": 0,
+          "usage_score": 0
+        },
+        {
+          "name": "printPAWRealSpaceWavefunction kpoint",
+          "file_key": "printpawrealspacewavefunction kpoint",
+          "default": "",
+          "type": "",
+          "description": "This keyword makes LOBSTER calculate the real-",
+          "used_in_examples": 0,
+          "usage_count": 0,
+          "usage_score": 0
+        },
+        {
+          "name": "printLCAORealSpaceWavefunction kpoint",
+          "file_key": "printlcaorealspacewavefunction kpoint",
+          "default": "",
+          "type": "",
+          "description": "Thiscommandis analog toprintPAWRealSpace-",
+          "used_in_examples": 0,
+          "usage_count": 0,
+          "usage_score": 0
+        },
+        {
+          "name": "noFFTForVisualization",
+          "file_key": "nofftforvisualization",
+          "default": "",
+          "type": "",
+          "description": "Bydefault,the PAW wavefunction visualization",
+          "used_in_examples": 0,
+          "usage_count": 0,
+          "usage_score": 0
+        },
+        {
+          "name": "RMSp",
+          "file_key": "rmsp",
+          "default": "",
+          "type": "",
+          "description": "Enables the calculation of the root-mean-square of",
+          "used_in_examples": 0,
+          "usage_count": 0,
+          "usage_score": 0
+        },
+        {
+          "name": "onlyReadVasprunxml",
+          "file_key": "onlyreadvasprunxml",
+          "default": "",
+          "type": "",
+          "description": "When operating on VASP input data, this keyword forces LOBSTER to read all values only from vasprun.xml, even if other files offer numerically more accurate values.",
+          "used_in_examples": 0,
+          "usage_count": 0,
+          "usage_score": 0
+        },
+        {
+          "name": "noMemoryMappedFiles",
+          "file_key": "nomemorymappedfiles",
+          "default": "",
+          "type": "",
+          "description": "The binary file of the PAW wavefunctions can be cached by LOBSTER very",
+          "used_in_examples": 0,
+          "usage_count": 0,
+          "usage_score": 0
+        },
+        {
+          "name": "skipPAWOrthonormalityTest",
+          "file_key": "skippaworthonormalitytest",
+          "default": "",
+          "type": "",
+          "description": "By default,LOBSTERchecks the bands at eachk-",
+          "used_in_examples": 0,
+          "usage_count": 0,
+          "usage_score": 0
+        },
+        {
+          "name": "doNotIgnoreExcessiveBands",
+          "file_key": "donotignoreexcessivebands",
+          "default": "",
+          "type": "",
+          "description": "If the PAW wavefunctions contain more bands than there are basis functions in the local basis, those ex-cessive bands are ignored by default. This keywordforces LOBSTER to project them as well, but in turndisables pCOHP analysis.",
+          "used_in_examples": 0,
+          "usage_count": 0,
+          "usage_score": 0
+        },
+        {
+          "name": "doNotUseAbsoluteSpilling",
+          "file_key": "donotuseabsolutespilling",
+          "default": "",
+          "type": "",
+          "description": "Startingwith version 2.0.0,LOBSTER prints the ab-",
+          "used_in_examples": 0,
+          "usage_count": 0,
+          "usage_score": 0
+        },
+        {
+          "name": "skipReOrthonormalization",
+          "file_key": "skipreorthonormalization",
+          "default": "",
+          "type": "",
+          "description": "By default, LOBSTER re-orthonormalizes the pro-",
+          "used_in_examples": 0,
+          "usage_count": 0,
+          "usage_score": 0
+        },
+        {
+          "name": "doNotOrthogonalizeBasis",
+          "file_key": "donotorthogonalizebasis",
+          "default": "",
+          "type": "",
+          "description": "To yield pCOHP curves thatbestcompare to tradi-",
+          "used_in_examples": 0,
+          "usage_count": 0,
+          "usage_score": 0
+        },
+        {
+          "name": "forceV1HMatrix",
+          "file_key": "forcev1hmatrix",
+          "default": "",
+          "type": "",
+          "description": "In combination withdoNotOrthogonalizeBasis",
+          "used_in_examples": 0,
+          "usage_count": 0,
+          "usage_score": 0
+        },
+        {
+          "name": "useOriginalTetrahedronMethod",
+          "file_key": "useoriginaltetrahedronmethod",
+          "default": "",
+          "type": "",
+          "description": "Whenemployingthe tetrahedron method,LOB-",
+          "used_in_examples": 0,
+          "usage_count": 0,
+          "usage_score": 0
+        },
+        {
+          "name": "useDecimalPlaces",
+          "file_key": "usedecimalplaces",
+          "default": "",
+          "type": "",
+          "description": "Bydefault,LOBSTER prints 5 decimal places to the",
+          "used_in_examples": 0,
+          "usage_count": 0,
+          "usage_score": 0
+        },
+        {
+          "name": "kSpaceCOHP",
+          "file_key": "kspacecohp",
+          "default": "",
+          "type": "",
+          "description": "Thiskeyword will make LOBSTER calculatek-de-",
+          "used_in_examples": 0,
+          "usage_count": 0,
+          "usage_score": 0
+        },
+        {
+          "name": "cobiBetween",
+          "file_key": "cobibetween",
+          "default": "",
+          "type": "",
+          "description": "This keyword specifies thelist of atomscontributing",
+          "used_in_examples": 0,
+          "usage_count": 0,
+          "usage_score": 0
+        },
+        {
+          "name": "printMofeAtomWise",
+          "file_key": "printmofeatomwise",
+          "default": "",
+          "type": "",
+          "description": "In principle, MOFE contains all combinations of atomic and molecular orbitals in the molecule but",
+          "used_in_examples": 0,
+          "usage_count": 0,
+          "usage_score": 0
+        },
+        {
+          "name": "printMofeMoleculeWise",
+          "file_key": "printmofemoleculewise",
+          "default": "",
+          "type": "",
+          "description": "Same as above, but for a molecule-based MOFE.",
+          "used_in_examples": 0,
+          "usage_count": 0,
+          "usage_score": 0
+        },
+        {
+          "name": "writeAtomicOrbitals",
+          "file_key": "writeatomicorbitals",
+          "default": "",
+          "type": "",
+          "description": "Within the LCFO basis, only orbitals of fragments with more than one atom are printed out by default.",
+          "used_in_examples": 0,
+          "usage_count": 0,
+          "usage_score": 0
+        },
+        {
+          "name": "gridDensityForPrinting",
+          "file_key": "griddensityforprinting",
+          "default": "",
+          "type": "",
+          "description": "LOBSTER uses a default of 0.05 Å for step sizein",
+          "used_in_examples": 0,
+          "usage_count": 0,
+          "usage_score": 0
+        },
+        {
+          "name": "useRecommendedBasisFunctions",
+          "file_key": "userecommendedbasisfunctions",
+          "default": "",
+          "type": "",
+          "description": "手册 §2.2 的示例 input 中使用该关键词；语法见示例。",
+          "used_in_examples": 0,
+          "usage_count": 0,
+          "usage_score": 0
+        },
+        {
+          "name": "loadProjectionFromFile",
+          "file_key": "loadprojectionfromfile",
+          "default": "",
+          "type": "",
+          "description": "（手册正文补录）The se two keywords allow you to sav e the results of the projection or load them to do differently set up bonding analysis without recalculating the projection within an unchanged basis.",
+          "used_in_examples": 0,
+          "usage_count": 1,
+          "usage_score": 1
+        },
+        {
+          "name": "kpoint",
+          "file_key": "kpoint",
+          "default": "",
+          "type": "",
+          "description": "（手册正文补录）This keyword makes LOBSTER calculate the real - space representation of the PAW wavefunction of a k-point specified by an integer following the keyword and write its values to a file.",
+          "used_in_examples": 0,
+          "usage_count": 0,
+          "usage_score": 0
+        },
+        {
+          "name": "printLCAORealSpaceWavefunction",
+          "file_key": "printlcaorealspacewavefunction",
+          "default": "",
+          "type": "",
+          "description": "手册 §2.2 的示例 input 中使用该关键词；语法见示例。",
+          "used_in_examples": 0,
+          "usage_count": 0,
+          "usage_score": 0
+        }
+      ],
+      "url": "Lobster_Users_Guide_6.0.0.pdf §2.3"
+    }
+  ],
+  "output_files": [
+    {
+      "name": "DOSCAR.lobster",
+      "description": ": this file contains the orbital-projected electronic DOS and their sum.",
+      "url": "Lobster_Users_Guide_6.0.0.pdf §3.1"
+    },
+    {
+      "name": "DOSCAR.LSO.lobster",
+      "description": ": same as above, but calculated from the orthonormalized LCAO basis. \u0000x COHPCAR.lobster : file that contains the pCOHPs as requested in the lobsterin file.",
+      "url": "Lobster_Users_Guide_6.0.0.pdf §3.1"
+    },
+    {
+      "name": "COHPCAR.lobster",
+      "description": ": file that contains the pCOHPs as requested in the lobsterin file.",
+      "url": "Lobster_Users_Guide_6.0.0.pdf §3.1"
+    },
+    {
+      "name": "COOPCAR.lobster",
+      "description": ": same as above, just for pCOOP and its integral (IpCOOP). \u0000x COBICAR.lobster : same as above, just for COBI and its integral (ICOBI).",
+      "url": "Lobster_Users_Guide_6.0.0.pdf §3.1"
+    },
+    {
+      "name": "COBICAR.lobster",
+      "description": ": same as above, just for COBI and its integral (ICOBI).",
+      "url": "Lobster_Users_Guide_6.0.0.pdf §3.1"
+    },
+    {
+      "name": "ICOHPLIST.lobster",
+      "description": ": gives you a list of the particular IpCOHP values, integrated up to the Fermi level, for each atom–atom interaction you specified.",
+      "url": "Lobster_Users_Guide_6.0.0.pdf §3.1"
+    },
+    {
+      "name": "ICOOPLIST.lobster",
+      "description": ": same as above, just for IpCOOP. \u0000x ICOBILIST.lobster : same as above, just for ICOBI.",
+      "url": "Lobster_Users_Guide_6.0.0.pdf §3.1"
+    },
+    {
+      "name": "ICOBILIST.lobster",
+      "description": ": same as above, just for ICOBI.",
+      "url": "Lobster_Users_Guide_6.0.0.pdf §3.1"
+    },
+    {
+      "name": "DOSCAR.LCFO.lobster",
+      "description": ", COHPCAR.LCFO.lobster , COBICAR.LCFO.lobster , ICOHPLIST.LCFO.lobster , ICOBILIST.LCFO.lobster , GROSSPOP.LCFO.lobster , CHARGE.LCFO.lobster: The same as above, but for the LCFO basis set described in P.",
+      "url": "Lobster_Users_Guide_6.0.0.pdf §3.1"
+    },
+    {
+      "name": "COHPCAR.LCFO.lobster",
+      "description": ", COBICAR.LCFO.lobster , ICOHPLIST.LCFO.lobster , ICOBILIST.LCFO.lobster , GROSSPOP.LCFO.lobster , CHARGE.LCFO.lobster: The same as above, but for the LCFO basis set described in P.",
+      "url": "Lobster_Users_Guide_6.0.0.pdf §3.1"
+    },
+    {
+      "name": "COBICAR.LCFO.lobster",
+      "description": ", ICOHPLIST.LCFO.lobster , ICOBILIST.LCFO.lobster , GROSSPOP.LCFO.lobster , CHARGE.LCFO.lobster: The same as above, but for the LCFO basis set described in P.",
+      "url": "Lobster_Users_Guide_6.0.0.pdf §3.1"
+    },
+    {
+      "name": "ICOHPLIST.LCFO.lobster",
+      "description": ", ICOBILIST.LCFO.lobster , GROSSPOP.LCFO.lobster , CHARGE.LCFO.lobster: The same as above, but for the LCFO basis set described in P.",
+      "url": "Lobster_Users_Guide_6.0.0.pdf §3.1"
+    },
+    {
+      "name": "ICOBILIST.LCFO.lobster",
+      "description": ", GROSSPOP.LCFO.lobster , CHARGE.LCFO.lobster: The same as above, but for the LCFO basis set described in P.",
+      "url": "Lobster_Users_Guide_6.0.0.pdf §3.1"
+    },
+    {
+      "name": "GROSSPOP.LCFO.lobster",
+      "description": ", CHARGE.LCFO.lobster: The same as above, but for the LCFO basis set described in P.",
+      "url": "Lobster_Users_Guide_6.0.0.pdf §3.1"
+    },
+    {
+      "name": "CHARGE.LCFO.lobster",
+      "description": ": The same as above, but for the LCFO basis set described in P.",
+      "url": "Lobster_Users_Guide_6.0.0.pdf §3.1"
+    },
+    {
+      "name": "BWDF.lobster",
+      "description": ": this optional file lists the distance in column 1 and the according BWDF values in column 2.",
+      "url": "Lobster_Users_Guide_6.0.0.pdf §3.1"
+    },
+    {
+      "name": "FATBAND_AX_B.lobster",
+      "description": ": the output is initiated by a commentary line, stating the projected element and orbital as well as the number of bands.",
+      "url": "Lobster_Users_Guide_6.0.0.pdf §3.1"
+    },
+    {
+      "name": "DensityOfEnergy.lobster",
+      "description": ": this is also an optional file containing the density-of-energy, DOE.",
+      "url": "Lobster_Users_Guide_6.0.0.pdf §3.1"
+    },
+    {
+      "name": "CHARGE.lobster",
+      "description": ": this default file lists the charges from Mulliken and Löwdin population analyses as Mulliken charge and Loewdin charge for every atom and also gives the total charge as a sum over all atomic charges.",
+      "url": "Lobster_Users_Guide_6.0.0.pdf §3.1"
+    },
+    {
+      "name": "GROSSPOP.lobster",
+      "description": ": this default file lists the Mulliken ( Mulliken GP ) and Löwdin gross orbital population ( Loewdin GP ) for every atom and gives the total atomic gross population as a sum over all gross orbital populations, reflecting the total number of (valence) electrons for that given atom.",
+      "url": "Lobster_Users_Guide_6.0.0.pdf §3.1"
+    },
+    {
+      "name": "OxidationScores.lobster",
+      "description": ": this is a newly added default output file written in the beginning of the LOBSTER run.",
+      "url": "Lobster_Users_Guide_6.0.0.pdf §3.1"
+    },
+    {
+      "name": "Valences.lobster",
+      "description": ": this newly added default file contains the valences for each atom as well as the associated orbital valences.",
+      "url": "Lobster_Users_Guide_6.0.0.pdf §3.1"
+    },
+    {
+      "name": "DOSCAR.DOV.lobster",
+      "description": ": if the lobsterin file contains the writeDOV keyword, this file is written.",
+      "url": "Lobster_Users_Guide_6.0.0.pdf §3.1"
+    },
+    {
+      "name": "SitePotentials.lobster",
+      "description": ": this file contains the electrostatic site-potential (in V) for every atom as calculated from Mulliken and Löwdin charges.",
+      "url": "Lobster_Users_Guide_6.0.0.pdf §3.1"
+    },
+    {
+      "name": "MadelungEnergies.lobster",
+      "description": ": this file contains the total electrostatic (Madelung) energies (in eV) for each entered Ewald splitting parameter as calculated from Mulliken and Löwdin charges.",
+      "url": "Lobster_Users_Guide_6.0.0.pdf §3.1"
+    },
+    {
+      "name": "KspaceCOHPBandX.lobster",
+      "description": ": these optional files list k-resolved COHP for considered bands.",
+      "url": "Lobster_Users_Guide_6.0.0.pdf §3.1"
+    },
+    {
+      "name": "NcICOBILIST.lobster",
+      "description": ": This file contains the ICOBI for all two-center as well as multicenter COBI interactions and consists of four columns. - Column 1: interaction index. - Column 2: number of atoms in the respective interaction. - Column 3: ICOBI calculated up to the Fermi level. - Column 4: element symbol, index and translation vector for each atom. \u0000x LCFO_Fragments.lobster : contains fractional coordinates of t",
+      "url": "Lobster_Users_Guide_6.0.0.pdf §3.1"
+    },
+    {
+      "name": "LCFO_Fragments.lobster",
+      "description": ": contains fractional coordinates of the atoms corresponding to the fragments used for the LCFO basis set. \u0000x AxBy.Symmetry.lobster : contains the symmetry information of a manually defined molecule.",
+      "url": "Lobster_Users_Guide_6.0.0.pdf §3.1"
+    },
+    {
+      "name": "AxBy.Symmetry.lobster",
+      "description": ": contains the symmetry information of a manually defined molecule.",
+      "url": "Lobster_Users_Guide_6.0.0.pdf §3.1"
+    },
+    {
+      "name": "AxBy.MO_Diagram.lobster",
+      "description": ": contains the information needed to construct an MO diagram for the molecule.",
+      "url": "Lobster_Users_Guide_6.0.0.pdf §3.1"
+    },
+    {
+      "name": "MOFECAR.lobster",
+      "description": ": if the lobsterin file contains manually defined molecules using the molecule keyword, this file is written out.",
+      "url": "Lobster_Users_Guide_6.0.0.pdf §3.1"
+    },
+    {
+      "name": "CAR.lobster",
+      "description": "file. \u0000x IMOFELIST.lobster : This file contains the integrated molecular orbital formation energies within the LCFO basis set.",
+      "url": "Lobster_Users_Guide_6.0.0.pdf §3.1"
+    },
+    {
+      "name": "IMOFELIST.lobster",
+      "description": ": This file contains the integrated molecular orbital formation energies within the LCFO basis set.",
+      "url": "Lobster_Users_Guide_6.0.0.pdf §3.1"
+    }
+  ],
+  "required_inputs": [
+    "CONTCAR",
+    "DOSCAR",
+    "IBZKPT",
+    "INCAR",
+    "KPOINTS",
+    "OUTCAR",
+    "POSCAR",
+    "POTCAR",
+    "WAVECAR",
+    "vasprun.xml"
+  ],
+  "example": "COHPStartEnergy -10\nCOHPEndEnergy 5\nincludeOrbitals s p d\n!basisFunctions Ga 4\n!cohpGenerator from 1.4 to 1.5 type Ga type Sr\ncohpBetween atom 1 atom 10\n!molecule atom 1 atom 2 atom 3\ncell 1 0 0",
+  "faq": [
+    {
+      "question": "Where can I download LOBSTER?",
+      "answer": "G o to http://www.cohp.de and click the Download tab !",
+      "section": "1.1",
+      "page": 3
+    },
+    {
+      "question": "I haveaproblem downloading LOBSTER fromthe website, what",
+      "answer": "should I do? Try a different browser. Please also check your download folder to avoid downloading dozens of LOBSTER executables, your LOBSTER files could be there already! I f the probl em persists, please contact us!",
+      "section": "1.2",
+      "page": 3
+    },
+    {
+      "question": "WillI be informed ifthenew versionof LOBSTERis released?",
+      "answer": "If you gave us a correct email address the first time you downloaded LOBSTER, we will automatically inform you about a new release. A correct email address really is a good idea ! In the future, we plan to inform everybody through LOBSTER’s mailing list, so please consider to send a short message (using the subject “subscribe) for registration at cohp - request@lists.rwth - aachen.de. Thank you. 2 C alculation Setups",
+      "section": "1.3",
+      "page": 3
+    },
+    {
+      "question": "How largeisthe WAVECAR file that LOBSTER can handle?",
+      "answer": "Theoretically LOBSTER could process files of any size. I n reality, however, LOBSTER is still subject to the limitation of your operating and file system. But don’t worry; modern computers nowadays can handle files as large as terabytes, so, yeah, LOBST ER can digest your big files, too.",
+      "section": "2.1",
+      "page": 3
+    },
+    {
+      "question": "The trick to generate the full k-mesh in VASP with the non-",
+      "answer": "collinear setup and interrupting the calculating with Ctrl - C is a bit cumbersome, is there a better way to do it? Since LOBSTER 1.2 we don’t use this trick anymore; instead, we now require users to s pecify ISYM = ‒ 1 or ISYM = 0 in their INCAR file for their VASP calculations. O nce finished, you can proceed directly with LOBSTER.",
+      "section": "2.2",
+      "page": 4
+    },
+    {
+      "question": "The orbital I set up in lobsterindoesn’t exist in thebasis Bunge,",
+      "answer": "what should I do? You may want to check if the orbital is available in other bases, such as Koga or pbeVaspFit2015. Starting with LOBSTER 5.0, even a flexible STO basis can be used to add arbitrary basis functions.",
+      "section": "2.3",
+      "page": 4
+    },
+    {
+      "question": "Can I use LOBSTER with DFT data fromWien2k?",
+      "answer": "No t directly, because Wien2k is an FLAPW code, not a plane - wave code. P lease refer to the LOBSTER manual and the d etailed theory described in our website http://www.cohp.de. For understanding all the differences between the various approaches, please check, e.g., “Computational Chemistry of Solid State Materials” by R. Dronskowski, Wiley - VCH (2005). Nonetheless, please see the next question which applies to LOBSTER 5.0 and all later ones.",
+      "section": "2.4",
+      "page": 4
+    },
+    {
+      "question": "Once in a while, I use the good-ol’ #$€%& electronic-structure",
+      "answer": "code to model a molecule (a surface, etc.), can LOBSTER help me in analyzing the results? In principle, yes ! Starting with LOBSTER 5.0, you may specify a generic electronic - structure input such as to make LOBSTER read any kind of electronic - structure data. Please have a look at the example files. As of LOBSTER 5.1, you even can tell LOBSTER to treat any number of atoms as a discrete molecule, from simple CO to more complex cluster - based compounds without (almost) no limitations. See the molecule keyword for details.",
+      "section": "2.5",
+      "page": 5
+    },
+    {
+      "question": "I need to run LOBSTER several times for the same system but with different setups, is there an efficient way to do that?",
+      "answer": "Yes, certainly there is. Use the keyword saveProjectionToFile and loadProjectionFromFile to save and load your projection result with a given basis. In this way, when you rerun LOBSTER, it will skip the projection part (which usually takes the most time) and go directly to the post - projection part using different parameters you have chosen.",
+      "section": "2.6",
+      "page": 5
+    },
+    {
+      "question": "Is it possible to calculate the total number of electrons(gross",
+      "answer": "Mulliken population) associated to an atom with LOBSTER? Yes, eventually it is. In earlier versions of LOBSTER, such data were not provided directly, but the newest version provides a file named GROSSPOP.lobster list ing the Mulliken and Löwdin gross population s orbitalwise for every atom. The output for the GROSSPOP.lobster file is calculated by default. There is also another file dubbed CHARGE.lobster providing the Mulliken and Löwdin charge s of every atom.",
+      "section": "2.7",
+      "page": 5
+    },
+    {
+      "question": "What aretheseMulliken and Löwdin charges? Are they",
+      "answer": "somehow related to Bader charges? Good question! When plane - wave electronic - structure data could not be exactly projected to atomic orbitals, one way to derive charges was to chop the electron density into individual (atomic) contributions, the afor e mentioned Bader approach. Now that LOBSTER is available, well - established quantum - chemical charges directly derived from the wavefunction (the Mulliken and Löwdin approaches) may be quickly calculated. This approach is not only much faster but also quite stable.",
+      "section": "2.8",
+      "page": 6
+    },
+    {
+      "question": "I set up some“background electrons”in my VASP calculation.",
+      "answer": "Will LOBSTER be able to include these electrons in the LOBSTER result? Certainly! I n principle, the projection done in LOBSTER is independent of the number of electrons. The number of electrons, as in all electronic - structure calculations, is important in determining the Fermi level (recall that the DOS energy integral u p to the F ermi level must equal the total number of electrons in the system). If the Fermi level obtained from your DFT calculation reflects this number of electrons, LOBSTER will also do the same.",
+      "section": "2.9",
+      "page": 6
+    },
+    {
+      "question": "Iam tryingto get COOPorCOHPor COBIbetweena metal atom",
+      "answer": "and a non - atomic orbital in some weird compound. Is there is a way to includ e a non - atomic orbital in lobster? N o, currently there's no way to do that since such orbitals (without a proper nuclear charge) are not available in LOBSTER. In other words, every orbital available (Bunge, Koga, and pbeVaspFit2015) always corresponds to an atom. This is fine unless you have an electride where some electrons are really on a non - atomic site (such as in",
+      "section": "2.10",
+      "page": 6
+    },
+    {
+      "question": "Is it possible to calculate theprojection of the subset of the",
+      "answer": "PAW - based states? N o, currently there's no way to do that. That kind of calculations can be done with a so - called Wannier - functions method which is not yet implemented in LOBSTER.",
+      "section": "2.11",
+      "page": 7
+    },
+    {
+      "question": "Is it possible to project to molecular instead of atomic orbitals?",
+      "answer": "Yes, you can! Starting with LOBSTER 5.0, this highly useful tool has been implemented, just look for the printLmosOnAtoms keyword. Starting with LOBSTER 5.1, you can also project straightforwardly to any kind of fragment orbitals, please check for the molecule keyword !",
+      "section": "2.12",
+      "page": 7
+    },
+    {
+      "question": "Does the value of sigma in INCAR affect my LOBSTER results?",
+      "answer": "As written in LOBSTER’s manual, the counterpart parameter of sigma in LOBSTER is gaussianSmearingWidth which has its own default value and overwrite s the sigma value from VASP. Therefore, the sigma value in INCAR w ill not affect your LOBSTER results at all. 3 Executing LOBSTER",
+      "section": "2.13",
+      "page": 7
+    },
+    {
+      "question": "It seems that LOBSTER runs foreveron my computer. How long",
+      "answer": "is LOBSTER sup posed to finish a calculation? It certainly dep ends on the size of your system; the bigger your system is, the long er it will take. However, you can make use of the multithreading feature to speed up your calculation by setting up OMP_NUM_THREADS to the requested number of cores (see",
+      "section": "3.1",
+      "page": 7
+    },
+    {
+      "question": "I’ve got a ‘Segmentation fault (core dump)’error. What shouldI",
+      "answer": "do? F irst of all, please make sure you have the ne cessary input files for LOBSTER. S econd, check if you set all of the (DFT and LOBSTER) parameters correctly. If you’ ve made sure that everything is fine, do not hesitate to send us all your calculation so we can take a look at it!",
+      "section": "3.2",
+      "page": 8
+    },
+    {
+      "question": "I get an error telling me LOBSTER unable to determine which program was used for the quantum-chemical calculation. What",
+      "answer": "did I do wrong? Please check if some of the DFT output files needed by LOBSTER are empty or incomplete. If so, r erun your DFT calculation and make sure all the files have been completely written to disk by your DFT program. See manual Sections 4.4.5, 4.5.1, and 4.6.1 for more details concerning those files needed by LOBSTER.",
+      "section": "3.3",
+      "page": 8
+    },
+    {
+      "question": "What libraries should I have in my machine in order to run LOBSTER?",
+      "answer": "LOBSTER is compiled statically with the needed libraries and, therefore, does not have runtime libraries dependencies. YES!",
+      "section": "3.4",
+      "page": 8
+    },
+    {
+      "question": "Can I run LOBSTER with MPI runtime?",
+      "answer": "No, LOBSTER is only equipped with openMP to run in parallel.",
+      "section": "3.5",
+      "page": 8
+    },
+    {
+      "question": "When I run LOBSTER, it consumes most of my CPU resources, but I have some other programs that need the resources,too.",
+      "answer": "How do I fix this? Quite often, OMP_NUM_THREADS (i.e., the variable used by openMP for parallelization) ha s not been set to some default value; hence, as described in the manual, LOBSTER will use as many CPU cores as possible and eventually dominate your computer. To limit the number of CPU cores used by LOBSTER, y ou should set the variable OMP_NUM_THREADS manually before executing LOBSTER. Please check section 1.8 of the manual to find out how to do that using different Linux shells.",
+      "section": "3.6",
+      "page": 9
+    },
+    {
+      "question": "I tried running LOBSTER with one of the example cases, but I got errors saying it can’t detectthePAWprogramwhich I used.",
+      "answer": "What did I do wrong? First of all, the examples only come with input files for DFT calculations. Therefore, users firstly need to run DFT calculations with those examples because LOBSTER will need DFT output data for detecting the DFT program and doing the projection. Otherwise, LOBSTER will give error because DFT output data are not available.",
+      "section": "3.7",
+      "page": 9
+    },
+    {
+      "question": "I tried the keyword “BWDFCOHP”, but why didn’t LOBSTER output the result?",
+      "answer": "In order to activate the keyword \"BWDFCOHP\", you also need to put the keywor d \"BWDF\" in lobsterin. We will see if we can improve this part in the future so that \"BWDFCOHP\" doesn't have to depend on \"BWDF\".",
+      "section": "3.8",
+      "page": 9
+    },
+    {
+      "question": "I have downloaded the current version of LOBSTER, but I can’t open it. How can I solve this problem?",
+      "answer": "LOBSTER is un like other computer programs (e.g., Word) that run by double - clicking it. Instead, LOBSTER runs through a program called terminal - shell (or prompt in Microsoft Windows). Please print the manual and carefully study Sections 1.1 and 1.7 for more details.",
+      "section": "3.9",
+      "page": 10
+    },
+    {
+      "question": "Can I run LOBSTER on a GPU machine?",
+      "answer": "In principle, yes, you can! However, you won ’ t get plenty of parallelization benefits from the GPU since the parallelization in LOBSTER is done using openMP mak ing advantages from multi - core CPU machines.",
+      "section": "3.10",
+      "page": 10
+    },
+    {
+      "question": "My LOBSTER calculation stopped in the middle and gave me",
+      "answer": "the following error message “ failed mapping file: Cannot allocate memory: …”. What should I do to fix this? This problem happens because your computer may have run out of memory to run your calculation. Try to find another computer with much more memory to run your calculation – or try a smaller system first.",
+      "section": "3.11",
+      "page": 10
+    },
+    {
+      "question": "I run LOBSTER using the following command “mpirun-n1",
+      "answer": "lobster - 3.2.0 ” but I got an error. What did I do wrong? As mentioned before, LOBSTER is only equipped with openMP while the command “mpirun” belongs to MPI, hence the error. Please remove “ mpirun - n 1 ”.",
+      "section": "3.12",
+      "page": 10
+    },
+    {
+      "question": "My LOBSTER calculation finished with the following error “ERROR: Could not determine record-length scaling factor.”. Is",
+      "answer": "it a bug? No, it is n o t; most likely this is caused by your VASP setup by which you carried out a non - static calculation. Please set up “NSW = 0” in your INCAR and you are good to go. 4 Calculations & R esults",
+      "section": "3.13",
+      "page": 11
+    },
+    {
+      "question": "IpCOHP doesn’tstart from zero, what’s wrong?",
+      "answer": "Most probably there are still energy states outside the energy window you set. I f you decrease the lower value of the energy window, i.e., COHPstartEnergy, you will eventually see these states.",
+      "section": "4.1",
+      "page": 11
+    },
+    {
+      "question": "Can I do COOP,COHP,orCOBIanalysis of spin-polarized",
+      "answer": "systems? Yes, certainly you can, although for the spin - polarized cases, COHP is more strongly suggested than COOP since the Hamilton an matrix is spin - dependent while the overlap matrix is not. COBI is fine as well. This is how the chemical theory of itinerant magnetism (see Appendix of LOBSTER’s manual) started.",
+      "section": "4.2",
+      "page": 11
+    },
+    {
+      "question": "Can LOBSTER deal with spin-orbitcalculations?",
+      "answer": "No, the current version still cannot handle such calculations. To a very good approximation, the spin - orbit impact on chemical bonding is quite small.",
+      "section": "4.3",
+      "page": 11
+    },
+    {
+      "question": "Should I be worried aboutthe “orthonormality” warnings?",
+      "answer": "It really depends on how big the accuracy and the charge s pilling are; if both are ‘relatively’ small then you’re ‘relatively’ OK.",
+      "section": "4.4",
+      "page": 12
+    },
+    {
+      "question": "CanLOBSTERprocess data of DFT+Ucalculations?",
+      "answer": "Yes, certainly it can. However, how good LOBSTER deals with such calculations depends on the case in question.",
+      "section": "4.5",
+      "page": 12
+    },
+    {
+      "question": "How to askLOBSTERto calculate pCOHP for many (selective)",
+      "answer": "bonds ? There are two ways to do this: Firs t, you can add the bond s manually by using the keyword cohpBetween. Second, you can automatically generate many pairs using the keyword cohpGenerator. S ee the manual for details of the keywords.",
+      "section": "4.6",
+      "page": 12
+    },
+    {
+      "question": "How do I get pCOHP of orbitals of the same kind, say pCOHP of s and p, instead of s and px?",
+      "answer": "First you do the LOBSTE R calculation with the keyword orbitalwise (see the manual), then sum pCOHPs of th e orbitals of interest by hand.",
+      "section": "4.7",
+      "page": 12
+    },
+    {
+      "question": "I have got a very big total spilling, how serious is theerror? Can",
+      "answer": "I trust the result? If you’ve got a small charge spilling and you do not see any other problems (for instance, any unphysical spikes in pCOHPs), you can trust your result. A big total spilling is usually not a serious problem, but concerning pCOHP there is a chance that the spilling of unoccupied bands influence s your results below the Fermi level.",
+      "section": "4.8",
+      "page": 12
+    },
+    {
+      "question": "What is the difference between total spilling and charge",
+      "answer": "spilling? The former is the average of spillings over all bands (occupied and unoccupied) whereas the latter is over occupied bands only. Hence, a large charge spilling is far more critical than a large total spilling.",
+      "section": "4.9",
+      "page": 13
+    },
+    {
+      "question": "What does ‘eF’ mean in ICOHPLIST.lobster?Is it the unit of",
+      "answer": "ICOHP? No, ‛ eF’ is not the unit of ICOHP but indicate s the F ermi level, meaning that ICOHP has been calculated up to the highest occupied level, i.e., eF. The unit of ICOHP is eV because it is the energy integral of COHP.",
+      "section": "4.10",
+      "page": 13
+    },
+    {
+      "question": "My spilling is already small, but I want an evensmaller spilling,",
+      "answer": "is ther e a way to do that? Yes, there is: you may decrease your charge spilling by changing your basis or including more orbitals lying higher in energy. Don’t forget to match the number of your bands with the number of orbitals, though.",
+      "section": "4.11",
+      "page": 13
+    },
+    {
+      "question": "What is the maximum value of the charge spilling to still be considered good?",
+      "answer": "Typically, the charge spilling of 5% could still be considered good but it strongly depends on the complexity of the struct ure in question; usually, the more complex the structure is, the larger the charge spilling would be. Even though the spilling may be 5% or so, please note that LOBSTER will recover all the electrons, unlike in “normal” plane - wave theory where some density is typically lost.",
+      "section": "4.12",
+      "page": 13
+    },
+    {
+      "question": "I don’t know how to read the data presented in my COOPCAR.lobster & COHPCAR.lobster, could you kindly describe to methe format of these two files?",
+      "answer": "Please look at LOBSTER ’s fabulous manual, all formats are described in detail in Section 3 “ Output and Visualization ”.",
+      "section": "4.13",
+      "page": 14
+    },
+    {
+      "question": "How does COOP differ from COHP?Howabout COBI?",
+      "answer": "COOP is weighted by the elements of the overlap matrix whereas COHP by the elements of the Hamiltonian matrix. COBI is weighted by the density matrix.",
+      "section": "4.14",
+      "page": 14
+    },
+    {
+      "question": "I run LOBSTER and it finisheswithout any errors. However,",
+      "answer": "although COOPCAR.lobster is genera ted, COHPCAR.lobster is not. What is wrong with my calculation? This is a general issue happen ing when the number of orbitals used for the projection is larger than the number of the bands in question. In order to generate COHP, the number of bands has to be equal to or larg er than the number of orbitals used for the projection. That being said, you either need to increase the number of bands or decrease the number of orbitals for the projection. Please check section 4.3.2 of the manual.",
+      "section": "4.15",
+      "page": 14
+    },
+    {
+      "question": "If the integrated COOP can be regarded as a“bond population”,",
+      "answer": "what do we say about the integrated COHP? How about COBI? W h ile the integrated COOP (ICOOP) is indeed the “ bond population ” and tells you how many electrons are found in this particular bond, the integrated COHP (ICOHP, measured in eV) tells you how much this bond contributes to the band - structure energy, i.e., the sum of the",
+      "section": "4.16",
+      "page": 14
+    },
+    {
+      "question": "I want to get pCOHP betweenindividualorbitals instead of",
+      "answer": "between atoms. Should this be obtained by setting up the orbital in question only with the basisFunctions keyword? No! T he basisFunctions keyword is used for the projection; the partial setup of orbitals for projection, however, will lead to an incorrect reconstruction of the original wavefunctions. The idea of the projection in LOBSTER is to use a set of localized orbitals that is minimal, yet “ complete enough ” to reconstruct PAW wavefunctions. Therefore, it is very important to first make sure that y our basis functions are “ complete enough ” by looking at the indicator, i.e., the absolute charge spilling. When this is done and to get the pCOHP between orbitals, LOBSTER has a keyw ord called orbitalwise; if you append this keyword after the cohpBetween or cohpGenerator key, LOBSTER will produce the orbital - resolved pCOOP and pCOHP.",
+      "section": "4.17",
+      "page": 15
+    },
+    {
+      "question": "Whyisthe real-space Hamiltonian not Hermitian?",
+      "answer": "The Hamiltonian is actually Hermitian up to some decimal digits. We realize d, however, that sometimes the precision was n’t perfect due to the implemented numerical method. Therefore, since LOBSTER 3.0.0 we implement ed a new numerical method that ensures the hermiticity of the calculated Hamiltonian.",
+      "section": "4.18",
+      "page": 15
+    },
+    {
+      "question": "I run a LOBSTER calculation and got a small charge spilling. However,why did LOBSTER produce inpCOHP some anti-",
+      "answer": "bonding interactions which are not supposed to be there? A small charge spilling does not ensure the “right” results. It is the completeness of the basis that is more crucial in LOBSTER calculations. Moreover, an incomplete basis set may produce unphysical interactions, like in this case. So, try to include more basis functions to see if the basis set can be made more “complete”, and thus produce correct interactions.",
+      "section": "4.19",
+      "page": 16
+    },
+    {
+      "question": "Can Icompare interactions from different systems?",
+      "answer": "You may do so, but be cautious by making sure that DFT data from different systems are obtained using the same pseudopotentials, same functionals, same basis sets, etc. Also, make sure you use the same basis set s for the same atoms.",
+      "section": "4.20",
+      "page": 16
+    },
+    {
+      "question": "I’ve gotawarningmessageabout the accuracy of my PAW band",
+      "answer": "wavefunctions ’ orthonormality, what should I do? This nuisance originate s from your DFT calculation, meticulously detected (but not caused) by LOBSTER. In pure theory the PAW wavefunctions have to be orthonormal but numerically they may deviate from this ideal situation. As long as the deviation is smaller than the criterion set in LOBSTER, th e above wa r ning w ill not pop up. E xperience shows that increasing the cutoff energy may solve this problem but please also consult your DFT manual to arrive at more accurate wavefunctions in the first place.",
+      "section": "4.21",
+      "page": 16
+    },
+    {
+      "question": "In what operating systems can I run LOBSTER?",
+      "answer": "We have provided LOBSTER with binaries that can be run on Li nux, Windows, and OS X machines. Linux is the best choice, we believe.",
+      "section": "5.1",
+      "page": 17
+    },
+    {
+      "question": "Can LOBSTER run on Mac OSX?",
+      "answer": "Certainly. The package comes with three binaries each for different operating systems; Linux, Mac O S X, and Windows. Just make sure you have the latest version of your operating system.",
+      "section": "5.2",
+      "page": 17
+    },
+    {
+      "question": "Why can’t theMacversion of LOBSTER run on my Mac?",
+      "answer": "LOBSTER is always compiled using the newest version of OS X, so please make sure your Mac, too, has the most updated version of OS X! If you can’t update your Mac, use a virtual machine and ru n the Linux version of LOBSTER!",
+      "section": "5.3",
+      "page": 17
+    }
+  ],
+  "changelog": [
+    {
+      "title": "Changes since 4.0.0:",
+      "changes": [
+        "modified the columns (positions) for the “from” and “to” atoms in ICOOP & ICOHP as well as COOP & COHP to be consistent with visualization using wxDragon",
+        "added orbitalwise output to ICOHPLIST.lobster and ICOOPLIST.lobster files",
+        "new: Crystal Orbital Bond Index (COBI) for two",
+        "center and multi",
+        "center interactions",
+        "new: Ewald method for calculating electrostatic lattice potentials and Madelung energies",
+        "new: DOS from orthonormalized basis",
+        "fixed: bugs causing false rotations of d orbitals"
+      ]
+    },
+    {
+      "title": "Changes since 3.2.0:",
+      "changes": [
+        "algorithmic changes in all chemical",
+        "bonding routines to accommodate time",
+        "reversal symmetry which speeds up the projection by an average factor of two",
+        "required files for VASP simplified",
+        "modified the format of bandOverlaps.lobster so that the spin indices follow the regular convention, (1&2) instead of (0&1)",
+        "added the “to” coordinate points in 3D wavefunctions files",
+        "added cartesian coordinates of k",
+        "points in kspaceCOHP files",
+        "added a progress bar for DOS, COOP, and COHP in lobsterout",
+        "new: “around” keyword to further filter cohpGenerator",
+        "fixed: a bug in writing real",
+        "space matrices causing the output to be identity matrices all the time unless the keyword “doNotOrthogonalizeBasis” is used",
+        "fixed: bugs causing an error in reading QE pseudopotential files with double quotes from the input file",
+        "fixed: bugs causing an error in reading parameters in QE > 6.0",
+        "fixed: a bug causing an error when a user chose Bunge for elements with Z > 54; LOBSTER now automatically switches from Bunge to Koga in this case",
+        "fixed: bugs causing PAW and LCAO wavefunctions not symmetric when printed"
+      ]
+    },
+    {
+      "title": "Changes since 3.1.0:",
+      "changes": [
+        "algorithmic changes in fatband to make it consistent with DOS",
+        "modified indices for the orbitalwise interactions to be consistent with the total interaction indices",
+        "modified the format for outputs with a matrix form",
+        "setup GROSSPOP.lobster as a default output",
+        "new: skipGrossPopulation keyword",
+        "resolved COHP feature",
+        "fixed: bugs in 5f basis functions of Ac & Th which caused an error in the orbital",
+        "overlap calculations"
+      ]
+    },
+    {
+      "title": "Changes since 3.0.0:",
+      "changes": [
+        "improved the speed of the real",
+        "based COOP/COHP calculations by parallelizing the Fourier transform parts 3",
+        "new: basis",
+        "functions recommendation feature based on pseudopotential files or atomic valence configurations",
+        "new: skip",
+        "projection feature",
+        "fixed: bugs in the QE port which mistakenly read the \"alat\" variable and number of bands"
+      ]
+    },
+    {
+      "title": "Changes since 2.2.1:",
+      "changes": [
+        "new: Mulliken and Löwdin population analysis (output files are CHARGE.lobster and GROSSPOP.lobster)",
+        "\u0000I\u0000L\u0000[\u0000H\u0000G\u0000 \u0000\u0003\u00004\u0000(\u0000\u0003\u0000F\u0000K\u0000D\u0000Q\u0000J\u0000H\u0000G\u0000\u0003\u0000L\u0000W\u0000V\u0000\u0003\u0000R\u0000X\u0000W\u0000S\u0000X\u0000W\u0000\u0003\u0000I\u0000R\u0000U\u0000P\u0000D\u0000W\u0000V\u0000\u0003\u0000V\u0000L\u0000Q\u0000F\u0000H\u0000\u0003\u0000Y\u0000H\u0000U\u0000V\u0000L\u0000R\u0000Q\u0000\u0003\u0000\u0000\u0003\u0000\u0019\u0000\u0011\u0000\u0013",
+        "fixed: ABINIT k",
+        "points weights were not properly normalized",
+        "fixed: ABINIT sometimes doesn’t output the Fermi energy so a function was added to get the Fermi level from some other output file",
+        "fixed: a bug which made the ABINIT port unable to detect the atom positions without the keyword \"xred\"",
+        "improved algorithm to calculate COHP, COOP and their integrated value more precisely and to allow interaction calculations with neighboring cells using only the primitive unit cell",
+        "improved algorithm to calculate the Hamiltonian and ensure its hermiticity"
+      ]
+    },
+    {
+      "title": "Changes since 2.2.0:",
+      "changes": [
+        "fixed: a VASP routine adding eigenvalues and occupation numbers could result in a race condition if run in parallel",
+        "fixed: a QE routine had a problem reading one",
+        "letter atom symbols in AFM setups",
+        "fixed: a QE routine calculating unit",
+        "cell volumes could result in negative values causing NaN output",
+        "improved fatband feature by allowing multiple calculations in a single go. Furthermore, only k",
+        "points associated with the path of the bandstructure are printed"
+      ]
+    },
+    {
+      "title": "Changes since 2.1.0:",
+      "changes": [
+        "new: DOE feature",
+        "new: Quantum ESPRESSO support",
+        "new: skipping",
+        "writing",
+        "output feature",
+        "fixed: ABINIT recently modified its _WFK file format in its new version \u0000 \u0000\u0000\u0003\u0000\u001b\u0000\u0011\u0000\u0013\u0000",
+        "fixed: orbitalwise",
+        "ICOHP outputs give wrong values due to wrong column chosen from COHP table to write",
+        "fixed: nBands limited by the number of band of PAWCrystal class created error",
+        "fixed: some JTH",
+        "xml potential of ABINIT does not have the pw",
+        "ecut information",
+        "improved flexibility in defining energy range of COHP after saving the projection",
+        "improved algorithm for automatic orbital rotation",
+        "improved format of wavefunction files by inserting a header to enable 3D",
+        "plotting with wxdragon"
+      ]
+    },
+    {
+      "title": "Changes since 2.0.0:",
+      "changes": [
+        "new: saving projection results to a binary file for later reuse",
+        "new: automatic alignment of individual basis functions",
+        "new: fatband feature",
+        "new: RMSp feature",
+        "new: BWDF can be weighted with integrated pCOHPs as well",
+        "new: writing transfer, overlap, coefficient and Hamiltonian matrices to file 4",
+        "new: real",
+        "space Hamiltonian and Overlap matrix calculation",
+        "new: wavefunction plotting feature",
+        "fixed: calling COHPGenerator with default parameters did not find any interactions",
+        "fixed: unit cells defined using negative values led to wrong bond lengths",
+        "fixed: typos in f",
+        "orbital basis rotation matrix",
+        "improved vectorization",
+        "improved memory management for projectors",
+        "updated build",
+        "toolchain (GCC 5.4.0, Eigen 3.3.0",
+        "beta2, boost 1.61), use LTO"
+      ]
+    },
+    {
+      "title": "Changes since 1.2.0:",
+      "changes": [
+        "new: ABINIT support",
+        "new: BWDF feature",
+        "new: basis function rotation feature",
+        "new: detection of symmetry",
+        "equivalent bonds, so pCOHP is printed per bond instead of per cell, which is more consistent with respect to supercells",
+        "improved Hamiltonian matrix reconstruction",
+        "improved absolute spilling criterion",
+        "improved parallelization",
+        "fixed: Gaussian",
+        "smearing method used a wrong stepWidth to calculate pDOS, pCOOP and pCOHP values. Integrated values were not affected.",
+        "updated build",
+        "toolchain (GCC 5.2.0, Eigen 3.2.7, boost 1.59)",
+        "supporting MacOS and Windows",
+        "many code internal improvements Changes in 1.2.0:",
+        "updated build",
+        "\u0000W\u0000R\u0000R\u0000O\u0000F\u0000K\u0000D\u0000L\u0000Q\u0000\u0003\u0000 \u0000*\u0000&\u0000&\u0000\u0003\u0000\u0017\u0000\u0011\u0000\u001b\u0000\u0011\u0000\u0017\u0000\u000f\u0000\u0003\u0000(\u0000L\u0000J\u0000H\u0000Q\u0000\u0003\u0000\u0016\u0000\u0011\u0000\u0015\u0000\u0011\u0000\u0017\u0000\u000f\u0000\u0003\u0000E\u0000R\u0000R\u0000V\u0000W\u0000\u0003\u0000\u0014\u0000\u0011\u0000\u0018\u0000\u001a\u0000",
+        "fixed: a segmentation fault occurred if certain VASP",
+        "output files were empty",
+        "fixed: in rare cases VASP does not write the Fermi level to vasprun.xml and then LOBSTER did not read it correctly",
+        "improved exception handling",
+        "improved file and console I/O",
+        "fixed: crashes due to missing f",
+        "orbital name",
+        "strings",
+        "improved speed of PW",
+        "system initialization, especially for largesystems",
+        "fixed: spilling showed NaN if not a single band is occupied",
+        "fixed: lobsterin files containing MS",
+        "type linebreaks caused crashes",
+        "fixed: the calculation of wavefunction characters included an erroneously twofold conjugation. This severe bug caused spilling values (of p and f orbitals) to be too high and given certain circumstances impairs the results of the projection. But in many cases the errors cancel out widely.",
+        "fixed: The Zr_sv POTCAR could not be read because it contains a typo",
+        "fixed: Combining two POTCARs, where one element symbol is part of the other in a certain order (e.g. O, then Co), were read improperly.",
+        "fixed: wrong value for IpCOHP of the second spin channel was printed to the ICOHPLIST.lobster file when using the orbitalwise keyword",
+        "added improved basis set (pbeVaspFit2015)",
+        "added functionality to print the employed basis functions",
+        "added support to read WAVECARs in big",
+        "Endian format (e.g. PowerPC)",
+        "many code",
+        "internal improvements 5 Changes in 1.1.0:",
+        "algorithmic changes yielding notable (and serial) performance improvements"
+      ]
+    },
+    {
+      "title": "Changes since 5.1.1:",
+      "changes": [
+        "new: added routine to calculate ab initio oxidation scores and valences as well as the energy",
+        "resolved density of valences",
+        "new: implemented embedded corresponding",
+        "orbitals formalism",
+        "new: real space density matrix printout",
+        "new: printout of k",
+        "fixed: bug that caused the integral of the multicenter ICOBI plots to disagree with the ICOBI values whenever an atom involved in the interaction had a translation outside the unit cell",
+        "fixed: spin polarized (I)COBI treating spins incorrectly",
+        "fixed: k",
+        "dependent matrices of coefficients, overlap, and Hamiltonian",
+        "fixed: moved charge and population printout before COHP"
+      ]
+    },
+    {
+      "title": "Changes since 5.1.0:",
+      "changes": [
+        "fixed: bug that caused analytical ICOBI calculation be off by a factor of 2",
+        "fixed: bug that caused a segmentation fault for orbitalwise ICOHP and ICOBI in the LCFO basis"
+      ]
+    },
+    {
+      "title": "Changes since 5.0.0:",
+      "changes": [
+        "new: Linear Combination of Fragment Orbitals (LCFO) method:",
+        "Canonical molecular orbitals as cube files",
+        "MO diagrams for fragment orbitals",
+        "DOS, COHP, COBI, Löwdin, fatband analyses for fragment orbitals",
+        "Molecular orbital formation energy (MOFE) as a new method to quantify energetic contributions of atomic orbitals to molecular orbitals",
+        "new: added function to write electron density of atomic orbitals",
+        "polarized calculations.",
+        "new: skipCar keyword",
+        "new: made analytical calculation of integrated COOP, COHP and COBI list files as default",
+        "fixed: output of writeBasisFunctions to be consistent with custom basis",
+        "fixed: added OpenMP parallelization to basis set rotation",
+        "fixed: added keyword useDecimalPlaces to CHARGE.lobster",
+        "compatibility with visualization programs that support the VASP file format",
+        "fixed: reduced memory consumption of potential reconstruction routine used in embedded localized molecular orbital feature",
+        "fixed: average COOP, COHP, and COBI in orbitalwise calculations are now consistently defined as atom wise averages"
+      ]
+    },
+    {
+      "title": "Changes since 4.1.0:",
+      "changes": [
+        "added output file POSCAR.lobster containing the atomistic structure in POSCAR file format",
+        "added support for Quantum ESPRESSOs hdf5 file format output (Linux only)",
+        "changed evaluation of ICOOP/ICOHP/ICOBI to fully analytic calculation, not relying on the chosen energy range",
+        "new: polarization obtained from Mulliken and Löwdin charges",
+        "new: flexible STO basis input to add arbitrary basis functions",
+        "new: generic electronic",
+        "structure input to support various electronicstructure codes (Linux only)",
+        "fixed: bug causing incorrect electronic",
+        "structure projection when starting from newer VASP POTCAR file formats"
+      ]
+    }
+  ]
+}

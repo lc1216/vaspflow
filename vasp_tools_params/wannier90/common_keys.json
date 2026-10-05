@@ -1,0 +1,1600 @@
+{
+  "tool": "wannier90",
+  "usage_scope": "wannier90 官方仓库里全部 .win 文件（examples + test-suite）",
+  "used": [
+    {
+      "name": "mp_grid",
+      "count": 167,
+      "groups": [
+        "System"
+      ],
+      "default": "No default",
+      "file_key": "mp_grid"
+    },
+    {
+      "name": "num_wann",
+      "count": 162,
+      "groups": [
+        "System"
+      ],
+      "default": "No default",
+      "file_key": "num_wann"
+    },
+    {
+      "name": "num_iter",
+      "count": 137,
+      "groups": [
+        "Wannierise"
+      ],
+      "default": "100",
+      "file_key": "num_iter"
+    },
+    {
+      "name": "num_bands",
+      "count": 131,
+      "groups": [
+        "System"
+      ],
+      "default": "num_bands",
+      "file_key": "num_bands"
+    },
+    {
+      "name": "dis_win_max",
+      "count": 108,
+      "groups": [
+        "Disentanglement"
+      ],
+      "default": "",
+      "file_key": "dis_win_max"
+    },
+    {
+      "name": "dis_froz_max",
+      "count": 102,
+      "groups": [
+        "Disentanglement"
+      ],
+      "default": "No default",
+      "file_key": "dis_froz_max"
+    },
+    {
+      "name": "dis_num_iter",
+      "count": 100,
+      "groups": [
+        "Disentanglement"
+      ],
+      "default": "200",
+      "file_key": "dis_num_iter"
+    },
+    {
+      "name": "use_ws_distance",
+      "count": 79,
+      "groups": [
+        "Post-Processing"
+      ],
+      "default": "true",
+      "file_key": "use_ws_distance"
+    },
+    {
+      "name": "search_shells",
+      "count": 72,
+      "groups": [
+        "System"
+      ],
+      "default": "36",
+      "file_key": "search_shells"
+    },
+    {
+      "name": "dis_mix_ratio",
+      "count": 64,
+      "groups": [
+        "Disentanglement"
+      ],
+      "default": "0",
+      "file_key": "dis_mix_ratio"
+    },
+    {
+      "name": "spinors",
+      "count": 55,
+      "groups": [
+        "System"
+      ],
+      "default": "false",
+      "file_key": "spinors"
+    },
+    {
+      "name": "bands_plot",
+      "count": 54,
+      "groups": [
+        "Post-Processing"
+      ],
+      "default": "false",
+      "file_key": "bands_plot"
+    },
+    {
+      "name": "dis_win_min",
+      "count": 53,
+      "groups": [
+        "Disentanglement"
+      ],
+      "default": "",
+      "file_key": "dis_win_min"
+    },
+    {
+      "name": "num_print_cycles",
+      "count": 49,
+      "groups": [
+        "Wannierise"
+      ],
+      "default": "",
+      "file_key": "num_print_cycles"
+    },
+    {
+      "name": "conv_window",
+      "count": 45,
+      "groups": [
+        "Wannierise"
+      ],
+      "default": "-1",
+      "file_key": "conv_window"
+    },
+    {
+      "name": "fermi_energy",
+      "count": 45,
+      "groups": [
+        "Post-Processing"
+      ],
+      "default": "0",
+      "file_key": "fermi_energy"
+    },
+    {
+      "name": "conv_tol",
+      "count": 42,
+      "groups": [
+        "Wannierise"
+      ],
+      "default": "1",
+      "file_key": "conv_tol"
+    },
+    {
+      "name": "berry_task",
+      "count": 41,
+      "groups": [
+        "berry"
+      ],
+      "default": "No default",
+      "file_key": "berry_task"
+    },
+    {
+      "name": "dis_froz_min",
+      "count": 41,
+      "groups": [
+        "Disentanglement"
+      ],
+      "default": "",
+      "file_key": "dis_froz_min"
+    },
+    {
+      "name": "berry_kmesh",
+      "count": 38,
+      "groups": [
+        "berry"
+      ],
+      "default": "",
+      "file_key": "berry_kmesh"
+    },
+    {
+      "name": "berry",
+      "count": 33,
+      "groups": [
+        "berry"
+      ],
+      "default": "false",
+      "file_key": "berry"
+    },
+    {
+      "name": "dis_conv_tol",
+      "count": 33,
+      "groups": [
+        "Disentanglement"
+      ],
+      "default": "1",
+      "file_key": "dis_conv_tol"
+    },
+    {
+      "name": "exclude_bands",
+      "count": 33,
+      "groups": [
+        "Job Control"
+      ],
+      "default": "",
+      "file_key": "exclude_bands"
+    },
+    {
+      "name": "guiding_centres",
+      "count": 31,
+      "groups": [
+        "Wannierise"
+      ],
+      "default": "false",
+      "file_key": "guiding_centres"
+    },
+    {
+      "name": "bands_num_points",
+      "count": 30,
+      "groups": [
+        "Post-Processing"
+      ],
+      "default": "",
+      "file_key": "bands_num_points"
+    },
+    {
+      "name": "iprint",
+      "count": 23,
+      "groups": [
+        "Job Control"
+      ],
+      "default": "1",
+      "file_key": "iprint"
+    },
+    {
+      "name": "uHu_formatted",
+      "count": 22,
+      "groups": [
+        "Global variables"
+      ],
+      "default": "",
+      "file_key": "uHu_formatted"
+    },
+    {
+      "name": "kpath_num_points",
+      "count": 19,
+      "groups": [
+        "kpath"
+      ],
+      "default": "100",
+      "file_key": "kpath_num_points"
+    },
+    {
+      "name": "kpath_task",
+      "count": 19,
+      "groups": [
+        "kpath"
+      ],
+      "default": "bands",
+      "file_key": "kpath_task"
+    },
+    {
+      "name": "kubo_freq_max",
+      "count": 16,
+      "groups": [
+        "berry"
+      ],
+      "default": "dis_froz_max",
+      "file_key": "kubo_freq_max"
+    },
+    {
+      "name": "kubo_freq_step",
+      "count": 16,
+      "groups": [
+        "berry"
+      ],
+      "default": "0",
+      "file_key": "kubo_freq_step"
+    },
+    {
+      "name": "wannier_plot",
+      "count": 16,
+      "groups": [
+        "Post-Processing"
+      ],
+      "default": "",
+      "file_key": "wannier_plot"
+    },
+    {
+      "name": "fermi_energy_max",
+      "count": 15,
+      "groups": [
+        "Post-Processing"
+      ],
+      "default": "fermi_energy_min + 1",
+      "file_key": "fermi_energy_max"
+    },
+    {
+      "name": "fermi_energy_min",
+      "count": 15,
+      "groups": [
+        "Post-Processing"
+      ],
+      "default": "No default",
+      "file_key": "fermi_energy_min"
+    },
+    {
+      "name": "fermi_energy_step",
+      "count": 15,
+      "groups": [
+        "Post-Processing"
+      ],
+      "default": "0",
+      "file_key": "fermi_energy_step"
+    },
+    {
+      "name": "kubo_adpt_smr",
+      "count": 15,
+      "groups": [
+        "berry"
+      ],
+      "default": "",
+      "file_key": "kubo_adpt_smr"
+    },
+    {
+      "name": "shc_alpha",
+      "count": 15,
+      "groups": [
+        "berry"
+      ],
+      "default": "1",
+      "file_key": "shc_alpha"
+    },
+    {
+      "name": "shc_beta",
+      "count": 15,
+      "groups": [
+        "berry"
+      ],
+      "default": "2",
+      "file_key": "shc_beta"
+    },
+    {
+      "name": "shc_freq_scan",
+      "count": 15,
+      "groups": [
+        "berry"
+      ],
+      "default": "false",
+      "file_key": "shc_freq_scan"
+    },
+    {
+      "name": "shc_gamma",
+      "count": 15,
+      "groups": [
+        "berry"
+      ],
+      "default": "3",
+      "file_key": "shc_gamma"
+    },
+    {
+      "name": "shc_method",
+      "count": 15,
+      "groups": [
+        "berry"
+      ],
+      "default": "",
+      "file_key": "shc_method"
+    },
+    {
+      "name": "wannier_plot_supercell",
+      "count": 15,
+      "groups": [
+        "Post-Processing"
+      ],
+      "default": "2",
+      "file_key": "wannier_plot_supercell"
+    },
+    {
+      "name": "length_unit",
+      "count": 14,
+      "groups": [
+        "Job Control"
+      ],
+      "default": "",
+      "file_key": "length_unit"
+    },
+    {
+      "name": "spn_formatted",
+      "count": 14,
+      "groups": [
+        "Global variables"
+      ],
+      "default": "false",
+      "file_key": "spn_formatted"
+    },
+    {
+      "name": "write_hr",
+      "count": 14,
+      "groups": [
+        "Post-Processing"
+      ],
+      "default": "false",
+      "file_key": "write_hr"
+    },
+    {
+      "name": "kslice_2dkmesh",
+      "count": 13,
+      "groups": [
+        "kslice"
+      ],
+      "default": "",
+      "file_key": "kslice_2dkmesh"
+    },
+    {
+      "name": "kslice_b1",
+      "count": 13,
+      "groups": [
+        "kslice"
+      ],
+      "default": "$(1",
+      "file_key": "kslice_b1"
+    },
+    {
+      "name": "kslice_b2",
+      "count": 13,
+      "groups": [
+        "kslice"
+      ],
+      "default": "$(0",
+      "file_key": "kslice_b2"
+    },
+    {
+      "name": "kslice_corner",
+      "count": 13,
+      "groups": [
+        "kslice"
+      ],
+      "default": "$(0",
+      "file_key": "kslice_corner"
+    },
+    {
+      "name": "kslice_task",
+      "count": 13,
+      "groups": [
+        "kslice"
+      ],
+      "default": "fermi_lines",
+      "file_key": "kslice_task"
+    },
+    {
+      "name": "kubo_freq_min",
+      "count": 13,
+      "groups": [
+        "berry"
+      ],
+      "default": "",
+      "file_key": "kubo_freq_min"
+    },
+    {
+      "name": "gamma_only",
+      "count": 12,
+      "groups": [
+        "System"
+      ],
+      "default": "false",
+      "file_key": "gamma_only"
+    },
+    {
+      "name": "kmesh",
+      "count": 12,
+      "groups": [
+        "Global variables"
+      ],
+      "default": "",
+      "file_key": "kmesh"
+    },
+    {
+      "name": "bands_plot_format",
+      "count": 11,
+      "groups": [
+        "Post-Processing"
+      ],
+      "default": "",
+      "file_key": "bands_plot_format"
+    },
+    {
+      "name": "num_dump_cycles",
+      "count": 11,
+      "groups": [
+        "Wannierise"
+      ],
+      "default": "",
+      "file_key": "num_dump_cycles"
+    },
+    {
+      "name": "dis_conv_window",
+      "count": 10,
+      "groups": [
+        "Disentanglement"
+      ],
+      "default": "",
+      "file_key": "dis_conv_window"
+    },
+    {
+      "name": "site_symmetry",
+      "count": 10,
+      "groups": [
+        "Wannierise"
+      ],
+      "default": "false",
+      "file_key": "site_symmetry"
+    },
+    {
+      "name": "symmetrize_eps",
+      "count": 10,
+      "groups": [
+        "Wannierise"
+      ],
+      "default": "1",
+      "file_key": "symmetrize_eps"
+    },
+    {
+      "name": "auto_projections",
+      "count": 9,
+      "groups": [
+        "Job Control"
+      ],
+      "default": "",
+      "file_key": "auto_projections"
+    },
+    {
+      "name": "higher_order_n",
+      "count": 9,
+      "groups": [
+        "System"
+      ],
+      "default": "",
+      "file_key": "higher_order_n"
+    },
+    {
+      "name": "berry_curv_unit",
+      "count": 8,
+      "groups": [
+        "Global variables"
+      ],
+      "default": "ang2",
+      "file_key": "berry_curv_unit"
+    },
+    {
+      "name": "gyrotropic",
+      "count": 8,
+      "groups": [
+        "Gyrotropic"
+      ],
+      "default": "false",
+      "file_key": "gyrotropic"
+    },
+    {
+      "name": "gyrotropic_box_b1",
+      "count": 8,
+      "groups": [
+        "Gyrotropic"
+      ],
+      "default": "value is 1",
+      "file_key": "gyrotropic_box_b1"
+    },
+    {
+      "name": "gyrotropic_box_b2",
+      "count": 8,
+      "groups": [
+        "Gyrotropic"
+      ],
+      "default": "value is 0",
+      "file_key": "gyrotropic_box_b2"
+    },
+    {
+      "name": "gyrotropic_box_b3",
+      "count": 8,
+      "groups": [
+        "Gyrotropic"
+      ],
+      "default": "value is 0",
+      "file_key": "gyrotropic_box_b3"
+    },
+    {
+      "name": "gyrotropic_box_center",
+      "count": 8,
+      "groups": [
+        "Gyrotropic"
+      ],
+      "default": "value is 0",
+      "file_key": "gyrotropic_box_center"
+    },
+    {
+      "name": "gyrotropic_degen_thresh",
+      "count": 8,
+      "groups": [
+        "Gyrotropic"
+      ],
+      "default": "",
+      "file_key": "gyrotropic_degen_thresh"
+    },
+    {
+      "name": "gyrotropic_freq_max",
+      "count": 8,
+      "groups": [
+        "Gyrotropic"
+      ],
+      "default": "dis_froz_max",
+      "file_key": "gyrotropic_freq_max"
+    },
+    {
+      "name": "gyrotropic_freq_min",
+      "count": 8,
+      "groups": [
+        "Gyrotropic"
+      ],
+      "default": "",
+      "file_key": "gyrotropic_freq_min"
+    },
+    {
+      "name": "gyrotropic_freq_step",
+      "count": 8,
+      "groups": [
+        "Gyrotropic"
+      ],
+      "default": "0",
+      "file_key": "gyrotropic_freq_step"
+    },
+    {
+      "name": "gyrotropic_kmesh",
+      "count": 8,
+      "groups": [
+        "Gyrotropic"
+      ],
+      "default": "",
+      "file_key": "gyrotropic_kmesh"
+    },
+    {
+      "name": "gyrotropic_smr_fixed_en_width",
+      "count": 8,
+      "groups": [
+        "Gyrotropic"
+      ],
+      "default": "",
+      "file_key": "gyrotropic_smr_fixed_en_width"
+    },
+    {
+      "name": "gyrotropic_smr_max_arg",
+      "count": 8,
+      "groups": [
+        "Gyrotropic"
+      ],
+      "default": "",
+      "file_key": "gyrotropic_smr_max_arg"
+    },
+    {
+      "name": "gyrotropic_task",
+      "count": 8,
+      "groups": [
+        "Gyrotropic"
+      ],
+      "default": "No default",
+      "file_key": "gyrotropic_task"
+    },
+    {
+      "name": "kpath",
+      "count": 8,
+      "groups": [
+        "kpath"
+      ],
+      "default": "false",
+      "file_key": "kpath"
+    },
+    {
+      "name": "kpath_bands_colour",
+      "count": 8,
+      "groups": [
+        "kpath"
+      ],
+      "default": "none",
+      "file_key": "kpath_bands_colour"
+    },
+    {
+      "name": "sc_eta",
+      "count": 8,
+      "groups": [
+        "berry"
+      ],
+      "default": "0",
+      "file_key": "sc_eta"
+    },
+    {
+      "name": "translate_home_cell",
+      "count": 8,
+      "groups": [
+        "Job Control"
+      ],
+      "default": "false",
+      "file_key": "translate_home_cell"
+    },
+    {
+      "name": "kubo_smr_fixed_en_width",
+      "count": 7,
+      "groups": [
+        "berry"
+      ],
+      "default": "",
+      "file_key": "kubo_smr_fixed_en_width"
+    },
+    {
+      "name": "sc_phase_conv",
+      "count": 7,
+      "groups": [
+        "berry"
+      ],
+      "default": "1",
+      "file_key": "sc_phase_conv"
+    },
+    {
+      "name": "transl_inv_full",
+      "count": 6,
+      "groups": [
+        "Global variables"
+      ],
+      "default": "false",
+      "file_key": "transl_inv_full"
+    },
+    {
+      "name": "dis_spheres_first_wann",
+      "count": 5,
+      "groups": [
+        "Disentanglement"
+      ],
+      "default": "",
+      "file_key": "dis_spheres_first_wann"
+    },
+    {
+      "name": "dis_spheres_num",
+      "count": 5,
+      "groups": [
+        "Disentanglement"
+      ],
+      "default": "",
+      "file_key": "dis_spheres_num"
+    },
+    {
+      "name": "dist_cutoff",
+      "count": 5,
+      "groups": [
+        "Post-Processing"
+      ],
+      "default": "1000",
+      "file_key": "dist_cutoff"
+    },
+    {
+      "name": "dist_cutoff_mode",
+      "count": 5,
+      "groups": [
+        "Post-Processing"
+      ],
+      "default": "",
+      "file_key": "dist_cutoff_mode"
+    },
+    {
+      "name": "dos",
+      "count": 5,
+      "groups": [
+        "DOS"
+      ],
+      "default": "false",
+      "file_key": "dos"
+    },
+    {
+      "name": "dos_energy_max",
+      "count": 5,
+      "groups": [
+        "DOS"
+      ],
+      "default": "the upper",
+      "file_key": "dos_energy_max"
+    },
+    {
+      "name": "dos_energy_min",
+      "count": 5,
+      "groups": [
+        "DOS"
+      ],
+      "default": "the minimum value of the energy eigenvalues stored",
+      "file_key": "dos_energy_min"
+    },
+    {
+      "name": "dos_energy_step",
+      "count": 5,
+      "groups": [
+        "DOS"
+      ],
+      "default": "0",
+      "file_key": "dos_energy_step"
+    },
+    {
+      "name": "num_valence_bands",
+      "count": 5,
+      "groups": [
+        "Global variables"
+      ],
+      "default": "No default",
+      "file_key": "num_valence_bands"
+    },
+    {
+      "name": "one_dim_axis",
+      "count": 5,
+      "groups": [
+        "Post-Processing"
+      ],
+      "default": "No default",
+      "file_key": "one_dim_axis"
+    },
+    {
+      "name": "restart",
+      "count": 5,
+      "groups": [
+        "Job Control"
+      ],
+      "default": "",
+      "file_key": "restart"
+    },
+    {
+      "name": "tran_energy_step",
+      "count": 5,
+      "groups": [
+        "Post-Processing"
+      ],
+      "default": "0",
+      "file_key": "tran_energy_step"
+    },
+    {
+      "name": "tran_win_max",
+      "count": 5,
+      "groups": [
+        "Post-Processing"
+      ],
+      "default": "3",
+      "file_key": "tran_win_max"
+    },
+    {
+      "name": "tran_win_min",
+      "count": 5,
+      "groups": [
+        "Post-Processing"
+      ],
+      "default": "-3",
+      "file_key": "tran_win_min"
+    },
+    {
+      "name": "translation_centre_frac",
+      "count": 5,
+      "groups": [
+        "Post-Processing"
+      ],
+      "default": "(0",
+      "file_key": "translation_centre_frac"
+    },
+    {
+      "name": "transport",
+      "count": 5,
+      "groups": [
+        "Post-Processing"
+      ],
+      "default": "",
+      "file_key": "transport"
+    },
+    {
+      "name": "transport_mode",
+      "count": 5,
+      "groups": [
+        "Post-Processing"
+      ],
+      "default": "",
+      "file_key": "transport_mode"
+    },
+    {
+      "name": "use_bloch_phases",
+      "count": 5,
+      "groups": [
+        "Wannierise"
+      ],
+      "default": "false",
+      "file_key": "use_bloch_phases"
+    },
+    {
+      "name": "wvfn_formatted",
+      "count": 5,
+      "groups": [
+        "Job Control"
+      ],
+      "default": "",
+      "file_key": "wvfn_formatted"
+    },
+    {
+      "name": "dis_froz_proj",
+      "count": 4,
+      "groups": [
+        "Disentanglement"
+      ],
+      "default": "",
+      "file_key": "dis_froz_proj"
+    },
+    {
+      "name": "geninterp",
+      "count": 4,
+      "groups": [
+        "Generic Band Interpolation"
+      ],
+      "default": "false",
+      "file_key": "geninterp"
+    },
+    {
+      "name": "geninterp_alsofirstder",
+      "count": 4,
+      "groups": [
+        "Generic Band Interpolation"
+      ],
+      "default": "false",
+      "file_key": "geninterp_alsofirstder"
+    },
+    {
+      "name": "use_ss_functional",
+      "count": 4,
+      "groups": [
+        "Wannierise"
+      ],
+      "default": "false",
+      "file_key": "use_ss_functional"
+    },
+    {
+      "name": "wannier_plot_list",
+      "count": 4,
+      "groups": [
+        "Post-Processing"
+      ],
+      "default": "",
+      "file_key": "wannier_plot_list"
+    },
+    {
+      "name": "boltz_calc_also_dos",
+      "count": 3,
+      "groups": [
+        "BoltzWann"
+      ],
+      "default": "false",
+      "file_key": "boltz_calc_also_dos"
+    },
+    {
+      "name": "boltz_dos_adpt_smr",
+      "count": 3,
+      "groups": [
+        "BoltzWann"
+      ],
+      "default": "",
+      "file_key": "boltz_dos_adpt_smr"
+    },
+    {
+      "name": "boltz_dos_energy_step",
+      "count": 3,
+      "groups": [
+        "BoltzWann"
+      ],
+      "default": "0",
+      "file_key": "boltz_dos_energy_step"
+    },
+    {
+      "name": "boltz_dos_smr_fixed_en_width",
+      "count": 3,
+      "groups": [
+        "BoltzWann"
+      ],
+      "default": "",
+      "file_key": "boltz_dos_smr_fixed_en_width"
+    },
+    {
+      "name": "boltz_mu_max",
+      "count": 3,
+      "groups": [
+        "BoltzWann"
+      ],
+      "default": "No default",
+      "file_key": "boltz_mu_max"
+    },
+    {
+      "name": "boltz_mu_min",
+      "count": 3,
+      "groups": [
+        "BoltzWann"
+      ],
+      "default": "No default",
+      "file_key": "boltz_mu_min"
+    },
+    {
+      "name": "boltz_mu_step",
+      "count": 3,
+      "groups": [
+        "BoltzWann"
+      ],
+      "default": "No default",
+      "file_key": "boltz_mu_step"
+    },
+    {
+      "name": "boltz_relax_time",
+      "count": 3,
+      "groups": [
+        "BoltzWann"
+      ],
+      "default": "10 fs",
+      "file_key": "boltz_relax_time"
+    },
+    {
+      "name": "boltz_temp_max",
+      "count": 3,
+      "groups": [
+        "BoltzWann"
+      ],
+      "default": "No default",
+      "file_key": "boltz_temp_max"
+    },
+    {
+      "name": "boltz_temp_min",
+      "count": 3,
+      "groups": [
+        "BoltzWann"
+      ],
+      "default": "No default",
+      "file_key": "boltz_temp_min"
+    },
+    {
+      "name": "boltz_temp_step",
+      "count": 3,
+      "groups": [
+        "BoltzWann"
+      ],
+      "default": "No default",
+      "file_key": "boltz_temp_step"
+    },
+    {
+      "name": "boltzwann",
+      "count": 3,
+      "groups": [
+        "BoltzWann"
+      ],
+      "default": "false",
+      "file_key": "boltzwann"
+    },
+    {
+      "name": "dis_proj_max",
+      "count": 3,
+      "groups": [
+        "Disentanglement"
+      ],
+      "default": "No default",
+      "file_key": "dis_proj_max"
+    },
+    {
+      "name": "dis_proj_min",
+      "count": 3,
+      "groups": [
+        "Disentanglement"
+      ],
+      "default": "No default",
+      "file_key": "dis_proj_min"
+    },
+    {
+      "name": "kslice",
+      "count": 3,
+      "groups": [
+        "kslice"
+      ],
+      "default": "false",
+      "file_key": "kslice"
+    },
+    {
+      "name": "postproc_setup",
+      "count": 3,
+      "groups": [
+        "Job Control"
+      ],
+      "default": "false",
+      "file_key": "postproc_setup"
+    },
+    {
+      "name": "scissors_shift",
+      "count": 3,
+      "groups": [
+        "Global variables"
+      ],
+      "default": "0 eV (i",
+      "file_key": "scissors_shift"
+    },
+    {
+      "name": "smr_type",
+      "count": 3,
+      "groups": [
+        "Global variables"
+      ],
+      "default": "gauss",
+      "file_key": "smr_type"
+    },
+    {
+      "name": "tran_read_ht",
+      "count": 3,
+      "groups": [
+        "Post-Processing"
+      ],
+      "default": "false",
+      "file_key": "tran_read_ht"
+    },
+    {
+      "name": "transl_inv",
+      "count": 3,
+      "groups": [
+        "Global variables"
+      ],
+      "default": "false",
+      "file_key": "transl_inv"
+    },
+    {
+      "name": "write_ndegen_applied",
+      "count": 3,
+      "groups": [
+        "Post-Processing"
+      ],
+      "default": "false",
+      "file_key": "write_ndegen_applied"
+    },
+    {
+      "name": "write_rmn",
+      "count": 3,
+      "groups": [
+        "Post-Processing"
+      ],
+      "default": "false",
+      "file_key": "write_rmn"
+    },
+    {
+      "name": "write_xyz",
+      "count": 3,
+      "groups": [
+        "Job Control"
+      ],
+      "default": "false",
+      "file_key": "write_xyz"
+    },
+    {
+      "name": "kdotp_bands",
+      "count": 2,
+      "groups": [
+        "berry"
+      ],
+      "default": "No default",
+      "file_key": "kdotp_bands"
+    },
+    {
+      "name": "kdotp_kpoint",
+      "count": 2,
+      "groups": [
+        "berry"
+      ],
+      "default": "0",
+      "file_key": "kdotp_kpoint"
+    },
+    {
+      "name": "kdotp_num_bands",
+      "count": 2,
+      "groups": [
+        "berry"
+      ],
+      "default": "No default",
+      "file_key": "kdotp_num_bands"
+    },
+    {
+      "name": "kubo_eigval_max",
+      "count": 2,
+      "groups": [
+        "berry"
+      ],
+      "default": "the upper",
+      "file_key": "kubo_eigval_max"
+    },
+    {
+      "name": "num_elec_per_state",
+      "count": 2,
+      "groups": [
+        "Global variables"
+      ],
+      "default": "1 if",
+      "file_key": "num_elec_per_state"
+    },
+    {
+      "name": "optimisation",
+      "count": 2,
+      "groups": [
+        "Job Control"
+      ],
+      "default": "3",
+      "file_key": "optimisation"
+    },
+    {
+      "name": "precond",
+      "count": 2,
+      "groups": [
+        "Wannierise"
+      ],
+      "default": "false",
+      "file_key": "precond"
+    },
+    {
+      "name": "sc_use_eta_corr",
+      "count": 2,
+      "groups": [
+        "Global variables"
+      ],
+      "default": "true",
+      "file_key": "sc_use_eta_corr"
+    },
+    {
+      "name": "slwf_num",
+      "count": 2,
+      "groups": [
+        "Wannierise"
+      ],
+      "default": "",
+      "file_key": "slwf_num"
+    },
+    {
+      "name": "spin_moment",
+      "count": 2,
+      "groups": [
+        "Global variables"
+      ],
+      "default": "false",
+      "file_key": "spin_moment"
+    },
+    {
+      "name": "tetrahedron_cutoff",
+      "count": 2,
+      "groups": [
+        "berry"
+      ],
+      "default": "$10^{-4}$",
+      "file_key": "tetrahedron_cutoff"
+    },
+    {
+      "name": "tetrahedron_method",
+      "count": 2,
+      "groups": [
+        "berry"
+      ],
+      "default": "false",
+      "file_key": "tetrahedron_method"
+    },
+    {
+      "name": "tran_num_bb",
+      "count": 2,
+      "groups": [
+        "Post-Processing"
+      ],
+      "default": "0",
+      "file_key": "tran_num_bb"
+    },
+    {
+      "name": "tran_num_cell_ll",
+      "count": 2,
+      "groups": [
+        "Post-Processing"
+      ],
+      "default": "0",
+      "file_key": "tran_num_cell_ll"
+    },
+    {
+      "name": "tran_num_ll",
+      "count": 2,
+      "groups": [
+        "Post-Processing"
+      ],
+      "default": "0",
+      "file_key": "tran_num_ll"
+    },
+    {
+      "name": "write_proj",
+      "count": 2,
+      "groups": [
+        "Wannierise"
+      ],
+      "default": "",
+      "file_key": "write_proj"
+    },
+    {
+      "name": "write_u_matrices",
+      "count": 2,
+      "groups": [
+        "Post-Processing"
+      ],
+      "default": "false",
+      "file_key": "write_u_matrices"
+    },
+    {
+      "name": "write_vdw_data",
+      "count": 2,
+      "groups": [
+        "Job Control"
+      ],
+      "default": "false",
+      "file_key": "write_vdw_data"
+    },
+    {
+      "name": "bands_plot_dim",
+      "count": 1,
+      "groups": [
+        "Post-Processing"
+      ],
+      "default": "",
+      "file_key": "bands_plot_dim"
+    },
+    {
+      "name": "bands_plot_mode",
+      "count": 1,
+      "groups": [
+        "Post-Processing"
+      ],
+      "default": "",
+      "file_key": "bands_plot_mode"
+    },
+    {
+      "name": "berry_curv_adpt_kmesh",
+      "count": 1,
+      "groups": [
+        "berry"
+      ],
+      "default": "1",
+      "file_key": "berry_curv_adpt_kmesh"
+    },
+    {
+      "name": "berry_curv_adpt_kmesh_thresh",
+      "count": 1,
+      "groups": [
+        "berry"
+      ],
+      "default": "100",
+      "file_key": "berry_curv_adpt_kmesh_thresh"
+    },
+    {
+      "name": "dis_proj_auto",
+      "count": 1,
+      "groups": [
+        "Disentanglement"
+      ],
+      "default": "",
+      "file_key": "dis_proj_auto"
+    },
+    {
+      "name": "dos_adpt_smr",
+      "count": 1,
+      "groups": [
+        "DOS"
+      ],
+      "default": "",
+      "file_key": "dos_adpt_smr"
+    },
+    {
+      "name": "dos_smr_fixed_en_width",
+      "count": 1,
+      "groups": [
+        "DOS"
+      ],
+      "default": "",
+      "file_key": "dos_smr_fixed_en_width"
+    },
+    {
+      "name": "higher_order_nearest_shells",
+      "count": 1,
+      "groups": [
+        "System"
+      ],
+      "default": "",
+      "file_key": "higher_order_nearest_shells"
+    },
+    {
+      "name": "kmesh_shell_from_file",
+      "count": 1,
+      "groups": [
+        "System"
+      ],
+      "default": "",
+      "file_key": "kmesh_shell_from_file"
+    },
+    {
+      "name": "kubo_adpt_smr_fac",
+      "count": 1,
+      "groups": [
+        "berry"
+      ],
+      "default": "",
+      "file_key": "kubo_adpt_smr_fac"
+    },
+    {
+      "name": "kubo_adpt_smr_max",
+      "count": 1,
+      "groups": [
+        "berry"
+      ],
+      "default": "",
+      "file_key": "kubo_adpt_smr_max"
+    },
+    {
+      "name": "num_cg_steps",
+      "count": 1,
+      "groups": [
+        "Wannierise"
+      ],
+      "default": "5",
+      "file_key": "num_cg_steps"
+    },
+    {
+      "name": "num_guide_cycles",
+      "count": 1,
+      "groups": [
+        "Wannierise"
+      ],
+      "default": "1",
+      "file_key": "num_guide_cycles"
+    },
+    {
+      "name": "select_projections",
+      "count": 1,
+      "groups": [
+        "Job Control"
+      ],
+      "default": "",
+      "file_key": "select_projections"
+    },
+    {
+      "name": "slwf_constrain",
+      "count": 1,
+      "groups": [
+        "Wannierise"
+      ],
+      "default": "",
+      "file_key": "slwf_constrain"
+    },
+    {
+      "name": "slwf_lambda",
+      "count": 1,
+      "groups": [
+        "Wannierise"
+      ],
+      "default": "",
+      "file_key": "slwf_lambda"
+    },
+    {
+      "name": "spin_decomp",
+      "count": 1,
+      "groups": [
+        "Global variables"
+      ],
+      "default": "false",
+      "file_key": "spin_decomp"
+    },
+    {
+      "name": "tetrahedron_avoid_degeneracy",
+      "count": 1,
+      "groups": [
+        "berry"
+      ],
+      "default": "$3\\times10^{-4}$",
+      "file_key": "tetrahedron_avoid_degeneracy"
+    },
+    {
+      "name": "wannier_plot_format",
+      "count": 1,
+      "groups": [
+        "Post-Processing"
+      ],
+      "default": "",
+      "file_key": "wannier_plot_format"
+    },
+    {
+      "name": "wannier_plot_mode",
+      "count": 1,
+      "groups": [
+        "Post-Processing"
+      ],
+      "default": "",
+      "file_key": "wannier_plot_mode"
+    },
+    {
+      "name": "wannier_plot_radius",
+      "count": 1,
+      "groups": [
+        "Post-Processing"
+      ],
+      "default": "3",
+      "file_key": "wannier_plot_radius"
+    },
+    {
+      "name": "write_bvec",
+      "count": 1,
+      "groups": [
+        "Post-Processing"
+      ],
+      "default": "false",
+      "file_key": "write_bvec"
+    }
+  ],
+  "unused": [
+    "adpt_smr",
+    "adpt_smr_fac",
+    "adpt_smr_max",
+    "bands_plot_project",
+    "berry_kmesh_spacing",
+    "boltz_2d_dir",
+    "boltz_bandshift",
+    "boltz_bandshift_energyshift",
+    "boltz_bandshift_firstband",
+    "boltz_dos_adpt_smr_fac",
+    "boltz_dos_adpt_smr_max",
+    "boltz_dos_energy_max",
+    "boltz_dos_energy_min",
+    "boltz_dos_smr_type",
+    "boltz_kmesh",
+    "boltz_kmesh_spacing",
+    "boltz_tdf_energy_step",
+    "boltz_tdf_smr_fixed_en_width",
+    "boltz_tdf_smr_type",
+    "conv_noise_amp",
+    "conv_noise_num",
+    "degen_thr",
+    "dis_proj_auto_num_classes",
+    "dist_cutoff_hc",
+    "dos_adpt_smr_fac",
+    "dos_adpt_smr_max",
+    "dos_kmesh",
+    "dos_kmesh_spacing",
+    "dos_project",
+    "dos_smr_type",
+    "dos_task",
+    "effective_model",
+    "fermi_surface_num_points",
+    "fermi_surface_plot",
+    "fermi_surface_plot_format",
+    "fixed_step",
+    "geninterp_single_file",
+    "gyrotropic_eigval_max",
+    "gyrotropic_kmesh_spacing",
+    "gyrotropic_smr_type",
+    "hr_cutoff",
+    "kmesh_spacing",
+    "kmesh_tol",
+    "kslice_fermi_lines_colour",
+    "kubo_smr_type",
+    "nnkpts",
+    "num_no_guide_iter",
+    "sc_w_thr",
+    "shc_bandshift",
+    "shc_bandshift_energyshift",
+    "shc_bandshift_firstband",
+    "shell_list",
+    "skip_B1_tests",
+    "smr_fixed_en_width",
+    "smr_max_arg",
+    "spin",
+    "spin_axis_azimuth",
+    "spin_axis_polar",
+    "spin_kmesh",
+    "spin_kmesh_spacing",
+    "timing_level",
+    "tran_easy_fix",
+    "tran_group_threshold",
+    "tran_num_bandc",
+    "tran_num_cc",
+    "tran_num_cell_rr",
+    "tran_num_cr",
+    "tran_num_lc",
+    "tran_num_rr",
+    "tran_use_same_lead",
+    "tran_write_ht",
+    "trial_step",
+    "use_degen_pert",
+    "wanint_kpoint_file",
+    "wannier_plot_scale",
+    "wannier_plot_spinor_mode",
+    "wannier_plot_spinor_phase",
+    "write_r2mn",
+    "write_tb",
+    "ws_distance_tol"
+  ]
+}

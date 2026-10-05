@@ -1,0 +1,147 @@
+{
+  "tool": "lobster",
+  "usage_scope": "用户手册 §2.2 示例 lobsterin + FAQ 里的输入片段；另统计手册正文/FAQ 的提及次数",
+  "used": [
+    {
+      "name": "cohpBetween",
+      "section": "Standard commands",
+      "used_in_examples": 2,
+      "mentions": 2,
+      "default": "",
+      "file_key": "cohpbetween"
+    },
+    {
+      "name": "cohpGenerator",
+      "section": "Standard commands",
+      "used_in_examples": 2,
+      "mentions": 2,
+      "default": "",
+      "file_key": "cohpgenerator"
+    },
+    {
+      "name": "molecule",
+      "section": "Standard commands",
+      "used_in_examples": 1,
+      "mentions": 4,
+      "default": "",
+      "file_key": "molecule"
+    },
+    {
+      "name": "basisFunctions",
+      "section": "Standard commands",
+      "used_in_examples": 1,
+      "mentions": 2,
+      "default": "",
+      "file_key": "basisfunctions"
+    },
+    {
+      "name": "cell",
+      "section": "Standard commands",
+      "used_in_examples": 1,
+      "mentions": 1,
+      "default": "",
+      "file_key": "cell"
+    },
+    {
+      "name": "COHPStartEnergy",
+      "section": "Standard commands",
+      "used_in_examples": 1,
+      "mentions": 1,
+      "default": "",
+      "file_key": "cohpstartenergy"
+    },
+    {
+      "name": "COHPEndEnergy",
+      "section": "Standard commands",
+      "used_in_examples": 1,
+      "mentions": 0,
+      "default": "",
+      "file_key": "cohpendenergy"
+    },
+    {
+      "name": "includeOrbitals",
+      "section": "Standard commands",
+      "used_in_examples": 1,
+      "mentions": 0,
+      "default": "",
+      "file_key": "includeorbitals"
+    }
+  ],
+  "mentioned_only": [
+    {
+      "name": "orbitalWise",
+      "section": "Standard commands",
+      "mentions": 3
+    },
+    {
+      "name": "pbeVaspFit2015",
+      "section": "Standard commands",
+      "mentions": 2
+    },
+    {
+      "name": "gaussianSmearingWidth",
+      "section": "Standard commands",
+      "mentions": 1
+    },
+    {
+      "name": "loadProjectionFromFile",
+      "section": "For experts only",
+      "mentions": 1
+    },
+    {
+      "name": "printLmosOnAtoms",
+      "section": "Standard commands",
+      "mentions": 1
+    }
+  ],
+  "unused": [
+    "autoRotate",
+    "basisRotation",
+    "basisSet",
+    "cobiBetween",
+    "COHPSteps",
+    "doNotIgnoreExcessiveBands",
+    "doNotOrthogonalizeBasis",
+    "doNotUseAbsoluteSpilling",
+    "forceEnergyRange",
+    "forceV1HMatrix",
+    "gridDensityForPrinting",
+    "kpoint",
+    "kSpaceCOHP",
+    "noFFTForVisualization",
+    "noMemoryMappedFiles",
+    "onlyReadVasprunxml",
+    "printLCAORealSpaceWavefunction",
+    "printLCAORealSpaceWavefunction kpoint",
+    "printMofeAtomWise",
+    "printMofeMoleculeWise",
+    "printPAWRealSpaceWavefunction kpoint",
+    "printSomos",
+    "printTotalSpilling",
+    "RMSp",
+    "skipCar",
+    "skipCOBI",
+    "skipCOHP",
+    "skipCOOP",
+    "skipDOS",
+    "skipGrossPopulation",
+    "skipMadelungEnergy",
+    "skipMOFE",
+    "skipMolecularOrbitals",
+    "skipOxidationScores",
+    "skipPAWOrthonormalityTest",
+    "skipPopulationAnalysis",
+    "skipProjection",
+    "skipReOrthonormalization",
+    "skipValences",
+    "useDecimalPlaces",
+    "useOriginalTetrahedronMethod",
+    "useRecommendedBasisFunctions",
+    "writeAtomicOrbitals",
+    "writeBasisFunctions",
+    "writeDOSSite",
+    "writeDOSSiteTotal",
+    "writeDOSTotal",
+    "writeDOV"
+  ]
+}

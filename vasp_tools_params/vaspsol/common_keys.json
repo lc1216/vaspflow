@@ -1,0 +1,74 @@
+{
+  "tool": "vaspsol",
+  "usage_scope": "VASPsol++ README 推荐的 INCAR 片段",
+  "used": [
+    {
+      "name": "C_MOLAR",
+      "count": 1,
+      "groups": [
+        "Electrolyte specification"
+      ],
+      "default": "0.0",
+      "file_key": "C_MOLAR"
+    },
+    {
+      "name": "EFERMI_ref",
+      "count": 1,
+      "groups": [
+        "Constant potential calculations"
+      ],
+      "default": "0",
+      "file_key": "EFERMI_REF"
+    },
+    {
+      "name": "ISOL",
+      "count": 1,
+      "groups": [
+        "General"
+      ],
+      "default": "1",
+      "file_key": "ISOL"
+    },
+    {
+      "name": "LSOL",
+      "count": 1,
+      "groups": [
+        "General"
+      ],
+      "default": ".FALSE.",
+      "file_key": "LSOL"
+    },
+    {
+      "name": "R_ION",
+      "count": 1,
+      "groups": [
+        "Electrolyte specification"
+      ],
+      "default": "R_SOLV",
+      "file_key": "R_ION"
+    }
+  ],
+  "unused": [
+    "A_K",
+    "capacitance_init",
+    "D_ION",
+    "EB_K",
+    "EFERMI_tol",
+    "EPSILON_INF",
+    "LAMBDA_D_K",
+    "LNLDIEL",
+    "LNLION",
+    "LSOL_SCF",
+    "N_MOL",
+    "NC_K",
+    "P_MOL",
+    "R_B",
+    "R_CAV",
+    "R_DIEL",
+    "R_SOLV",
+    "SIGMA",
+    "SOLTEMP",
+    "TAU",
+    "ZION"
+  ]
+}

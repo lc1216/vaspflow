@@ -1,0 +1,2461 @@
+{
+  "tool": "wannier90",
+  "fetched_utc": "2026-10-05T10:26:13Z",
+  "groups": [
+    {
+      "name": "System",
+      "dir": "system",
+      "page_dir": "seedname_win",
+      "page": "wannier90.x",
+      "note": "体系设置：单元格、k 点网格、投影基组、Shells",
+      "params": [
+        {
+          "name": "num_wann",
+          "type": "integer",
+          "default": "No default",
+          "body_markdown": "Number of WF to be found.\n\nNo default.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/wannier90/parameters/#integer-num_wann",
+          "file_key": "num_wann",
+          "usage_count": 162
+        },
+        {
+          "name": "num_bands",
+          "type": "integer",
+          "default": "num_bands",
+          "body_markdown": "Total number of bands passed to the code in the `seedname.mmn` file.\n\nDefault `num_bands`=`num_wann`",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/wannier90/parameters/#integer-num_bands",
+          "file_key": "num_bands",
+          "usage_count": 131
+        },
+        {
+          "name": "mp_grid",
+          "type": "integer, dimension(3)",
+          "default": "No default",
+          "body_markdown": "Dimensions of the regular (Monkhorst-Pack) k-point mesh. For example,\nfor a $2\\times2\\times2$ grid:\n\nInput file\n\n```\nmp_grid : 2  2  2\n```\n\nNo default.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/wannier90/parameters/#integer-dimension-mp_grid3",
+          "file_key": "mp_grid",
+          "usage_count": 167
+        },
+        {
+          "name": "gamma_only",
+          "type": "logical",
+          "default": "false",
+          "body_markdown": "If `gamma_only=true`, then `wannier90` uses a branch of algorithms for\ndisentanglement and localisation that exploit the fact that the Bloch\neigenstates obtained from the underlying ab initio calculation are\nmanifestly real. This can be the case when only the $\\Gamma$-point is\nused to sample the Brillouin zone. The localisation procedure that is\nused in the $\\Gamma$-only branch is based on the method of\nRef. 2.\n\nThe default value is `false`.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/wannier90/parameters/#logical-gamma_only",
+          "file_key": "gamma_only",
+          "usage_count": 12
+        },
+        {
+          "name": "spinors",
+          "type": "logical",
+          "default": "false",
+          "body_markdown": "If `spinors=true`, then `wannier90` assumes that the WF correspond to\nsingularly occupied spinor states and `num_elec_per_state=1`.\n\nThe default value is `false`.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/wannier90/parameters/#logical-spinors",
+          "file_key": "spinors",
+          "usage_count": 55
+        },
+        {
+          "name": "shell_list",
+          "type": "integer(:)",
+          "default": "",
+          "body_markdown": "`shell_list` is vector listing the shells to include in the finite\ndifference expression. If this keyword is absent, the shells are chosen\nautomatically.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/wannier90/parameters/#integer-shell_list",
+          "file_key": "shell_list",
+          "usage_count": 0
+        },
+        {
+          "name": "kmesh_shell_from_file",
+          "type": "logical",
+          "default": "",
+          "body_markdown": "If set to `.true.`, the b-vectors of each shell, and their grouping into\nshells, are read from the file `seedname.kshell` (see\nSection `seedname.kshell`) rather than being\ndetermined automatically. This is useful when the automatic search\nfails, which typically happens when the k-point mesh has accidentally\ndegenerate shells of neighbours. The weights $w_s$ are then computed\nfrom the shells given in the file, one weight per shell.\n\nThe default value is `.false.`.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/wannier90/parameters/#logical-kmesh_shell_from_file",
+          "file_key": "kmesh_shell_from_file",
+          "usage_count": 1
+        },
+        {
+          "name": "search_shells",
+          "type": "integer",
+          "default": "36",
+          "body_markdown": "Specifies the number of shells of neighbours over which to search in\nattempting to determine an automatic solution to the B1 condition\nEq. $\\eqref{eq:B1}$. Larger\nvalues than the default may be required in special cases e.g. for very\nlong thin unit cells.\n\nThe default value is 36.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/wannier90/parameters/#integer-search_shells",
+          "file_key": "search_shells",
+          "usage_count": 72
+        },
+        {
+          "name": "skip_B1_tests",
+          "type": "logical",
+          "default": "",
+          "body_markdown": "If set to `.true.`, does not check the B1 condition\nEq. $\\eqref{eq:B1}$. This\nshould *only* be used if one knows why the B1 condition should not be\nverified. A typical use of this flag is in conjunction with the Z2PACK\ncode: https://z2pack.greschd.ch/en/latest/.\n\nThe default value is `.false.`.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/wannier90/parameters/#logical-skip_b1_tests",
+          "file_key": "skip_B1_tests",
+          "usage_count": 0
+        },
+        {
+          "name": "nnkpts",
+          "type": "integer, dimension(:, 5)",
+          "default": "",
+          "body_markdown": "Specifies the nearest-neighbour k-points which are written to the\n`.nnkp` file. This can be used to explicitly specify which overlap\nmatrices should be calculated.\n\nInput file\n\n```\nbegin nnkpts\n1   2   0  0  0\n.\n.\nend nnkpts\n```\n\nEach nearest neighbour $\\mathbf{k + b}$ is given by a line of 5\nintegers. The first specifies the k-point number `nkp` of $\\mathbf{k}$.\nThe second is the k-point number of the neighbour. The final three\nintegers specify the reciprocal lattice vector which brings the k-point\nspecified by the second integer to $\\mathbf{k + b}$.\n\nThis format is the same as in the `.nnkp` file, except that the number\nof neighbours per k-point is not specified. However, the number of\nneighbours still needs to be a multiple of the number of k-points.\n\nThis input parameter can be used only if `postproc_setup = .true.`, and\nis not intended to be used with a full Wannier90 run. It can be used\nalso if the k-points do not describe a regular mesh.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/wannier90/parameters/#integer-dimension-5-nnkpts",
+          "file_key": "nnkpts",
+          "usage_count": 0
+        },
+        {
+          "name": "kmesh_tol",
+          "type": "real(kind=dp)",
+          "default": "0",
+          "body_markdown": "Two k-points belong to the same shell if the distance between them is\nless than `kmesh_tol`. Units are Ang.\n\nThe default value is 0.000001 Ang.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/wannier90/parameters/#realkinddp-kmesh_tol",
+          "file_key": "kmesh_tol",
+          "usage_count": 0
+        },
+        {
+          "name": "higher_order_n",
+          "type": "integer",
+          "default": "",
+          "body_markdown": "Specifies the order of finite-difference (FD) formula. The default is 1.\nAssuming the first-order FD uses #1, #3 shells for neighbors,\nthen the n-th-order FD also includes 2, 3, ..., n times #1, #3 shells.\nA very high value of n may require larger `search_shells`.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/wannier90/parameters/#integer-higher_order_n",
+          "file_key": "higher_order_n",
+          "usage_count": 9
+        },
+        {
+          "name": "higher_order_nearest_shells",
+          "type": "logical",
+          "default": "",
+          "body_markdown": "Instead of 2, 3, ..., n times the first-order shells, search the\nnearest shells from the origin to satisfy the higher-order version of\nthe condition mentioned above. Not extensively tested.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/wannier90/parameters/#logical-higher_order_nearest_shells",
+          "file_key": "higher_order_nearest_shells",
+          "usage_count": 1
+        }
+      ],
+      "constructs": [
+        {
+          "name": "Cell Lattice Vectors",
+          "type": "",
+          "default": "Ang",
+          "body_markdown": "The cell lattice vectors should be specified in Cartesian coordinates.\n\nInput file\n\n```\nbegin unit_cell_cart\n[units]\n```\n\n$$\n\\begin{array}{ccc}\nA_{1x} & A_{1y} & A_{1z} \\\\\nA_{2x} & A_{2y} & A_{2z} \\\\\nA_{3x} & A_{3y} & A_{3z}\n\\end{array}\n$$\n\nInput file\n\n```\nend unit_cell_cart\n```\n\nHere $A_{1x}$ is the $x$-component of the first lattice vector\n$\\mathbf{A}_1$, $A_{2y}$ is the $y$-component of the second lattice\nvector $\\mathbf{A}_2$, etc.\n\n`[units]` specifies the units in which the lattice vectors are defined:\neither `Bohr` or `Ang`.\n\nThe default value is `Ang`.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/wannier90/parameters/#cell-lattice-vectors"
+        },
+        {
+          "name": "Ionic Positions",
+          "type": "",
+          "default": "",
+          "body_markdown": "The ionic positions may be specified in fractional coordinates relative\nto the lattice vectors of the unit cell, or in absolute Cartesian\ncoordinates. Only one of `atoms_cart` and `atoms_frac` may be given in\nthe input file.\n\nCartesian coordinates\n\nInput file\n\n```\nbegin atoms_cart\n[units]\n```\n\n$$\n\\begin{array}{cccc}\nP  & R^{P}_{x} & R^{P}_{y} & R^{P}_{z} \\\\\nQ  & R^{Q}_{x} & R^{Q}_{y} & R^{Q}_{z} \\\\\n\\vdots\n\\end{array}\n$$\n\nInput file\n\n```\nend atoms_cart\n```\n\nThe first entry on a line is the atomic symbol. The next three entries\nare the atom's position $\\mathbf{R}=(R_x , R_y, R_z)$ in Cartesian\ncoordinates. The first line of the block, `[units]`, specifies the units\nin which the coordinates are given and can be either `bohr` or `ang`. If\nnot present, the default is `ang`.\n\nFractional coordinates\n\nInput file\n\n```\nbegin atoms_frac\n```\n\n$$\n\\begin{array}{cccc}\nP  & F^{P}_{1} & F^{P}_{2} & F^{P}_{3} \\\\\nQ  & F^{Q}_{1} & F^{Q}_{2} & F^{Q}_{3} \\\\\n\\vdots\n\\end{array}\n$$\n\nInput file\n\n```\nend atoms_frac\n```\n\nThe first entry on a line is the atomic symbol. The next three entries\nare the atom's position in fractional coordinates $\\mathbf{F} = F_1\n\\mathbf{A}_{1} + F_2 \\mathbf{A}_{2} + F_3 \\mathbf{A}_{3}$ relative to\nthe cell lattice vectors $\\mathbf{A}_i$, $i\\in [1,3]$.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/wannier90/parameters/#ionic-positions"
+        },
+        {
+          "name": "K-points",
+          "type": "",
+          "default": "No default",
+          "body_markdown": "Each line gives the coordinate $\\mathbf{K}=K_1 \\mathbf{B}_{1} + K_2\n\\mathbf{B}_{2} + K_3 \\mathbf{B}_3$ of a k-point in relative\n(crystallographic) units, i.e., in fractional units with respect to the\nprimitive reciprocal lattice vectors $\\mathbf{B}_{i}$, $i \\in [1,3]$.\nThe position of each k-point in this list assigns its numbering; the\nfirst k-point is k-point 1, the second is k-point 2, and so on.\n\nInput file\n\n```\nbegin kpoints\n```\n\n$$\n\\begin{array}{ccc}\n K^{1}_{1} & K^{1}_{2} & K^{1}_{3} \\\\\n K^{2}_{1} & K^{2}_{2} & K^{2}_{3} \\\\\n\\vdots\n\\end{array}\n$$\n\nInput file\n\n```\nend kpoints\n```\n\nThere is no default.\n\nNote\n\nThere is a utility provided with `wannier90`, called\n`kmesh.pl`, which helps to generate the explicit list of $k$-points\nrequired by `wannier90`. See Sec. `kmesh.pl`.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/wannier90/parameters/#k-points"
+        },
+        {
+          "name": "Shells",
+          "type": "",
+          "default": "",
+          "body_markdown": "The MV scheme requires a finite difference expression for\n$\\nabla_{\\bf k}$ defined on a uniform Monkhorst-Pack mesh of k-points.\nThe vectors $\\{{\\bf b}\\}$ connect each mesh-point ${\\bf k}$ to its\nnearest neighbours. $N_{\\mathrm{sh}}$ shells of neighbours are included\nin the finite-difference formula, with $M_s$ vectors in the\n$s^{\\mathrm{th}}$ shell. For $\\nabla_{{\\bf k}}$ to be correct to linear\norder, we require that the following equation is satisfied (Eq. B1 of\nRef. 1):\n\n$$\n\\begin{equation}\n\\label{eq:B1}\n\\sum_{s}^{N_{\\mathrm{sh}}} w_s \\sum_i^{M_{\\mathrm{s}}}\nb_{\\alpha}^{i,s} b_{\\beta}^{i,s} = \\delta_{\\alpha\\beta}\\:,\n\\end{equation}\n$$\n\nwhere\n${\\bf b}^{i,s}$, $i\\in[1,M_s]$, is the $i^{\\mathrm{th}}$ vector\nbelonging to the $s^{\\mathrm{th}}$ shell with associated weight $w_s$,\nand $\\alpha$ and $\\beta$ run over the three Cartesian indices.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/wannier90/parameters/#shells"
+        }
+      ]
+    },
+    {
+      "name": "Job Control",
+      "dir": "job_control",
+      "page_dir": "seedname_win",
+      "page": "wannier90.x",
+      "note": "任务控制：读写文件、重启、打印级别、单位",
+      "params": [
+        {
+          "name": "postproc_setup",
+          "type": "logical",
+          "default": "false",
+          "body_markdown": "If `postproc_setup`=`true`, then the wannier code will write\n`seedname.nnkp` file and exit. If `wannier90` is called with the option\n`-pp`, then `postproc_setup` is set to `true`, over-riding its value in\nthe `seedname.win` file.\n\nThe default value is `false`.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/wannier90/parameters/#logical-postproc_setup",
+          "file_key": "postproc_setup",
+          "usage_count": 3
+        },
+        {
+          "name": "iprint",
+          "type": "integer",
+          "default": "1",
+          "body_markdown": "This indicates the level of verbosity of the output from 0 (\"low\"), the\nbare minimum, to 3 (\"high\"), which corresponds to full debugging output.\n\nThe default value is 1.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/wannier90/parameters/#integer-iprint",
+          "file_key": "iprint",
+          "usage_count": 23
+        },
+        {
+          "name": "optimisation",
+          "type": "integer",
+          "default": "3",
+          "body_markdown": "This indicates the level of optimisation used in the code. This is a\ntrade between speed and memory. A positive number indicates fastest\nexecution time at the cost of more memory. Zero or negative numbers\nindicates a smaller memory footprint - at increased execution time.\n\nAt the moment the only values that have an effect are `optimisation<=0`\n(low memory) and `optimisation>0` (fast)\n\nThe default value is 3.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/wannier90/parameters/#integer-optimisation",
+          "file_key": "optimisation",
+          "usage_count": 2
+        },
+        {
+          "name": "length_unit",
+          "type": "character(len=20)",
+          "default": "",
+          "body_markdown": "The length unit to be used for writing quantities in the output file\n`seedname.wout`.\n\nThe valid options for this parameter are:\n\n- `Ang` (default)\n\n- `Bohr`",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/wannier90/parameters/#characterlen20-length_unit",
+          "file_key": "length_unit",
+          "usage_count": 14
+        },
+        {
+          "name": "exclude_bands",
+          "type": "integer(:)",
+          "default": "",
+          "body_markdown": "A k-point independent list of states to exclude from the calculation of\nthe overlap matrices; for example to select only valence states, or\nignore semi-core states. This keyword is passed to the first-principles\ncode via the `seedname.nnkp` file. For example, to exclude bands 2, 6,\n7, 8 and 12:\n\n`exclude_bands : 2, 6-8, 12`",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/wannier90/parameters/#integer-exclude_bands",
+          "file_key": "exclude_bands",
+          "usage_count": 33
+        },
+        {
+          "name": "select_projections",
+          "type": "integer(:)",
+          "default": "",
+          "body_markdown": "A list of projections to be included in the wannierisation procedure. In\nthe case that `num_proj` is greater than `num_wann`, this keyword allows\na subset of the projections in the projection matrices to be used. For\nexample, to select the projections given by the indices 2, 6, 7, 8 and\n12:\n\n`select_projections : 2, 6-8, 12`",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/wannier90/parameters/#integer-select_projections",
+          "file_key": "select_projections",
+          "usage_count": 1
+        },
+        {
+          "name": "auto_projections",
+          "type": "logical",
+          "default": "",
+          "body_markdown": "If `.true.` and no projections block is defined, then `wannier90` writes\nan additional block in the `.nnkp` file during the pre-processing step,\nto instruct the interface code to automatically generate the\n$A_{mn}^{(\\mathbf{k})}$.\n\nFor additional information on the behavior and on the added block, see\nSec. `auto_projections` block.\n\nNote\n\nthe interface code (e.g. `pw2wannier90.x`) must have at least\none implementation of a method to automatically generate initial\nprojections in order for this option to be usable.\n\nThe default value of this parameter is `false`.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/wannier90/parameters/#logical-auto_projections",
+          "file_key": "auto_projections",
+          "usage_count": 9
+        },
+        {
+          "name": "restart",
+          "type": "character(len=20)",
+          "default": "",
+          "body_markdown": "If `restart` is present the code will attempt to restart the calculation\nfrom the `seedname.chk` file. The value of the parameter determines the\nposition of the restart\n\nThe valid options for this parameter are:\n\n- `default`. Restart from the point at which the check file\n    `seedname.chk` was written\n\n- `wannierise`. Restart from the beginning of the wannierise routine\n\n- `plot`. Go directly to the plotting phase\n\n- `transport`. Go directly to the transport routines",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/wannier90/parameters/#characterlen20-restart",
+          "file_key": "restart",
+          "usage_count": 5
+        },
+        {
+          "name": "wvfn_formatted",
+          "type": "character(len=20)",
+          "default": "",
+          "body_markdown": "If `wvfn_formatted`=`true`, then the wavefunctions will be read from\ndisk as formatted (ie ASCII) files; otherwise they will be read as\nunformatted files. Unformatted is generally preferable as the files will\ntake less disk space and I/O is significantly faster. However such files\nwill not be transferable between all machine architectures and formatted\nfiles should be used if transferability is required (i.e., for test\ncases).\n\nThe default value of this parameter is `false`.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/wannier90/parameters/#characterlen20-wvfn_formatted",
+          "file_key": "wvfn_formatted",
+          "usage_count": 5
+        },
+        {
+          "name": "spin",
+          "type": "character(len=20)",
+          "default": "",
+          "body_markdown": "For bands from a spin polarised calculation `spin` determines which set\nof bands to read in, either `up` or `down`.\n\nThe default value of this parameter is `up`.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/wannier90/parameters/#characterlen20-spin",
+          "file_key": "spin",
+          "usage_count": 0
+        },
+        {
+          "name": "timing_level",
+          "type": "integer",
+          "default": "1",
+          "body_markdown": "Determines the amount of timing information regarding the calculation\nthat will be written to the output file. A value of 1 produces the least\ninformation.\n\nThe default value is 1.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/wannier90/parameters/#integer-timing_level",
+          "file_key": "timing_level",
+          "usage_count": 0
+        },
+        {
+          "name": "translate_home_cell",
+          "type": "logical",
+          "default": "false",
+          "body_markdown": "Determines whether to translate the final Wannier centres to the home\nunit cell at the end of the calculation. Mainly useful for molecular\nsystems in which the molecule resides entirely within the home unit cell\nand user wants to write an xyz file (`write_xyz=.true.`) for the WF\ncentres to compare with the structure.\n\nThe default value is `false`.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/wannier90/parameters/#logical-translate_home_cell",
+          "file_key": "translate_home_cell",
+          "usage_count": 8
+        },
+        {
+          "name": "write_xyz",
+          "type": "logical",
+          "default": "false",
+          "body_markdown": "Determines whether to write the atomic positions and final Wannier\ncentres to an xyz file, `seedname_centres.xyz`, for subsequent\nvisualisation.\n\nThe default value is `false`.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/wannier90/parameters/#logical-write_xyz",
+          "file_key": "write_xyz",
+          "usage_count": 3
+        },
+        {
+          "name": "write_vdw_data",
+          "type": "logical",
+          "default": "false",
+          "body_markdown": "Determines whether to write `seedname.vdw` for subsequent\npost-processing by the `w90vdw` utility (in the `utility/w90vdw/`\ndirectory of the distribution) for calculating van der Waals energies.\nBrillouin zone sampling must be at the Gamma-point only.\n\nThe default value is `false`.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/wannier90/parameters/#logical-write_vdw_data",
+          "file_key": "write_vdw_data",
+          "usage_count": 2
+        }
+      ],
+      "constructs": []
+    },
+    {
+      "name": "Disentanglement",
+      "dir": "disentanglement",
+      "page_dir": "seedname_win",
+      "page": "wannier90.x",
+      "note": "解纠缠：能量窗口与收敛控制",
+      "params": [
+        {
+          "name": "dis_win_min",
+          "type": "real(kind=dp)",
+          "default": "",
+          "body_markdown": "The lower bound of the outer energy window for the disentanglement\nprocedure. Units are eV.\n\nThe default is the lowest eigenvalue in the system.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/wannier90/parameters/#realkinddp-dis_win_min",
+          "file_key": "dis_win_min",
+          "usage_count": 53
+        },
+        {
+          "name": "dis_win_max",
+          "type": "real(kind=dp)",
+          "default": "",
+          "body_markdown": "The upper bound of the outer energy window for the disentanglement\nprocedure. Units are eV.\n\nThe default is the highest eigenvalue in the given states (i.e., all\nstates are included in the disentanglement procedure).",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/wannier90/parameters/#realkinddp-dis_win_max",
+          "file_key": "dis_win_max",
+          "usage_count": 108
+        },
+        {
+          "name": "dis_froz_min",
+          "type": "real(kind=dp)",
+          "default": "",
+          "body_markdown": "The lower bound of the inner energy window for the disentanglement\nprocedure. Units are eV.\n\nIf `dis_froz_max` is given, then the default for `dis_froz_min` is\n`dis_win_min`.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/wannier90/parameters/#realkinddp-dis_froz_min",
+          "file_key": "dis_froz_min",
+          "usage_count": 41
+        },
+        {
+          "name": "dis_froz_max",
+          "type": "real(kind=dp)",
+          "default": "No default",
+          "body_markdown": "The upper bound of the inner (frozen) energy window for the\ndisentanglement procedure. If `dis_froz_max` is not specified, then\nthere are no frozen states. Units are eV.\n\nNo default.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/wannier90/parameters/#realkinddp-dis_froz_max",
+          "file_key": "dis_froz_max",
+          "usage_count": 102
+        },
+        {
+          "name": "dis_froz_proj",
+          "type": "logical",
+          "default": "",
+          "body_markdown": "To activate projectability disentanglement procedure, which selectively\ndiscard/disentangle/freeze state $\\vert n \\mathbf{k}\\rangle$ based on\nits projectability onto some localized atomic orbitals.\n\nNote\n\nthis requires the `amn` file is properly normalized, i.e.,\nprojectability computed from $A A^\\dagger$ must be smaller than or equal\nto 1. The pseudo-atomic projection satisfies such requirement, see\nProjections via pseudo-atomic orbitals in pw2wannier90.\n\nAdditionally, one can combine projectability disentanglement with energy\ndisentanglement, i.e., enable both `dis_proj_min/max` and\n`dis_froz_min/max` simultaneously in the `win` file. These settings will\nfreeze the union of inner energy window and high-projectability states,\nand exclude the union of states outside outer energy window and having\nlow projectability.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/wannier90/parameters/#logical-dis_froz_proj",
+          "file_key": "dis_froz_proj",
+          "usage_count": 4
+        },
+        {
+          "name": "dis_proj_min",
+          "type": "real(kind=dp)",
+          "default": "No default",
+          "body_markdown": "The lower bound for the projectability disentanglement procedure.\n\nFor states with projectabilities smaller than `dis_proj_min`, they will\nbe discarded in the disentanglement procedure, i.e., similar to the case\nof outside of the outer energy window.\n\nFor states with projectabilities larger than or equal to `dis_proj_min`,\nthey will be included in the disentanglement procedure, i.e., similar to\nthe case of inside the outer energy window.\n\nNo unit.\n\nThere is no default value: either set both `dis_proj_min` and\n`dis_proj_max` explicitly (e.g. 0.01 and 0.95), or leave both unset to\nhave them determined automatically (see `dis_proj_auto`).",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/wannier90/parameters/#realkinddp-dis_proj_min",
+          "file_key": "dis_proj_min",
+          "usage_count": 3
+        },
+        {
+          "name": "dis_proj_max",
+          "type": "real(kind=dp)",
+          "default": "No default",
+          "body_markdown": "The upper bound for the projectability disentanglement procedure. For\nstates with projectability larger than or equal to `dis_proj_max`, they\nwill be freezed in the disentanglement procedure, i.e., similar to the\ncase of inside the inner energy window.\n\nNo unit.\n\nThere is no default value: either set both `dis_proj_min` and\n`dis_proj_max` explicitly (e.g. 0.01 and 0.95), or leave both unset to\nhave them determined automatically (see `dis_proj_auto`).",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/wannier90/parameters/#realkinddp-dis_proj_max",
+          "file_key": "dis_proj_max",
+          "usage_count": 3
+        },
+        {
+          "name": "dis_proj_auto",
+          "type": "logical",
+          "default": "",
+          "body_markdown": "Determine the projectability thresholds `dis_proj_min` and `dis_proj_max`\nautomatically at runtime, instead of setting them by hand. The pooled\ndistribution of per-state projectabilities (over all bands and\n$\\mathbf{k}$-points) is split into `dis_proj_auto_num_classes` classes by\nmulti-level Otsu thresholding; `dis_proj_min` is set to the lowest\nthreshold and `dis_proj_max` to the highest.\n\nOnly has an effect when `dis_froz_proj = .true.`. If `dis_proj_min` and\n`dis_proj_max` are set explicitly, they take precedence and the automatic\nthresholding is disabled; explicitly setting `dis_proj_auto = .true.`\ntogether with explicit thresholds is an error.\n\nNote\n\nAs for projectability disentanglement in general (see `dis_froz_proj`),\nthis assumes the `amn` file uses orthonormal projectors, so that the\nprojectabilities $(A A^\\dagger)_{nn}$ lie in $[0, 1]$. The pseudo-atomic\nprojection of `pw2wannier90` satisfies this by default\n(`atom_proj_ortho = .true.`).\n\nThe default value is `.true.`.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/wannier90/parameters/#logical-dis_proj_auto",
+          "file_key": "dis_proj_auto",
+          "usage_count": 1
+        },
+        {
+          "name": "dis_proj_auto_num_classes",
+          "type": "integer",
+          "default": "5",
+          "body_markdown": "The number of classes used by the multi-level Otsu thresholding when\n`dis_proj_auto = .true.`. A larger value widens the disentanglement window\nbetween `dis_proj_min` and `dis_proj_max`. Must be between 3 and 8. If it\nexceeds the number of populated histogram bins it is reduced to that\nnumber at runtime (with a printed note).\n\nThe default value is 5.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/wannier90/parameters/#integer-dis_proj_auto_num_classes",
+          "file_key": "dis_proj_auto_num_classes",
+          "usage_count": 0
+        },
+        {
+          "name": "dis_num_iter",
+          "type": "integer",
+          "default": "200",
+          "body_markdown": "In the disentanglement procedure, the number of iterations used to\nextract the most connected subspace.\n\nThe default value is 200.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/wannier90/parameters/#integer-dis_num_iter",
+          "file_key": "dis_num_iter",
+          "usage_count": 100
+        },
+        {
+          "name": "dis_mix_ratio",
+          "type": "real(kind=dp)",
+          "default": "0",
+          "body_markdown": "In the disentanglement procedure, the mixing parameter to use for\nconvergence (see pages 4-5 of Ref. 3). A value of 0.5 is a\n'safe' choice. Using 1.0 (i.e., no mixing) often gives faster\nconvergence, but may cause the minimisation of $\\Omega_{\\mathrm{I}}$ to\nbe unstable in some cases.\n\nRestriction: $0.0<\\:$`dis_mix_ratio`$\\:\\leq 1.0$\n\nThe default value is 0.5",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/wannier90/parameters/#realkinddp-dis_mix_ratio",
+          "file_key": "dis_mix_ratio",
+          "usage_count": 64
+        },
+        {
+          "name": "dis_conv_tol",
+          "type": "real(kind=dp)",
+          "default": "1",
+          "body_markdown": "In the disentanglement procedure, the minimisation of\n$\\Omega_{\\mathrm{I}}$ is said to be converged if the fractional change\nin the gauge-invariant spread between successive iterations is less than\n`dis_conv_tol` for `dis_conv_window` iterations. Units are Å$^2$.\n\nThe default value is 1.0E-10",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/wannier90/parameters/#realkinddp-dis_conv_tol",
+          "file_key": "dis_conv_tol",
+          "usage_count": 33
+        },
+        {
+          "name": "dis_conv_window",
+          "type": "integer",
+          "default": "",
+          "body_markdown": "In the disentanglement procedure, the minimisation is said to be\nconverged if the fractional change in the spread between successive\niterations is less than `dis_conv_tol` for `dis_conv_window` iterations.\n\nThe default value of this parameter is 3.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/wannier90/parameters/#integer-dis_conv_window",
+          "file_key": "dis_conv_window",
+          "usage_count": 10
+        },
+        {
+          "name": "dis_spheres_num",
+          "type": "integer",
+          "default": "",
+          "body_markdown": "Number of spheres in reciprocal space where the k-dependent\ndisentanglement is performed. No disentanglement is performed for those\nk-points that are not included in any of the spheres.\n\nThe default is 0, which means disentangle at every k-point in the full\nBZ (the standard mode in Wannier90).",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/wannier90/parameters/#integer-dis_spheres_num",
+          "file_key": "dis_spheres_num",
+          "usage_count": 5
+        },
+        {
+          "name": "dis_spheres_first_wann",
+          "type": "integer",
+          "default": "",
+          "body_markdown": "Index of the first band that has to be considered as a Wannier function.\nUsed only if `dis_spheres_num` is greater than zero. At k-points where\ndisentanglement is not performed the bands from `dis_spheres_first_wann`\nto `dis_spheres_first_wann+num_wann` are used to wannierise. The bands\nexcluded using `exclude_bands` should not be counted.\n\nThe default is 1, the band at the lowest energy.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/wannier90/parameters/#integer-dis_spheres_first_wann",
+          "file_key": "dis_spheres_first_wann",
+          "usage_count": 5
+        }
+      ],
+      "constructs": [
+        {
+          "name": "dis_spheres",
+          "type": "",
+          "default": "No default",
+          "body_markdown": "Each line gives the coordinate $\\mathbf{K}=K_1 \\mathbf{B}_{1} + K_2\n\\mathbf{B}_{2} + K_3 \\mathbf{B}_3$ of a k-point representing the center\nof one of the spheres used for k-dependent disentanglement. The same\ncrystallographic units as for `kpoints` are used here. Each k-point\ncoordinate $\\mathbf{K}^i$ must the followed by the respectice sphere\nradius $r_{i}$ in inverse angstrom (on the same line).\n\nThe number of lines must be equal to `dis_spheres_num`.\n\nInput file\n\n```\nbegin dis_spheres\n```\n\n$$\n\\begin{array}{cccc}\n K^{1}_{1} & K^{1}_{2} & K^{1}_{3} & r_{1} \\\\\n K^{2}_{1} & K^{2}_{2} & K^{2}_{3} & r_{2} \\\\\n\\vdots\n\\end{array}\n$$\n\nInput file\n\n```\nend dis_spheres\n```\n\nThere is no default.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/wannier90/parameters/#dis_spheres"
+        }
+      ]
+    },
+    {
+      "name": "Wannierise",
+      "dir": "wannierise",
+      "page_dir": "seedname_win",
+      "page": "wannier90.x",
+      "note": "Wannierise：展宽最小化的迭代与收敛",
+      "params": [
+        {
+          "name": "num_iter",
+          "type": "integer",
+          "default": "100",
+          "body_markdown": "Total number of iterations in the minimisation procedure. Set\n`num_iter=0` if you wish to generate projected WFs rather than\nmaximally-localized WFs (see Tutorial 8 in the Tutorial).\n\nThe default value is 100",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/wannier90/parameters/#integer-num_iter",
+          "file_key": "num_iter",
+          "usage_count": 137
+        },
+        {
+          "name": "num_cg_steps",
+          "type": "integer",
+          "default": "5",
+          "body_markdown": "Number of conjugate gradient steps to take before resetting to steepest\ndescents.\n\nThe default value is 5",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/wannier90/parameters/#integer-num_cg_steps",
+          "file_key": "num_cg_steps",
+          "usage_count": 1
+        },
+        {
+          "name": "conv_window",
+          "type": "integer",
+          "default": "-1",
+          "body_markdown": "If `conv_window`$\\:>1$, then the minimisation is said to be converged if\nthe change in $\\Omega$ over `conv_window` successive iterations is less\nthan `conv_tol`. Otherwise, the minimisation proceeds for num_iter\niterations (default).\n\nThe default value is -1",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/wannier90/parameters/#integer-conv_window",
+          "file_key": "conv_window",
+          "usage_count": 45
+        },
+        {
+          "name": "conv_tol",
+          "type": "real(kind=dp)",
+          "default": "1",
+          "body_markdown": "If `conv_window`$\\:>1$, then this is the convergence tolerance on\n$\\Omega$, otherwise not used. Units are Å$^2$.\n\nThe default value is 1.0E-10",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/wannier90/parameters/#realkinddp-conv_tol",
+          "file_key": "conv_tol",
+          "usage_count": 42
+        },
+        {
+          "name": "precond",
+          "type": "logical",
+          "default": "false",
+          "body_markdown": "Whether or not to use preconditioning to speed up the minimization of\nthe spreads. This is based on the same idea as the classical\nTeter-Payne-Allan preconditioning for DFT and dampens the\nhigh-frequency oscillations of the gradient due to contributions from\nlarge real lattice vectors. It is useful when the optimization is slow,\nespecially on fine grids. When `optimisation<3`, this uses a slower\nalgorithm to save memory.\n\nThe default value is `false`.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/wannier90/parameters/#logical-precond",
+          "file_key": "precond",
+          "usage_count": 2
+        },
+        {
+          "name": "conv_noise_amp",
+          "type": "real(kind=dp)",
+          "default": "-1",
+          "body_markdown": "If `conv_noise_amp`$\\:>0$, once convergence (as defined above) is\nachieved, some random noise $f$ is added to the search direction, and\nthe minimisation is continued until convergence is achieved once more.\nIf the same value of $\\Omega$ as before is arrived at, then the\ncalculation is considered to be converged. If not, then random noise is\nadded again and the procedure repeated up to a maximum of\n`conv_noise_num` times. `conv_noise_amp` is the amplitude of the random\nnoise $f$ that is added to the search direction:\n$0 1$. If `conv_window` is not specified, it is set to\nthe value 5 by default.\n\nIf `conv_noise_amp`$\\:\\leq 0$, then no noise is added (default).\n\nThe default value is -1.0",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/wannier90/parameters/#realkinddp-conv_noise_amp",
+          "file_key": "conv_noise_amp",
+          "usage_count": 0
+        },
+        {
+          "name": "conv_noise_num",
+          "type": "integer",
+          "default": "3",
+          "body_markdown": "If `conv_noise_amp`$\\:>0$, then this is the number of times in the\nminimisation that random noise is added.\n\nThe default value is 3",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/wannier90/parameters/#integer-conv_noise_num",
+          "file_key": "conv_noise_num",
+          "usage_count": 0
+        },
+        {
+          "name": "num_dump_cycles",
+          "type": "integer",
+          "default": "",
+          "body_markdown": "Write sufficient information to do a restart every `num_dump_cycles`\niterations.\n\nThe default is 100",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/wannier90/parameters/#integer-num_dump_cycles",
+          "file_key": "num_dump_cycles",
+          "usage_count": 11
+        },
+        {
+          "name": "num_print_cycles",
+          "type": "integer",
+          "default": "",
+          "body_markdown": "Write data to the master output file `seedname.wout` every\n`num_print_cycles` iterations.\n\nThe default is 1",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/wannier90/parameters/#integer-num_print_cycles",
+          "file_key": "num_print_cycles",
+          "usage_count": 49
+        },
+        {
+          "name": "write_r2mn",
+          "type": "logical",
+          "default": "",
+          "body_markdown": "If `write_r2mn = true`, then the matrix elements\n$\\langle m|r^2|n\\rangle$ (where $m$ and $n$ refer to WF) are written to\nfile `seedname.r2mn` at the end of the Wannierisation procedure.\n\nThe default value of this parameter is `false`.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/wannier90/parameters/#logical-write_r2mn",
+          "file_key": "write_r2mn",
+          "usage_count": 0
+        },
+        {
+          "name": "write_proj",
+          "type": "logical",
+          "default": "",
+          "body_markdown": "If `write_proj = true`, then the projection of each of the\noriginal Bloch states lying in the outer energy window onto the space\nspanned by the WFs,\n$\\sum_{n} |U^{\\mathrm{dis}(\\mathbf{k})}_{mn}|^{2}$, is written to the\nmaster output file `seedname.wout`, together with the corresponding\nk-point, band index and eigenvalue. This is only meaningful, and is only\ndone, if disentanglement is used, that is if\n`num_bands` > `num_wann`. Note that nothing is written if\n`iprint = 0`.\n\nThe default value of this parameter is `false`.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/wannier90/parameters/#logical-write_proj",
+          "file_key": "write_proj",
+          "usage_count": 2
+        },
+        {
+          "name": "guiding_centres",
+          "type": "logical",
+          "default": "false",
+          "body_markdown": "Use guiding centres during the minimisation, in order to avoid local\nminima.\n\n`wannier90` uses a logarithm definition of the spread functional. As we\nare taking the log of a complex argument there is a possibility that the\nalgorithm might make inconsistent choices for the branch cut. This\nmanifests itself as complex WF with a large spread. By using guiding\ncentres the code will attempt to make a consistent choice of branch cut.\nExperience shows that with `guiding_centres` set to true this problem is\navoided and doing so does not cause any problems. For this reason we\nrecommend setting `guiding_centres` to `true` where possible (it is only\nnot possible if an explicit projection block is not defined).\n\nThe default value is `false`.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/wannier90/parameters/#logical-guiding_centres",
+          "file_key": "guiding_centres",
+          "usage_count": 31
+        },
+        {
+          "name": "use_ss_functional",
+          "type": "logical",
+          "default": "false",
+          "body_markdown": "If `true`, use Stengel-Spaldin spread functional and if `false`,\nuse Marzari-Vanderbilt spread functional.\n\nBoth functionals converge to the same behavior if infinitely fine grid is used.\nBoth of them are translationally invariant,\nbut only Stengel-Spaldin functional is size consistent.\n\nFor more information, refer to Phys. Rev. B 73, 075121.\n\nThe default value is `false`.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/wannier90/parameters/#logical-use_ss_functional",
+          "file_key": "use_ss_functional",
+          "usage_count": 4
+        },
+        {
+          "name": "num_guide_cycles",
+          "type": "integer",
+          "default": "1",
+          "body_markdown": "If `guiding_centres` is set to `true`, then the guiding centres are used\nonly every `num_guide_cycles`.\n\nThe default value is 1.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/wannier90/parameters/#integer-num_guide_cycles",
+          "file_key": "num_guide_cycles",
+          "usage_count": 1
+        },
+        {
+          "name": "num_no_guide_iter",
+          "type": "integer",
+          "default": "0",
+          "body_markdown": "If `guiding_centres` is set to true, then the guiding centres are used\nonly after `num_no_guide_iter` minimisation iterations have been\ncompleted.\n\nThe default value is 0.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/wannier90/parameters/#integer-num_no_guide_iter",
+          "file_key": "num_no_guide_iter",
+          "usage_count": 0
+        },
+        {
+          "name": "trial_step",
+          "type": "real(kind=dp)",
+          "default": "2",
+          "body_markdown": "The value of the trial step for the parabolic fit in the line search\nminimisation used in the minimisation of the spread function. Cannot be\nused in conjunction with `fixed_step` (see below). If the minimisation\nprocedure doesn't converge, try decreasing the value of `trial_step` to\ngive a more accurate line search.\n\nThe default value is 2.0",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/wannier90/parameters/#realkinddp-trial_step",
+          "file_key": "trial_step",
+          "usage_count": 0
+        },
+        {
+          "name": "fixed_step",
+          "type": "real(kind=dp)",
+          "default": "No default",
+          "body_markdown": "If this is given a value in the input file, then a fixed step of length\n`fixed_step` (instead of a parabolic line search) is used at each\niteration of the spread function minimisation. Cannot be used in\nconjunction with `trial_step`. This can be useful in cases in which\nminimisation with a line search fails to converge.\n\nThere is no default value.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/wannier90/parameters/#realkinddp-fixed_step",
+          "file_key": "fixed_step",
+          "usage_count": 0
+        },
+        {
+          "name": "use_bloch_phases",
+          "type": "logical",
+          "default": "false",
+          "body_markdown": "Determines whether to use the Bloch functions as the initial guess for\nthe projections. Can only be used if `disentanglement = false`.\n\nThe default value is `false`.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/wannier90/parameters/#logical-use_bloch_phases",
+          "file_key": "use_bloch_phases",
+          "usage_count": 5
+        },
+        {
+          "name": "site_symmetry",
+          "type": "logical",
+          "default": "false",
+          "body_markdown": "Construct symmetry-adapted Wannier functions. For the detail of the\ntheoretical background, see Ref. 4. Cannot be used in\nconjunction with the inner (frozen) energy window.\n\nThe default value is `false`.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/wannier90/parameters/#logical-site_symmetry",
+          "file_key": "site_symmetry",
+          "usage_count": 10
+        },
+        {
+          "name": "symmetrize_eps",
+          "type": "real(kind=dp)",
+          "default": "1",
+          "body_markdown": "Convergence threshold to check whether the symmetry condition (Eq. (19)\nin Ref. 4) on the unitary matrix\n$\\mathbf{U}^{(\\mathbf{k})}$ is satisfied or not. See also Eq. (29) in\nRef. 4. Used when `site_symmetry = .true`.\n\nThe default value is 1.0E-3.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/wannier90/parameters/#realkinddp-symmetrize_eps",
+          "file_key": "symmetrize_eps",
+          "usage_count": 10
+        },
+        {
+          "name": "slwf_num",
+          "type": "integer",
+          "default": "",
+          "body_markdown": "The number of objective Wannier functions for selective localisation in\nthe selectively localised Wannier function (SLWF) method of\nRef. 5. These functions are obtained by minimising the\nspread functional only with respect to the degrees of freedom of a\nsubset of `slwf_num` < `num_wann` functions. At convergence, the\nobjective WFs will have a minimum cumulative spread, whereas the\nremaining `num_wann - slwf_num` functions are left unoptimised. The\ninitial guesses for the objective WFs are given by the first `slwf_num`\norbitals in the `projections` block. If `slwf_num = num_wann` no\nselective minimisation is performed. In this case, `wannier90` will\nsimply generate a set of `num_wann` MLWFs.\n\nThe default is `num_wann`.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/wannier90/parameters/#integer-slwf_num",
+          "file_key": "slwf_num",
+          "usage_count": 2
+        },
+        {
+          "name": "slwf_constrain",
+          "type": "logical",
+          "default": "",
+          "body_markdown": "If `slwf_constrain=true`, then the centres of the objective Wannier\nfunctions are constrained to either the centres of the first `slwf_num`\norbitals in the `projections` block or to new positions specified in the\n`slwf_centres` block (see\nSec. Constraints on centres). In this case,\na modified spread\nfunctional, $\\Omega_c$, with the addition of a constraint term, as\ndescribed in Ref. 5.\n\nThe default is `false`",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/wannier90/parameters/#logical-slwf_constrain",
+          "file_key": "slwf_constrain",
+          "usage_count": 1
+        },
+        {
+          "name": "slwf_lambda",
+          "type": "real(kind=dp)",
+          "default": "",
+          "body_markdown": "The value of the Lagrange multiplier $\\lambda$ for the constraint term\nin term added to modify the spread functional:\n$\\lambda \\sum_{n=1}^{J'} \\left(\\overline{\\mathbf{r}}_n - \\mathbf{r}_{0n}\\right)^2$,\nwhere $J'$ is `slwf_num`, and $\\overline{\\mathbf{r}}_{n}$ and\n$\\mathbf{r}_{0n}$ are the centre and target centre, respectively, for\nthe $n^{\\text{th}}$ objective WF.\n\nThe default is `0.0`.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/wannier90/parameters/#realkinddp-slwf_lambda",
+          "file_key": "slwf_lambda",
+          "usage_count": 1
+        }
+      ],
+      "constructs": [
+        {
+          "name": "Constraints on centres",
+          "type": "",
+          "default": "",
+          "body_markdown": "If `slwf_constrain=true`, then by default the centres to which the\n`slwf_num` objective Wannier function centres are constrained are given\nby the first `slwf_num` rows of the `projections` block.\n\nOptionally, the `slwf_centres` block may be used to define alternative\ntarget centres for some or all of the `slwf_num` objective Wannier\nfunctions.\n\nThe block below shows an example of how to set the constraints:\n\nInput file\n\n```\nbegin slwf_centres\n   2  0.0   0.0  0.0\n   4  0.25  0.0  0.0\nend slwf_centres\n```\n\n- The first line sets the constraint for the centre of objective WF\n    number 2 (as defined by the order of WFs in the `projections` block)\n    to (0.0, 0.0, 0.0) in fractional coordinates.\n\n- The second line sets the constraint for the centre of objective WF\n    number 4 (as defined by the order of WFs in the `projections` block)\n    to (0.25, 0.0, 0.0) in fractional coordinates.\n\n- The target centres of all other objective Wannier functions remain\n    as the centres given in the corresponding rows of the `projections`\n    block.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/wannier90/parameters/#constraints-on-centres"
+        }
+      ]
+    },
+    {
+      "name": "Post-Processing",
+      "dir": "post_processing",
+      "page_dir": "seedname_win",
+      "page": "wannier90.x",
+      "note": "后处理：能带/费米面绘图、输运、hopping 输出",
+      "params": [
+        {
+          "name": "wannier_plot",
+          "type": "logical",
+          "default": "",
+          "body_markdown": "If `wannier_plot = true`, then the code will write out the\nWannier functions in a format specified by `wannier_plot_format`\n\nThe default value of this parameter is `false`.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/wannier90/parameters/#logical-wannier_plot",
+          "file_key": "wannier_plot",
+          "usage_count": 16
+        },
+        {
+          "name": "wannier_plot_list",
+          "type": "integer(:)",
+          "default": "",
+          "body_markdown": "A list of WF to plot. The WF numbered as per the `seedname.wout` file\nafter the minimisation of the spread.\n\nThe default behaviour is to plot all WF. For example, to plot WF 4, 5, 6\nand 10:\n\nInput file\n\n```\nwannier_plot_list : 4-6, 10\n```",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/wannier90/parameters/#integer-wannier_plot_list",
+          "file_key": "wannier_plot_list",
+          "usage_count": 4
+        },
+        {
+          "name": "wannier_plot_supercell",
+          "type": "integer",
+          "default": "2",
+          "body_markdown": "The code generates the WFs on a grid corresponding to a\n'super-unit-cell'. If `wannier_plot_supercell` is provided as a single\ninteger, then the size of the super-unit-cell is\n`wannier_plot_supercell` times the size of the unit cell along all three\nlinear dimensions (the 'home' unit cell is kept approximately in the\nmiddle); otherwise, if three integers are provided, the size of the\nsuper-unit-cell is `wannier_plot_supercell(i)` times the size of the\nunit cell along the $i-$th linear dimension.\n\nThe default value is 2.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/wannier90/parameters/#integer-wannier_plot_supercell",
+          "file_key": "wannier_plot_supercell",
+          "usage_count": 15
+        },
+        {
+          "name": "wannier_plot_format",
+          "type": "character(len=20)",
+          "default": "",
+          "body_markdown": "WF can be plotted in either XCrySDen (xsf) format or Gaussian cube\nformat. The valid options for this parameter are:\n\n- `xcrysden` (default)\n\n- `cube`\n\nIf `wannier_plot_format=xsf`: the code outputs the WF on the entire\nsuper-unit-cell specified by `wannier_plot_supercell`.\n\nIf `wannier_plot_format=cube`: the code outputs the WF on a grid that is\nsmaller than the super-unit-cell specified by `wannier_plot_supercell`.\nThis grid is determined by `wannier_plot_mode`, `wannier_plot_radius`\nand `wannier_plot_scale`, described in detail below.\n\nThe code is able to output Gaussian cube files for systems with\nnon-orthogonal lattice vectors. Many visualisation programs (including\nXCrySDen), however, are only able to handle cube files for systems with\n*orthogonal* lattice vectors. One visualisation program that is capable\nof dealing with non-orthogonal lattice vectors is VESTA\n(http://jp-minerals.org/vesta/en/).\n\nNote\n\nIt's worth noting that another visualisation program, VMD\n(http://www.ks.uiuc.edu/Research/vmd), is able to deal with\ncertain special cases of non-orthogonal lattice vectors; see\nhttp://www.ks.uiuc.edu/Research/vmd/plugins/molfile/cubeplugin.html\nfor details.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/wannier90/parameters/#characterlen20-wannier_plot_format",
+          "file_key": "wannier_plot_format",
+          "usage_count": 1
+        },
+        {
+          "name": "wannier_plot_mode",
+          "type": "character(len=20)",
+          "default": "",
+          "body_markdown": "Choose the mode in which to plot the WF, either as a molecule or as a\ncrystal.\n\nThe valid options for this parameter are:\n\n- `crystal` (default)\n\n- `molecule`\n\nIf `wannier_plot_format=cube`:\n\n- if `wannier_plot_mode = molecule`, then wherever the WF centre sits\n    in the supercell, the origin of the cube is shifted (for the purpose\n    of plotting only, ie, nothing is done to the U matrices etc) to\n    coincide with the centre of mass of the atomic positions specified\n    by the user in the `.win` input file. These atomic positions are\n    also written to the cube file, so when it is visualised, the WF\n    appears superimposed on the molecular structure.\n\n- if `wannier_plot_mode = crystal`, then the WF is not shifted, but\n    instead the code searches for atoms that are within a radius of\n    `wannier_plot_scale` $\\times$ `wannier_plot_radius` of the WF centre\n    and writes the coordinates of these atoms to the cube file. In this\n    way, when the cube file is visualised, the WF appears superimposed\n    on the nearest atoms to the WF centre.\n\n- `crystal` mode can be used for molecules, and `molecule` mode can be\n    used for crystals.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/wannier90/parameters/#characterlen20-wannier_plot_mode",
+          "file_key": "wannier_plot_mode",
+          "usage_count": 1
+        },
+        {
+          "name": "wannier_plot_radius",
+          "type": "real(kind=dp)",
+          "default": "3",
+          "body_markdown": "If `wannier_plot_format=cube`, then `wannier_plot_radius` is the radius\nof the sphere that must fit inside the parallelepiped in which the WF is\nplotted. `wannier_plot_radius` must be greater than 0. Units are Å.\n\nThe default value is 3.5.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/wannier90/parameters/#realkinddp-wannier_plot_radius",
+          "file_key": "wannier_plot_radius",
+          "usage_count": 1
+        },
+        {
+          "name": "wannier_plot_scale",
+          "type": "real(kind=dp)",
+          "default": "1",
+          "body_markdown": "If `wannier_plot_format=cube` and `wannier_plot_mode=crystal`, then the\ncode searches for atoms that are within a radius of `wannier_plot_scale`\n$\\times$ `wannier_plot_radius` of the WF centre and writes the\ncoordinates of these atoms to the cube file. In this way, when the cube\nfile is visualised, the WF appears superimposed on the nearest atoms to\nthe WF centre. `wannier_plot_scale` must be greater than 0. This\nparameter is dimensionless.\n\nThe default value is 1.0.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/wannier90/parameters/#realkinddp-wannier_plot_scale",
+          "file_key": "wannier_plot_scale",
+          "usage_count": 0
+        },
+        {
+          "name": "wannier_plot_spinor_mode",
+          "type": "character(len=20)",
+          "default": "",
+          "body_markdown": "If `spinors = true` then this parameter controls the\nquantity to plot. For a spinor WF with components $[\\phi,\\psi]$ the\nquatity plotted is\n\n- `total` (default). $\\sqrt{[|\\phi|^2+|\\psi|^2]}$\n\n- `up`. $|\\phi|\\times sign(Re\\{\\phi\\})$ if\n    `wannier_plot_spinor_phase = true`, otherwise $|\\phi|$\n\n- `down`. $|\\psi|\\times sign(Re\\{\\psi\\})$ if\n    `wannier_plot_spinor_phase = true`, otherwise $|\\psi|$\n\nNote\n\nmaking a visual representation of a spinor WF is not as\nstraightforward as for a scalar WF. While a scalar WF is typically a\nreal valued function, a spinor WF is a complex, two component spinor.\n`wannier90` is able to plot several different quantities derived from a\nspinor WF which should give you a good idea of the nature of the WF.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/wannier90/parameters/#characterlen20-wannier_plot_spinor_mode",
+          "file_key": "wannier_plot_spinor_mode",
+          "usage_count": 0
+        },
+        {
+          "name": "wannier_plot_spinor_phase",
+          "type": "logical",
+          "default": "",
+          "body_markdown": "If `wannier_plot_spinor_phase = true` phase information will\nbe taken into account when plotting a spinor WF.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/wannier90/parameters/#logical-wannier_plot_spinor_phase",
+          "file_key": "wannier_plot_spinor_phase",
+          "usage_count": 0
+        },
+        {
+          "name": "bands_plot",
+          "type": "logical",
+          "default": "false",
+          "body_markdown": "If `bands_plot = true`, then the code will calculate the\nband structure, through Wannier interpolation, along the path in k-space\ndefined by `bands_kpath` using `bands_num_points` along the first\nsection of the path and write out an output file in a format specified\nby `bands_plot_format`.\n\nThe default value is `false`.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/wannier90/parameters/#logical-bands_plot",
+          "file_key": "bands_plot",
+          "usage_count": 54
+        },
+        {
+          "name": "bands_num_points",
+          "type": "integer",
+          "default": "",
+          "body_markdown": "If `bands_plot = true`, then the number of points along the\nfirst section of the bandstructure plot given by `kpoint_path`. Other\nsections will have the same density of k-points.\n\nThe default value for `bands_num_points` is 100.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/wannier90/parameters/#integer-bands_num_points",
+          "file_key": "bands_num_points",
+          "usage_count": 30
+        },
+        {
+          "name": "bands_plot_format",
+          "type": "character(len=20)",
+          "default": "",
+          "body_markdown": "Format in which to plot the interpolated band structure. The valid\noptions for this parameter are:\n\n- `gnuplot` (default)\n\n- `xmgrace`\n\nNote\n\nit is possible to request output in both formats eg\n`bands_format = gnuplot xmgrace`",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/wannier90/parameters/#characterlen20-bands_plot_format",
+          "file_key": "bands_plot_format",
+          "usage_count": 11
+        },
+        {
+          "name": "bands_plot_project",
+          "type": "integer(:)",
+          "default": "",
+          "body_markdown": "If present `wannier90` will compute the contribution of this set of WF\nto the states at each point of the interpolated band structure. The WF\nare numbered according to the seedname.wout file. The result is written\nas a third column in the `seedname_band.dat` file, and a corresponding\ngnuplot script to `seedname_band_proj.gnu`.\n\nFor example, to project on to WFs 2, 6, 7, 8 and 12:\n\nInput file\n\n```\nbands_plot_project : 2, 6-8, 12\n```",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/wannier90/parameters/#integer-bands_plot_project",
+          "file_key": "bands_plot_project",
+          "usage_count": 0
+        },
+        {
+          "name": "bands_plot_mode",
+          "type": "character(len=20)",
+          "default": "",
+          "body_markdown": "To interpolate the band structure along the k-point path, either use the\nSlater-Koster interpolation scheme or truncate the Hamiltonian matrix in\nthe WF basis. Truncation criteria are provided by `hr_cutoff` and\n`dist_cutoff`.\n\nThe valid options for this parameter are:\n\n- `s-k` (default)\n\n- `cut`",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/wannier90/parameters/#characterlen20-bands_plot_mode",
+          "file_key": "bands_plot_mode",
+          "usage_count": 1
+        },
+        {
+          "name": "bands_plot_dim",
+          "type": "integer",
+          "default": "",
+          "body_markdown": "Dimension of the system. If `bands_plot_dim < 3`\nand `bands_plot_mode = cut`, lattice vector\n$\\mathbf{R}=N_1 \\mathbf{A}_{1} + N_2 \\mathbf{A}_{2} + N_3 \\mathbf{A}_3$,\nwhere $N_i=0$ if $\\mathbf{A}_i$ is parallel to any of the confined\ndirections specified by `one_dim_axis`, are exclusively used in the band\nstructure interpolation.\n\nThe valid options for this parameter are:\n\n- 3 (default)\n\n- 2\n\n- 1",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/wannier90/parameters/#integer-bands_plot_dim",
+          "file_key": "bands_plot_dim",
+          "usage_count": 1
+        },
+        {
+          "name": "fermi_surface_plot",
+          "type": "logical",
+          "default": "false",
+          "body_markdown": "If `fermi_surface_plot = true`, then the code will\ncalculate, through Wannier interpolation, the eigenvalues on a regular\ngrid with `fermi_surface_num_points` in each direction. The code will\nwrite a file in bxsf format which can be read by XCrySDen in order to\nplot the Fermi surface.\n\nThe default value is `false`.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/wannier90/parameters/#logical-fermi_surface_plot",
+          "file_key": "fermi_surface_plot",
+          "usage_count": 0
+        },
+        {
+          "name": "fermi_surface_num_points",
+          "type": "integer",
+          "default": "",
+          "body_markdown": "If `fermi_surface_plot = true`, then the number of divisions\nin the regular k-point grid used to calculate the Fermi surface.\n\nThe default value for `fermi_surface_num_points` is 50.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/wannier90/parameters/#integer-fermi_surface_num_points",
+          "file_key": "fermi_surface_num_points",
+          "usage_count": 0
+        },
+        {
+          "name": "fermi_energy",
+          "type": "real(kind=dp)",
+          "default": "0",
+          "body_markdown": "The Fermi energy in eV.\nIf `fermi_energy` is specified, `fermi_energy_min`, `fermi_energy_max`,\nand `fermi_energy_step` should not be specified, and vice-versa.\n\nThe default value is 0.0\n\n- For Fermi surface:\n    This parameter is written into the bxsf file.\n\n- For transport:\n    The energy axis of the quantum conductance and\n    density of states data will be shifted rigidly by this amount.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/wannier90/parameters/#realkinddp-fermi_energy",
+          "file_key": "fermi_energy",
+          "usage_count": 45
+        },
+        {
+          "name": "fermi_energy_min",
+          "type": "real(kind=dp)",
+          "default": "No default",
+          "body_markdown": "Instead of specifyfing a single Fermi energy, it is possible to scan the\nFermi level over a range of values, and recompute certain quantities for\neach $\\varepsilon_F$. This is the minimum value in the range (in\neV).\n\nNote\n\nScanning the Fermi level is currently supported only by the\n`postw90` module `berry`, for `berry_task=ahc,morb`. For all other\nfunctionalities that require a knowledge of $\\varepsilon_F$, use\n`fermi_energy` instead.\n\nThere is no default value.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/wannier90/parameters/#realkinddp-fermi_energy_min",
+          "file_key": "fermi_energy_min",
+          "usage_count": 15
+        },
+        {
+          "name": "fermi_energy_max",
+          "type": "real(kind=dp)",
+          "default": "fermi_energy_min + 1",
+          "body_markdown": "The maximum value in the range of Fermi energies. Units are eV.\n\nThe default value is `fermi_energy_min + 1.0`.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/wannier90/parameters/#realkinddp-fermi_energy_max",
+          "file_key": "fermi_energy_max",
+          "usage_count": 15
+        },
+        {
+          "name": "fermi_energy_step",
+          "type": "real(kind=dp)",
+          "default": "0",
+          "body_markdown": "Difference between consecutive values of the Fermi energy when scanning\nfrom `fermi_energy_min` to `fermi_energy_max`. Units are eV.\n\nThe default value is 0.01.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/wannier90/parameters/#realkinddp-fermi_energy_step",
+          "file_key": "fermi_energy_step",
+          "usage_count": 15
+        },
+        {
+          "name": "fermi_surface_plot_format",
+          "type": "character(len=20)",
+          "default": "",
+          "body_markdown": "Format in which to plot the Fermi surface. The valid options for this\nparameter are:\n\n- `xcrysden` (default)",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/wannier90/parameters/#characterlen20-fermi_surface_plot_format",
+          "file_key": "fermi_surface_plot_format",
+          "usage_count": 0
+        },
+        {
+          "name": "write_hr",
+          "type": "logical",
+          "default": "false",
+          "body_markdown": "If `write_hr = true`, then the Hamiltonian matrix in the WF\nbasis will be written to a file `seedname_hr.dat`.\n\nThe default value is `false`.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/wannier90/parameters/#logical-write_hr",
+          "file_key": "write_hr",
+          "usage_count": 14
+        },
+        {
+          "name": "write_rmn",
+          "type": "logical",
+          "default": "false",
+          "body_markdown": "If `write_rmn = true`, then the position operator in the WF\nbasis will be written to a file `seedname_r.dat`.\n\nThe default value is `false`.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/wannier90/parameters/#logical-write_rmn",
+          "file_key": "write_rmn",
+          "usage_count": 3
+        },
+        {
+          "name": "write_bvec",
+          "type": "logical",
+          "default": "false",
+          "body_markdown": "If `write_bvec = true`, then the matrix elements of\nbvector and their weights will be written to a file `seedname.bvec`.\n\nThe default value is `false`.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/wannier90/parameters/#logical-write_bvec",
+          "file_key": "write_bvec",
+          "usage_count": 1
+        },
+        {
+          "name": "write_tb",
+          "type": "logical",
+          "default": "false",
+          "body_markdown": "If `write_tb = true`, then the lattice vectors, together\nwith the Hamiltonian and position-operator matrices in the WF basis,\nwill be written to a file `seedname_tb.dat`, in units of Angstrom and\neV.\n\nThe default value is `false`.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/wannier90/parameters/#logical-write_tb",
+          "file_key": "write_tb",
+          "usage_count": 0
+        },
+        {
+          "name": "write_ndegen_applied",
+          "type": "logical",
+          "default": "false",
+          "body_markdown": "If `write_ndegen_applied = true`, then `seedname_hr.dat`, `seedname_r.dat` and\n`seedname_tb.dat` are written on the *expanded* list of lattice vectors --- every\n$\\mathbf{R}+\\mathbf{T}$ that occurs in the Wigner-Seitz mapping of\n`use_ws_distance` --- with all degeneracy weights already divided out. The\nmatrix elements can then be interpolated with a plain Fourier sum,\n\n$$\nO_{mn}(\\mathbf{k}) = \\sum_{\\mathbf{R}} e^{i\\mathbf{k}\\cdot\\mathbf{R}}\\,\nO_{mn}(\\mathbf{R}),\n$$\n\nwith no degeneracy factors and no reference to `seedname_wsvec.dat`.\n\nThe file format does not change: the degeneracy block of `seedname_hr.dat` and\n`seedname_tb.dat` is still written, as all `1`s, so a reader that divides by it\nstill gets the right answer. `seedname_wsvec.dat` is still written with its true\ncontents, but its $\\mathbf{R}$ list no longer matches that of the other files\nand it must **not** be applied on top of them; see\n`seedname_wsvec.dat`.\n\nWith `use_ws_distance = false` the expanded list is the original one and the flag\nonly divides out the `ndegen` weights. This makes `seedname_r.dat`, which carries\nno degeneracy block of its own, self-contained.\n\nThis is the only way to write correct position matrix elements when\n`transl_inv_full = true` together with `use_ws_distance = true`: the\n$\\mathbf{b}$-dependent phase then depends on the Wigner-Seitz shift of each pair\nof Wannier functions, which the folded $\\mathbf{R}$ grid cannot represent. That\ncombination is rejected unless `write_ndegen_applied = true`.\n\nThe default value is `false`.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/wannier90/parameters/#logical-write_ndegen_applied",
+          "file_key": "write_ndegen_applied",
+          "usage_count": 3
+        },
+        {
+          "name": "transport",
+          "type": "logical",
+          "default": "",
+          "body_markdown": "If `transport = true`, then the code will calculate quantum\nconductance and density of states of a one-dimensional system. The\nresults will be written to files `seedname_qc.dat` and\n`seedname_dos.dat`, respectively. Since both quantities are a function\nof energy, they will be evaluated from `tran_win_min` to `tran_win_max`\nwith an interval of `tran_energy_step`.\n\nThe default value of this parameter is `false`.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/wannier90/parameters/#logical-transport",
+          "file_key": "transport",
+          "usage_count": 5
+        },
+        {
+          "name": "transport_mode",
+          "type": "character(len=20)",
+          "default": "",
+          "body_markdown": "If `transport_mode = bulk`, quantum conductance and density\nof states are calculated for a perfectly-periodic one-dimensional\nsystem. In this case, the transport part can either use the Hamiltonian\nmatrix in the WF basis generated by `wannier90` or a Hamiltonian matrix\nprovided by the external file `seedname_htB.dat`.\n\nIf `transport_mode = lcr`, quantum conductance and density\nof states are calculated for a system where semi-infinite, left and\nright leads are connected through a central conductor region. In this\ncase, the transport part will work independently from the\ndisentanglement and wannierise procedure. Details of the method is\ndescribed in Ref. 6.\n\nIf `tran_read_ht = true` then the Hamiltonian matrices\nmust be provided by the five external files:\n`seedname_htL.dat, seedname_htLC.dat, seedname_htC.dat, seedname_htCR.dat, seedname_htR.dat`.\nIf `tran_read_ht = false` then the Hamiltonian matrices\nare found automatically provided the supercell adheres to conditions\noutlined in Section\nAutomated lcr Transport Calculations: The 2c2 Geometry.\n\nThe valid options for this parameter are:\n\n- `bulk` (default)\n\n- `lcr`",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/wannier90/parameters/#characterlen20-transport_mode",
+          "file_key": "transport_mode",
+          "usage_count": 5
+        },
+        {
+          "name": "tran_win_min",
+          "type": "real(kind=dp)",
+          "default": "-3",
+          "body_markdown": "The lower bound of the energy window for the transport calculation.\nUnits are eV.\n\nThe default value is -3.0.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/wannier90/parameters/#realkinddp-tran_win_min",
+          "file_key": "tran_win_min",
+          "usage_count": 5
+        },
+        {
+          "name": "tran_win_max",
+          "type": "real(kind=dp)",
+          "default": "3",
+          "body_markdown": "The upper bound of the energy window for the transport calculation.\nUnits are eV.\n\nThe default value is 3.0.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/wannier90/parameters/#realkinddp-tran_win_max",
+          "file_key": "tran_win_max",
+          "usage_count": 5
+        },
+        {
+          "name": "tran_energy_step",
+          "type": "real(kind=dp)",
+          "default": "0",
+          "body_markdown": "Sampling interval of the energy values from `tran_win_min` to\n`tran_win_max`. Units are eV.\n\nThe default value is 0.01.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/wannier90/parameters/#realkinddp-tran_energy_step",
+          "file_key": "tran_energy_step",
+          "usage_count": 5
+        },
+        {
+          "name": "tran_num_bb",
+          "type": "integer",
+          "default": "0",
+          "body_markdown": "Size of a bulk Hamiltonian matrix. This number is equal to the number of\nWFs in one principal layer.\n\nA one-dimensional system can be viewed as an array of principal layers\nwhich are defined in a way that localized basis functions inside a\ncertain principal layer only interact with those in the nearest neighbor\nprincipal layer. In `wannier90` a principal layer will be an integer\nmultiple of a unit cell, and the size is determined by `hr_cutoff`\nand/or `dist_cutoff`. The criterion is rather arbitrary when WFs are\nadopted as a localized basis set, and it is up to a user's choice.\n\nThe default value is 0.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/wannier90/parameters/#integer-tran_num_bb",
+          "file_key": "tran_num_bb",
+          "usage_count": 2
+        },
+        {
+          "name": "tran_num_ll",
+          "type": "integer",
+          "default": "0",
+          "body_markdown": "Size of a left-lead Hamiltonian matrix. If\n`transport_mode = lcr` and\n`tran_read_ht = false` then `tran_num_ll` is the number of\nWannier functions in a principal layer.\n\nThe default value is 0.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/wannier90/parameters/#integer-tran_num_ll",
+          "file_key": "tran_num_ll",
+          "usage_count": 2
+        },
+        {
+          "name": "tran_num_rr",
+          "type": "integer",
+          "default": "0",
+          "body_markdown": "Size of a right-lead Hamiltonian matrix.\n\nThe default value is 0.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/wannier90/parameters/#integer-tran_num_rr",
+          "file_key": "tran_num_rr",
+          "usage_count": 0
+        },
+        {
+          "name": "tran_num_cc",
+          "type": "integer",
+          "default": "0",
+          "body_markdown": "Size of a conductor Hamiltonian matrix.\n\nThe default value is 0.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/wannier90/parameters/#integer-tran_num_cc",
+          "file_key": "tran_num_cc",
+          "usage_count": 0
+        },
+        {
+          "name": "tran_num_lc",
+          "type": "integer",
+          "default": "0",
+          "body_markdown": "Number of columns in a left-lead_conductor Hamiltonian matrix. Number of\nrows must be equal to `tran_num_ll`.\n\nThe default value is 0.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/wannier90/parameters/#integer-tran_num_lc",
+          "file_key": "tran_num_lc",
+          "usage_count": 0
+        },
+        {
+          "name": "tran_num_cr",
+          "type": "integer",
+          "default": "0",
+          "body_markdown": "Number of rows in a conductor_right-lead Hamiltonian matrix. Number of\ncolumns must be equal to `tran_num_rr`.\n\nThe default value is 0.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/wannier90/parameters/#integer-tran_num_cr",
+          "file_key": "tran_num_cr",
+          "usage_count": 0
+        },
+        {
+          "name": "tran_num_cell_ll",
+          "type": "integer",
+          "default": "0",
+          "body_markdown": "Number of unit cells in one principal layer of left lead. Used if\n`transport_mode = lcr` and\n`tran_read_ht = false`.\n\nThe default value is 0.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/wannier90/parameters/#integer-tran_num_cell_ll",
+          "file_key": "tran_num_cell_ll",
+          "usage_count": 2
+        },
+        {
+          "name": "tran_num_cell_rr",
+          "type": "integer",
+          "default": "0",
+          "body_markdown": "Number of unit cells in one principal layer of right lead. Not used at\npresent.\n\nThe default value is 0.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/wannier90/parameters/#integer-tran_num_cell_rr",
+          "file_key": "tran_num_cell_rr",
+          "usage_count": 0
+        },
+        {
+          "name": "tran_num_bandc",
+          "type": "integer",
+          "default": "0",
+          "body_markdown": "Half-bandwidth+1 of a band-diagonal conductor Hamiltonian matrix.\n\nThe Hamiltonian matrix of a central conductor part, which is read from\n`seedname_htC.dat`, will be diagonally dominant when `tran_num_cc` is\nvery large. `tran_num_bandc` is used to construct a compact matrix which\ncontains the non-zero band-diagonal part of a full conductor Hamiltonian\nmatrix. Setting this parameter is only meaningful when `tran_num_bandc`\nis greater than `tran_num_lc` and `tran_num_cr`.\n\nThe default value is 0.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/wannier90/parameters/#integer-tran_num_bandc",
+          "file_key": "tran_num_bandc",
+          "usage_count": 0
+        },
+        {
+          "name": "tran_write_ht",
+          "type": "logical",
+          "default": "false",
+          "body_markdown": "If `tran_write_ht = true`, then the Hamiltonian matrix\nformatted for the transport calculation will be written to a file\n`seedname_htB.dat`.\n\nThe default value is `false`.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/wannier90/parameters/#logical-tran_write_ht",
+          "file_key": "tran_write_ht",
+          "usage_count": 0
+        },
+        {
+          "name": "tran_read_ht",
+          "type": "logical",
+          "default": "false",
+          "body_markdown": "If `tran_write_ht = true`, then the Hamiltonian matrix\nformatted for the transport calculation will be read from a set of files\ndescribed in the parameter `transport_mode`. Set\n`tran_write_ht = false` to perform automated lcr\ncalculations (see Section\nAutomated lcr Transport Calculations: The 2c2 Geometry).\n\nThe default value is `false`.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/wannier90/parameters/#logical-tran_read_ht",
+          "file_key": "tran_read_ht",
+          "usage_count": 3
+        },
+        {
+          "name": "tran_easy_fix",
+          "type": "logical",
+          "default": "false",
+          "body_markdown": "Only used in automated lcr transport calculations. When the parities of\nthe WFs are enforced, `wannier90` compares the signature of each WF with\nthat of the corresponding WF in the first principal layer. If\n`tran_easy_fix = true`, any WF whose first signature\ncomponent is found to be negative has its sign switched, and the\nsignature and the corresponding row and column of the Hamiltonian are\nupdated accordingly. This is a simple fix that is often enough to make\nthe signatures of equivalent WFs match.\n\nThe default value is `false`.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/wannier90/parameters/#logical-tran_easy_fix",
+          "file_key": "tran_easy_fix",
+          "usage_count": 0
+        },
+        {
+          "name": "tran_use_same_lead",
+          "type": "logical",
+          "default": "true",
+          "body_markdown": "If `tran_use_same_lead = true`, then the left and the right\nleads are the same. In this case, `seedname_htR.dat` is not required.\n\nThe default value is `true`.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/wannier90/parameters/#logical-tran_use_same_lead",
+          "file_key": "tran_use_same_lead",
+          "usage_count": 0
+        },
+        {
+          "name": "tran_group_threshold",
+          "type": "real(kind=dp)",
+          "default": "",
+          "body_markdown": "Used to group and sort Wannier functions according to the positions of\ntheir centres. Wannier functions in a group are within\n`tran_group_threshold` from one another in `x,y` and `z` directions.\nUnits are Å\n\nThe default is 0.15",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/wannier90/parameters/#realkinddp-tran_group_threshold",
+          "file_key": "tran_group_threshold",
+          "usage_count": 0
+        },
+        {
+          "name": "translation_centre_frac",
+          "type": "real(kind=dp)(3)",
+          "default": "(0",
+          "body_markdown": "Centre of the unit cell to which the final Wannier centres are\ntranslated. Numbers are in fractional coordinates with respect to the\nlattice vectors.\n\nThe default value is (0.0,0.0,0.0).",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/wannier90/parameters/#realkinddp-translation_centre_frac3",
+          "file_key": "translation_centre_frac",
+          "usage_count": 5
+        },
+        {
+          "name": "use_ws_distance",
+          "type": "logical",
+          "default": "true",
+          "body_markdown": "Improves the interpolation of the k-space Hamiltonian, by applying a\ntranslation to each WF by a basis vector of the super-lattice that\nminimises the distance between their centres. The translation is\ndependent on both WF and on the unit cell vector to which they belong,\ni.e., translate function $W_j({\\bf r}-{\\bf R})$ inside the Wigner-Seitz\ncell centred on WF $W_i({\\bf r})$.\n\nFor a longer explanation, see\nChapter Some notes on the interpolation.\n\nIf `false` the code puts all the WF in the home cell, only possible\nchoice until wannier90 v2.0.1.\n\nThe default value is `true` (default changed since v.3.0). Introduced in\nv2.1.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/wannier90/parameters/#logical-use_ws_distance",
+          "file_key": "use_ws_distance",
+          "usage_count": 79
+        },
+        {
+          "name": "ws_distance_tol",
+          "type": "real(kind=dp)",
+          "default": "$10^{-5}$",
+          "body_markdown": "Tolerance when determining whether two values\n$\\|\\mathbf{d}_{ij\\mathbf{R}} + \\tilde{\\mathbf{R}}_{nml} \\|$ and\n$\\|\\mathbf{d}_{ij\\mathbf{R}} + \\tilde{\\mathbf{R}}_{n'm'l'} \\|$ (as\ndefined in\nchapter Some notes on the interpolation)\nfor the shortest distance between two\nWannier functions are equivalent. If the difference in distance (in\nAngstrom) is less than `ws_distance_tol`, they are taken to be\nequivalent.\n\nThe default value is $10^{-5}$.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/wannier90/parameters/#realkinddp-ws_distance_tol",
+          "file_key": "ws_distance_tol",
+          "usage_count": 0
+        },
+        {
+          "name": "write_u_matrices",
+          "type": "logical",
+          "default": "false",
+          "body_markdown": "Write the $\\mathbf{U}^{(\\mathbf{k})}$ and\n$\\mathbf{U}^{\\mathrm{dis}(\\mathbf{k})}$ matrices obtained at the end of\nwannierization to files `seedname_u.mat` and `seedname_u_dis.mat`,\nrespectively.\n\nThe default value is `false`.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/wannier90/parameters/#logical-write_u_matrices",
+          "file_key": "write_u_matrices",
+          "usage_count": 2
+        },
+        {
+          "name": "hr_cutoff",
+          "type": "real(kind=dp)",
+          "default": "0",
+          "body_markdown": "The absolute value of the smallest matrix element of the Hamiltonian in\nthe WF basis. If $h_{mn}(\\mathbf{R})>\\:$`hr_cutoff`, then the matrix\nelement $h_{mn}(\\mathbf{R})$ is retained and used in the band structure\ninterpolation (when `bands_plot_mode = cut`) or in the\ntransport calculation. Otherwise it is deemed to be insignificant and is\ndiscarded. Units are eV.\n\nThe default value is 0.0.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/wannier90/parameters/#realkinddp-hr_cutoff",
+          "file_key": "hr_cutoff",
+          "usage_count": 0
+        },
+        {
+          "name": "dist_cutoff",
+          "type": "real(kind=dp)",
+          "default": "1000",
+          "body_markdown": "The largest distance between two WFs for which the Hamiltonian matrix\nelement is retained and used in the band interpolation (when\n`bands_plot_mode = cut`) or in the transport calculation.\nUnits are Å.\n\nThe default value is 1000.0.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/wannier90/parameters/#realkinddp-dist_cutoff",
+          "file_key": "dist_cutoff",
+          "usage_count": 5
+        },
+        {
+          "name": "dist_cutoff_hc",
+          "type": "real(kind=dp)",
+          "default": "the value of",
+          "body_markdown": "As `dist_cutoff`, but applied only when building the Hamiltonian of the\nconductor region `hC` in an automated lcr transport calculation (see\nSection\nAutomated lcr Transport Calculations: The 2c2 Geometry).\nThis makes it possible to keep longer-range matrix elements inside the\nconductor than in the leads. Units are Å.\n\nThe default value is the value of `dist_cutoff`.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/wannier90/parameters/#realkinddp-dist_cutoff_hc",
+          "file_key": "dist_cutoff_hc",
+          "usage_count": 0
+        },
+        {
+          "name": "dist_cutoff_mode",
+          "type": "character(len=20)",
+          "default": "",
+          "body_markdown": "Dimension in which the distance between two WFs is calculated. The\nvector connecting two WFs may be projected to a line (`one_dim`) or a\nplane (`two_dim`). The size of the projected vector is calculated, and\n`dist_cutoff` is applied. When `one_dim` or `two_dim` is used,\n`one_dim_axis` must be given to specify extended or confined direction.\n\nThe valid options for this parameter are:\n\n- `three_dim` (default)\n\n- `two_dim`\n\n- `one_dim`",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/wannier90/parameters/#characterlen20-dist_cutoff_mode",
+          "file_key": "dist_cutoff_mode",
+          "usage_count": 5
+        },
+        {
+          "name": "one_dim_axis",
+          "type": "character(len=20)",
+          "default": "No default",
+          "body_markdown": "Extended direction for a one-dimensional system or confined direction\nfor a two-dimensional system. This direction must be parallel to one of\nthe Cartesian axes.\n\nThe valid options for this parameter are:\n\n- `x`\n\n- `y`\n\n- `z`\n\nNo default.\n\n- N. Marzari and D. Vanderbilt. Maximally localized generalized wannier functions for composite energy bands. *Phys. Rev. B*, 56:12847, 1997. ↩↩\n\n- F. Gygi, J. L. Fattebert, and E. Schwegler. Computation of maximally localized wannier functions using a simultaneous diagonalization algorithm. *Comput. Phys. Commun.*, 155:1–6, 2003. ↩\n\n- I. Souza, N. Marzari, and D. Vanderbilt. Maximally localized wannier functions for entangled energy bands. *Phys. Rev. B*, 65:035109, 2001. ↩↩\n\n- R. Sakuma. Symmetry-adapted wannier functions in the maximal localization procedure. *Phys. Rev. B*, 87:235109, 2013. ↩↩↩\n\n- Runzhi Wang, Emanuel A. Lazar, Hyowon Park, Andrew J. Millis, and Chris A. Marianetti. Selectively localized wannier functions. *Physical Review B*, 10 2014. doi:10.1103/PhysRevB.90.165125. ↩↩\n\n- Marco Buongiorno Nardelli. Electronic transport in extended systems: application to carbon nanotubes. *Phys. Rev. B*, 60:7828, 1999. ↩\n\n    2026-09-17\n\n    2024-02-16\n\nvar target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith(\"__tabbed_\"))\n\n  Back to top",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/wannier90/parameters/#characterlen20-one_dim_axis",
+          "file_key": "one_dim_axis",
+          "usage_count": 5
+        }
+      ],
+      "constructs": [
+        {
+          "name": "kpoint_path",
+          "type": "",
+          "default": "No default",
+          "body_markdown": "Defines the path in k-space along which to calculate the bandstructure.\nEach line gives the start and end point (with labels) for a section of\nthe path. Values are in fractional coordinates with respect to the\nprimitive reciprocal lattice vectors.\n\nInput file\n\n```\nbegin kpoint_path\n```\n\n$$\n\\begin{array}{cccccccc}\nG & 0.0 & 0.0 & 0.0 & L & 0.0 & 0.0 & 1.0 \\\\\nL & 0.0 & 0.0 & 1.0 & N & 0.0 & 1.0 & 1.0 \\\\\n\\vdots\n\\end{array}\n$$\n\nInput file\n\n```\nend kpoint_path\n```\n\nThere is no default",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/wannier90/parameters/#kpoint_path"
+        },
+        {
+          "name": "explicit_kpath and explicit_kpath_labels",
+          "type": "",
+          "default": "",
+          "body_markdown": "If `explicit_kpath_labels` and `explicit_kpath` are present in the input,\nthe band interpolation code will use an explicitly provided list of k-points\nspecified by `explicit_kpath`, instead of using `bands_num_points` to automatically\ngenerate a list of k-points:\n\nInput file\n\n```\nbegin explicit_kpath\n  0.500000 0.500000 0.500000\n  0.450000 0.450000 0.450000\n  0.400000 0.400000 0.400000\n...\nend explicit_kpath\n```\n\nand\n\nInput file\n\n```\nbegin explicit_kpath_labels\n  L 0.50000 0.50000 0.5000\n  G 0.00000 0.00000 0.0000\n  X 0.50000 0.00000 0.5000\n...\nend explicit_kpath_labels\n```",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/wannier90/parameters/#explicit_kpath-and-explicit_kpath_labels"
+        },
+        {
+          "name": "ws_search_size",
+          "type": "",
+          "default": "generally sufficient, but might need to be",
+          "body_markdown": "Maximum absolute value for the integers $n,m,l$ that identify the\nsuper-lattice vectors $\\tilde{\\mathbf{R}}_{nml}$ (see\nchapter Some notes on the interpolation) when\nsearching for points inside the\nWigner-Seitz cell. If `ws_search_size` is provided as a single integer,\nthen the number of repetitions of the Born-von Karman cell is the same\nalong all three linear dimensions; otherwise, if three integers are\nprovided, the number of repetitions along the $i-$th linear dimension is\n`ws_search_size(i)`. The variable is used both in `hamiltonian.F90` and\nin `ws_distance.F90`. In the latter case, its value is incremented by\none in order to account for WFs whose centre wanders away from the\noriginal reference unit cell.\nThe default value is generally sufficient, but might need to be\nincreased in case of elongated cells.\n\nThe default value is 2.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/wannier90/parameters/#ws_search_size"
+        }
+      ]
+    },
+    {
+      "name": "Global variables",
+      "dir": "global_variables",
+      "page_dir": "postw90",
+      "page": "postw90.x",
+      "note": "postw90 全局量：后处理 k 网格、有效模型、能带插值",
+      "params": [
+        {
+          "name": "kmesh",
+          "type": "integer(:)",
+          "default": "",
+          "body_markdown": "Dimensions of the interpolation grid used in `postw90.x`.\n\n*Not to be confused with the `mp_grid` input flag, which instead\nspecifies the Monkhorst--Pack grid used in the ab-initio calculation!*\n\nIf three integers $l$ $m$ $n$ are given, the reciprocal-space cell\nsubtended by the three primitive translations is sampled on a uniform\n$l\\times m\\times n$ grid (including $\\Gamma$). If only one integer $m$\nis given, an $m\\times m\\times m$ grid is used.\n\nIf you use a module which needs a k-mesh, either `kmesh_spacing` or\n`kmesh` must be defined.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/postw90/postw90params/#integer-kmesh",
+          "file_key": "kmesh",
+          "usage_count": 12
+        },
+        {
+          "name": "kmesh_spacing",
+          "type": "real(kind=dp)",
+          "default": "",
+          "body_markdown": "An alternative way of specifying the interpolation grid. This flag\ndefines the minimum distance for neighboring $k$ points along each of\nthe three directions in $k$ space.\n\nThe units are Å$^{-1}$.\n\nIf you use a module which needs a k-mesh, either `kmesh_spacing` or\n`kmesh` must be defined.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/postw90/postw90params/#realkinddp-kmesh_spacing",
+          "file_key": "kmesh_spacing",
+          "usage_count": 0
+        },
+        {
+          "name": "effective_model",
+          "type": "logical",
+          "default": "false",
+          "body_markdown": "If `true`, `postw90` does not read `seedname.chk`, but takes the matrix\nelements of the operators in the Wannier basis directly from text files:\nthe Hamiltonian $H(\\mathbf{R})$ from `seedname_HH_R.dat` and, for the\nmodules that need it, the position operator\n$\\mathbf{A}(\\mathbf{R})$ from `seedname_AA_R.dat`. The number of\nWigner--Seitz points and `num_wann` are read from the header of\n`seedname_HH_R.dat`, and the input keywords `num_bands`, `mp_grid` and\n`kpoints` are then neither required nor used. This makes it possible to\nrun the interpolation machinery of `postw90` on a tight-binding model\nthat did not come from a Wannierisation.\n\nOnly these two operators can be supplied this way: there is no\nfile-reading path for $B(\\mathbf{R})$, $C(\\mathbf{R})$,\n$S(\\mathbf{R})$ or the spin-current matrices, so only the tasks that\nneed no more than $H$ and $\\mathbf{A}$ can be run in this mode.\n`scissors_shift` is not implemented either, and stops the run if given.\nNote finally that `seedname.eig` is still opened if it is present; its\ncontents are simply not used.\n\nThe default value is `false`.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/postw90/postw90params/#logical-effective_model",
+          "file_key": "effective_model",
+          "usage_count": 0
+        },
+        {
+          "name": "wanint_kpoint_file",
+          "type": "logical",
+          "default": "false",
+          "body_markdown": "If `true`, the interpolation is carried out on an explicit list of\nk-points with weights, read from a file named `kpoint.dat`, instead of\non the uniform mesh generated from `kmesh`. Note that this file name is\nfixed and does not depend on the seedname.\n\nThe intended use is to sample only the irreducible wedge of the\nBrillouin zone, giving each k-point the weight of its symmetry star, so\nthat fewer points are needed for the same accuracy. The first line of\nthe file contains the number of k-points; each of the following lines\ncontains the three reduced coordinates of a k-point followed by its\nweight. The weights should add up to the same total as on a full uniform\nmesh, where each of the $N_{1}N_{2}N_{3}$ points carries a weight of\n$1/(N_{1}N_{2}N_{3})$. The k-points are distributed over the MPI ranks\nin the order in which they appear in the file.\n\nThe flag is honoured by the `berry`, `dos` and `spin` modules. It cannot\nbe combined with `tetrahedron_method`. Note that `berry_kmesh` (or\n`kmesh`) must still be given even when the k-points come from the file,\nbecause its nominal value is what sets up the adaptive smearing in the\n`kubo` part of the `berry` module.\n\nThe default value is `false`.\n\nWarning\n\nSampling the irreducible wedge is safe for the density of states,\nbut not in general: the code itself warns that \"IBZ implementation is\ncurrently limited to simple cases\" and asks you to check the results\nagainst a full Brillouin-zone calculation. Treat anything other than\na `dos` run with this flag as something to validate.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/postw90/postw90params/#logical-wanint_kpoint_file",
+          "file_key": "wanint_kpoint_file",
+          "usage_count": 0
+        },
+        {
+          "name": "adpt_smr",
+          "type": "logical",
+          "default": "true",
+          "body_markdown": "Determines whether to use an adaptive scheme for broadening the DOS and\nsimilar quantities defined on the energy axis. If `true`, the values for\nthe smearing widths are controlled by the flag `adpt_smr_fac`.\n\nThe default value is `true`.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/postw90/postw90params/#logical-adpt_smr",
+          "file_key": "adpt_smr",
+          "usage_count": 0
+        },
+        {
+          "name": "adpt_smr_fac",
+          "type": "real(kind=dp)",
+          "default": "$\\sqrt{2}$",
+          "body_markdown": "The width $\\eta_{n{\\bf k}}$ of the broadened delta function used to\ndetermine the contribution to the spectral property (DOS, ...) from\nband $n$ at point ${\\bf k}$ is calculated as\n$\\eta_{n{\\bf k}}=\\alpha\\vert \\nabla_{\\bf k}\n\\varepsilon_{n{\\bf k}}\\vert \\Delta k,$ where $\\varepsilon_{n{\\bf k}}$\nis the energy eigenvalue and the dimensionless factor $\\alpha$ is given\nby `adpt_smr_fac`. $\\Delta k$ is taken to be the largest of the mesh\nspacings along the three reciprocal lattice vectors ${\\bf b_1}$, ${\\bf\n  b_2}$, and ${\\bf b_3}$. If the calculated value of $\\eta_{n{\\bf\n    k}}$ exceeds `adpt_smr_max`, the latter value is used.\n\nThe default value is $\\sqrt{2}$.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/postw90/postw90params/#realkinddp-adpt_smr_fac",
+          "file_key": "adpt_smr_fac",
+          "usage_count": 0
+        },
+        {
+          "name": "adpt_smr_max",
+          "type": "real(kind=dp)",
+          "default": "1",
+          "body_markdown": "See description given immediately above.\n\nThe units are eV. The default value is 1.0.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/postw90/postw90params/#realkinddp-adpt_smr_max",
+          "file_key": "adpt_smr_max",
+          "usage_count": 0
+        },
+        {
+          "name": "smr_type",
+          "type": "character(len=120)",
+          "default": "gauss",
+          "body_markdown": "Defines the analytical form used for the broadened delta function in the\ncomputation of the DOS and similar quantities defined on the energy\naxis.\n\n- `gauss`: Gaussian smearing\n\n- `m-pN`: derivative of the $N$-th order Methfessel-Paxton function\n    ($N\\geq 0$). Example: `m-p2` for the second-order Methfessel-Paxton\n    function. If only `m-p` is provided, the first-order function is\n    used, i.e., it is equivalent to `m-p1`.\n\n- `m-v` or `cold`: derivative of the Marzari--Vanderbilt cold-smearing\n    function\n\n- `f-d`: derivative of the Fermi-Dirac distribution function\n\nThe default value is `gauss`.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/postw90/postw90params/#characterlen120-smr_type",
+          "file_key": "smr_type",
+          "usage_count": 3
+        },
+        {
+          "name": "smr_fixed_en_width",
+          "type": "real(kind=dp)",
+          "default": "0 eV",
+          "body_markdown": "Energy width for the smearing function for the DOS. Used only if\n`adpt_smr` is `false`.\n\nThe units are eV. The default value is 0 eV. Note that if the width is\nsmaller than twice the energy step (e.g. `dos_energy_step` for the `dos`\nmodule), the DOS will be unsmeared (thus the default is to have an\nunsmeared properties when `adpt_smr` is set to `false`.).",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/postw90/postw90params/#realkinddp-smr_fixed_en_width",
+          "file_key": "smr_fixed_en_width",
+          "usage_count": 0
+        },
+        {
+          "name": "smr_max_arg",
+          "type": "real(kind=dp)",
+          "default": "5",
+          "body_markdown": "Cut-off on the argument of the broadened delta function. A state whose\nenergy $\\epsilon$ satisfies\n$|\\epsilon-\\epsilon_{F}|/\\eta >$ `smr_max_arg`, where $\\eta$ is the\nsmearing width, gives a negligible contribution and is skipped. This is\npurely a way of saving time and does not change the result appreciably,\nprovided the value is not made too small.\n\nThe default value is 5.0.\n\nNote\n\nAlthough this is a global variable, the cut-off is at present\nimplemented only in the `gyrotropic` module, where it may also be set\nseparately through `gyrotropic_smr_max_arg`. The other modules ignore it.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/postw90/postw90params/#realkinddp-smr_max_arg",
+          "file_key": "smr_max_arg",
+          "usage_count": 0
+        },
+        {
+          "name": "num_elec_per_state",
+          "type": "integer",
+          "default": "1 if",
+          "body_markdown": "Number of electrons per state. It can only take the values one or two.\n\nThe default value is 1 if `spinors=true`, 2 otherwise.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/postw90/postw90params/#integer-num_elec_per_state",
+          "file_key": "num_elec_per_state",
+          "usage_count": 2
+        },
+        {
+          "name": "scissors_shift",
+          "type": "real(kind=dp)",
+          "default": "0 eV (i",
+          "body_markdown": "Scissors shift applied to the conduction bands.\n\nNote\n\nThis variable is deprecated and will be removed in future\nversions of the code. This applies the scissors shift only to the\nHamiltonian, but also other matrices might need to be updated if a\nscissors shift is applied. If you are using BoltzWann, consider using\n`boltz_bandshift` instead. If you are calculating spin Hall\nconductivity, consider using `shc_bandshift` instead.\n\nThe units are eV. The default value is 0 eV (i.e., no scissors shift\napplied).",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/postw90/postw90params/#realkinddp-scissors_shift",
+          "file_key": "scissors_shift",
+          "usage_count": 3
+        },
+        {
+          "name": "num_valence_bands",
+          "type": "integer",
+          "default": "No default",
+          "body_markdown": "Number of valence bands of the system. Used in different modules and for\nthe scissors shift.\n\nNo default value.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/postw90/postw90params/#integer-num_valence_bands",
+          "file_key": "num_valence_bands",
+          "usage_count": 5
+        },
+        {
+          "name": "spin_decomp",
+          "type": "logical",
+          "default": "false",
+          "body_markdown": "If `true`, extra columns are added to some output files (such as\n`seedname-dos.dat` for the `dos` module, and analogously for the `berry`\nand `BoltzWann` modules).\n\nFor the `dos` and `BoltzWann` modules, two further columns are\ngenerated, which contain the decomposition of the required property\n(e.g., total or orbital-projected DOS) of a spinor calculation into\nup-spin and down-spin parts (relative to the quantization axis defined\nby the input variables `spin_axis_polar` and `spin_axis_azimuth`). For\nthe `berry` module with `berry_task = kubo`, three extra columns are\nadded to `seedname-jdos.dat`, containing the decomposition of the JDOS\ninto up $\\rightarrow$ up, down $\\rightarrow$ down, and spin-flip\ntransitions. In the same way, six extra columns are added to the data\nfiles `seedname-kubo*.dat` where the complex optical conductivity is\nstored.\n\nThe file `seedname.spn` must be present at input. Furthermore, if this\nvariable is set to `true` it requires `num_elec_per_state = 1`.\n\nThe default value is `false`.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/postw90/postw90params/#logical-spin_decomp",
+          "file_key": "spin_decomp",
+          "usage_count": 1
+        },
+        {
+          "name": "spin_axis_polar",
+          "type": "real(kind=dp)",
+          "default": "0",
+          "body_markdown": "Polar angle of the spin quantization axis.\n\nThe units are degrees. The default value is 0.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/postw90/postw90params/#realkinddp-spin_axis_polar",
+          "file_key": "spin_axis_polar",
+          "usage_count": 0
+        },
+        {
+          "name": "spin_axis_azimuth",
+          "type": "real(kind=dp)",
+          "default": "0",
+          "body_markdown": "Azimuthal angle of the spin quantization axis.\n\nThe units are degrees. The default value is 0.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/postw90/postw90params/#realkinddp-spin_axis_azimuth",
+          "file_key": "spin_axis_azimuth",
+          "usage_count": 0
+        },
+        {
+          "name": "spin_moment",
+          "type": "logical",
+          "default": "false",
+          "body_markdown": "Determines whether to evaluate the spin moment.\n\nThe default value is `false`.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/postw90/postw90params/#logical-spin_moment",
+          "file_key": "spin_moment",
+          "usage_count": 2
+        },
+        {
+          "name": "spin_kmesh",
+          "type": "integer(:)",
+          "default": "",
+          "body_markdown": "Overrides the `kmesh` global variable (see\nSec. Global variables) for the evaluation of the\nspin moment.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/postw90/postw90params/#integer-spin_kmesh",
+          "file_key": "spin_kmesh",
+          "usage_count": 0
+        },
+        {
+          "name": "spin_kmesh_spacing",
+          "type": "real(kind=dp)",
+          "default": "",
+          "body_markdown": "Overrides the `kmesh_spacing` global variable (see\nSec. Global variables) for the evaluation of the\nspin moment.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/postw90/postw90params/#realkinddp-spin_kmesh_spacing",
+          "file_key": "spin_kmesh_spacing",
+          "usage_count": 0
+        },
+        {
+          "name": "uHu_formatted",
+          "type": "logical",
+          "default": "",
+          "body_markdown": "If `uHu_formatted`=`true`, then the uHu matrix elements will be read\nfrom disk as formatted (ie ASCII) files; otherwise they will be read as\nunformatted files.\n\nThe default value of this parameter is `false`.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/postw90/postw90params/#logical-uhu_formatted",
+          "file_key": "uHu_formatted",
+          "usage_count": 22
+        },
+        {
+          "name": "spn_formatted",
+          "type": "logical",
+          "default": "false",
+          "body_markdown": "If `spn_formatted`=`true`, then the spin matrix elements will be read\nfrom disk as formatted (ie ASCII) files; otherwise they will be read as\nunformatted files. Unformatted is generally preferable as the files will\ntake less disk space and I/O is significantly faster. However such files\nwill not be transferable between all machine architectures and formatted\nfiles should be used if transferability is required (i.e., for test\ncases).\n\nThe default value is `false`.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/postw90/postw90params/#logical-spn_formatted",
+          "file_key": "spn_formatted",
+          "usage_count": 14
+        },
+        {
+          "name": "berry_curv_unit",
+          "type": "character(len=20)",
+          "default": "ang2",
+          "body_markdown": "Unit in which the Berry curvature is specified at input (in\n`berry_curv_adpt_kmesh_thresh`) or written to file (when\n`kpath_task=curv` or `kpath_task=shc` or `kslice_task=curv` or\n`kslice_task=shc`).\n\n- `ang2`: Angstrom$^2$\n\n- `bohr2`: Bohr$^2$ (atomic units)\n\nThe default value is `ang2`.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/postw90/postw90params/#characterlen20-berry_curv_unit",
+          "file_key": "berry_curv_unit",
+          "usage_count": 8
+        },
+        {
+          "name": "sc_use_eta_corr",
+          "type": "logical",
+          "default": "true",
+          "body_markdown": "If `sc_use_eta_corr=true`, apply the finite-eta correction of the shift\ncurrent (Eq. (19) of Ref. 1). Without the\ncorrection, the convention of the Bloch sum (determined by\n`sc_phase_conv`) can affect the computed shift-current spectra. See Ref.\n1 for details.\n\nThe default value is `true`.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/postw90/postw90params/#logical-sc_use_eta_corr",
+          "file_key": "sc_use_eta_corr",
+          "usage_count": 2
+        },
+        {
+          "name": "transl_inv",
+          "type": "logical",
+          "default": "false",
+          "body_markdown": "If `transl_inv=true`, the Marzari-Vanderbilt formula is used\nfor diagonal part of position matrix elements, or equivalently,\nfor the wannier centres\n\n$$\n\\mathbf{r}_i = - \\frac{1}{N_{\\mathbf{k}}}\n\\sum_{\\mathbf{k},\\mathbf{b}} c_{\\mathbf{b}}\n\\mathbf{b} \\, \\text{Im} \\ln M_{ii}^{(\\mathbf{k,b})}\n$$\n\ninstead of the naive finite difference formula.\n\n$$\n\\mathbf{r}_i = \\frac{i}{N_{\\mathbf{k}}}\n\\sum_{\\mathbf{k},\\mathbf{b}} c_{\\mathbf{b}} \\mathbf{b}\n\\, M_{ii}^{(\\mathbf{k,b})}\n$$\n\nwhere $M_{ij}^{(\\mathbf{k,b})}$ is the overlap matrix in the Wannier gauge.\n\n$$\nM_{ij}^{(\\mathbf{k,b})} = \\sum_{m,n}\nU_{im}^{\\dagger (\\mathbf{k})} \\langle u_{m\\mathbf{k}}^{(\\text{H})}\n| u_{n\\mathbf{k+b}}^{(\\text{H})} \\rangle U_{nj}^{(\\mathbf{k+b})}\n$$\n\nThe default value is `false`.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/postw90/postw90params/#logical-transl_inv",
+          "file_key": "transl_inv",
+          "usage_count": 3
+        },
+        {
+          "name": "transl_inv_full",
+          "type": "logical",
+          "default": "false",
+          "body_markdown": "If `transl_inv_full=true`, the translationally-invariant finite difference\nformula is used for the computation of position and related matrix elements.\nFor example, the naive finite difference formula used in the computation of\noff-diagonal position matrix elements is\n\n$$\n\\mathbf{A}_{ij;\\mathbf{R}} = \\langle w_{i\\mathbf{0}} | \\hat{\\mathbf{r}}\n| w_{j\\mathbf{R}} \\rangle = \\frac{i}{N_{\\mathbf{k}}} \\sum_{\\mathbf{k},\n\\mathbf{b}} c_{\\mathbf{b}} \\mathbf{b} \\, e^{-i\\mathbf{k} \\cdot \\mathbf{R}}\nM_{ij}^{(\\mathbf{k,b})} \\, .\n$$\n\nFor the `transl_inv_full=true`, the following formula is used\n\n$$\n\\mathbf{A}_{ij;\\mathbf{R}} = \\langle w_{i\\mathbf{0}} | \\hat{\\mathbf{r}}\n| w_{j\\mathbf{R}} \\rangle = \\frac{i}{N_{\\mathbf{k}}} \\sum_{\\mathbf{b}}\nc_{\\mathbf{b}} \\mathbf{b} \\, e^{i\\mathbf{b} \\cdot\n\\bar{\\mathbf{r}}_{ij;\\mathbf{R}}} \\sum_\\mathbf{k} e^{-i\\mathbf{k}\n\\cdot \\mathbf{R}} M_{ij}^{(\\mathbf{k,b})} +\n\\bar{\\mathbf{r}}_{ij;\\mathbf{R}} \\delta_{ij} \\delta_\\mathbf{0R}\n$$\n\nwhere $\\bar{\\mathbf{r}}_{ij;\\mathbf{R}} =\n(\\mathbf{r}_i + \\mathbf{r}_j - \\mathbf{R}) / 2$, consistent with the\n$e^{-i\\mathbf{k} \\cdot \\mathbf{R}}$ convention used above. Equivalently,\n$\\bar{\\mathbf{r}}_{ij;\\mathbf{R}} = \\mathbf{c}_{ij;\\mathbf{R}} - \\mathbf{R}$,\nwhere $\\mathbf{c}_{ij;\\mathbf{R}} = (\\mathbf{r}_i+\\mathbf{r}_j+\\mathbf{R}) / 2$\nis the midpoint between the centres of $w_{i\\mathbf{0}}$ and $w_{j\\mathbf{R}}$.\nThe needed wannier centres are computed using\nthe Marzari-Vanderbilt formula.\n\nThis formalism is more accurate than the naive finite difference formula\nand converges faster. The formula is also manifestly translationally-invariant,\nthat is, the results are the same if the system is translated by a whole.\n\nThe default value is `false`.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/postw90/postw90params/#logical-transl_inv_full",
+          "file_key": "transl_inv_full",
+          "usage_count": 6
+        },
+        {
+          "name": "use_degen_pert",
+          "type": "logical",
+          "default": "false",
+          "body_markdown": "If `true`, the band gradients needed for the Berry-phase, gyrotropic and\nBoltzWann calculations are obtained, within each group of degenerate\nbands, by diagonalising the matrix of $\\partial H/\\partial k$ over that\ngroup (degenerate perturbation theory, Eq. (31) of\n2), instead of simply taking the\ndiagonal elements. This removes the spurious band gradients that the\nnaive expression gives at degeneracies.\n\nThe default value is `false`.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/postw90/postw90params/#logical-use_degen_pert",
+          "file_key": "use_degen_pert",
+          "usage_count": 0
+        },
+        {
+          "name": "degen_thr",
+          "type": "real(kind=dp)",
+          "default": "$10^{-4}$",
+          "body_markdown": "Two consecutive bands are treated as degenerate, when `use_degen_pert`\nis `true`, if their energies differ by less than `degen_thr`. Groups of\nmore than two degenerate bands are built by applying the same criterion\nto successive pairs.\n\nUnits are eV. The default value is $10^{-4}$.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/postw90/postw90params/#realkinddp-degen_thr",
+          "file_key": "degen_thr",
+          "usage_count": 0
+        }
+      ],
+      "constructs": []
+    },
+    {
+      "name": "DOS",
+      "dir": "dos",
+      "page_dir": "postw90",
+      "page": "postw90.x",
+      "note": "态密度（dos_task）",
+      "params": [
+        {
+          "name": "dos",
+          "type": "logical",
+          "default": "false",
+          "body_markdown": "Determines whether to enter the DOS routines.\n\nThe default value is `false`.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/postw90/postw90params/#logical-dos",
+          "file_key": "dos",
+          "usage_count": 5
+        },
+        {
+          "name": "dos_task",
+          "type": "character(len=20)",
+          "default": "dos_plot",
+          "body_markdown": "The quantity to compute when `dos=true`\n\nThe valid options for this parameter are:\n\n- `dos_plot` Density of states. An output data file `seedname-dos.dat`\n    is created, containing the energy values in eV in the first column,\n    and the total DOS per unit cell and unit energy range (in eV$^{-1}$)\n    in the second. Two additional columns are present if\n    `spin_decomp=true`\n\nThe default value is `dos_plot`.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/postw90/postw90params/#characterlen20-dos_task",
+          "file_key": "dos_task",
+          "usage_count": 0
+        },
+        {
+          "name": "dos_energy_min",
+          "type": "real(kind=dp)",
+          "default": "the minimum value of the energy eigenvalues stored",
+          "body_markdown": "Lower limit of the energy range for computing the DOS. Units are eV.\n\nThe default value is the minimum value of the energy eigenvalues stored\nin `seedname.eig`, minus 0.6667.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/postw90/postw90params/#realkinddp-dos_energy_min",
+          "file_key": "dos_energy_min",
+          "usage_count": 5
+        },
+        {
+          "name": "dos_energy_max",
+          "type": "real(kind=dp)",
+          "default": "the upper",
+          "body_markdown": "Upper limit of the energy range for computing the DOS. Units are eV.\n\nIf an inner energy window was specified, the default value is the upper\nbound of the innter energy window, plus 0.6667. Otherwise it is the\nmaximum value of the energy eigenvalues stored in `seedname.eig`, plus\n0.6667.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/postw90/postw90params/#realkinddp-dos_energy_max",
+          "file_key": "dos_energy_max",
+          "usage_count": 5
+        },
+        {
+          "name": "dos_energy_step",
+          "type": "real(kind=dp)",
+          "default": "0",
+          "body_markdown": "Energy step for the grid of energies used to plot the dos. Units are eV.\n\nThe default value is 0.01 eV.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/postw90/postw90params/#realkinddp-dos_energy_step",
+          "file_key": "dos_energy_step",
+          "usage_count": 5
+        },
+        {
+          "name": "dos_project",
+          "type": "integer(:)",
+          "default": "",
+          "body_markdown": "If present `postw90` computes, instead of the total DOS, the partial DOS\nprojected onto the WFs listed. The WFs are numbered according to the\nfile `seedname.wout`.\n\nFor example, to project onto WFs 2, 6, 7, 8, and 12:\n\n`dos_project : 2, 6-8, 12`\n\nThe DOS projected onto a set ${\\cal S}$ of orbitals is calculated as\n\n$$\n\\begin{equation}\n\\begin{aligned}\n\\rho_{\\cal S}(E)&=\\frac{1}{N_k}\\sum_{\\bf k}\\sum_n\n\\langle \\psi_{n\\bf k}^{({\\rm H})}\\vert \\hat{P}_{\\bf k}({\\cal S})\\vert\n\\psi_{n\\bf k}^{({\\rm H})}\\rangle\\delta(\\varepsilon_{n\\bf k}-E)\\\\\n\\hat{P}_{\\bf k}({\\cal S})&=\\sum_{m\\in{\\cal S}}\n\\vert \\psi_{n\\bf k}^{({\\rm W})}\\rangle\\langle \\psi_{n\\bf k}^{({\\rm W})}\\vert,\n\\end{aligned}\n\\end{equation}\n$$\n\nwhere $N_k$ is the number of mesh points used to sample the BZ, and the\nsuperscript (H) and (W) refer to *Hamiltonian gauge* and *Wannier\ngauge* 3.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/postw90/postw90params/#integer-dos_project",
+          "file_key": "dos_project",
+          "usage_count": 0
+        },
+        {
+          "name": "dos_kmesh",
+          "type": "integer(:)",
+          "default": "",
+          "body_markdown": "Overrides the `kmesh` global variable (see\nSec. Global variables).",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/postw90/postw90params/#integer-dos_kmesh",
+          "file_key": "dos_kmesh",
+          "usage_count": 0
+        },
+        {
+          "name": "dos_kmesh_spacing",
+          "type": "real(kind=dp)",
+          "default": "",
+          "body_markdown": "Overrides the `kmesh_spacing` global variable (see\nSec. Global variables).",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/postw90/postw90params/#realkinddp-dos_kmesh_spacing",
+          "file_key": "dos_kmesh_spacing",
+          "usage_count": 0
+        },
+        {
+          "name": "dos_adpt_smr",
+          "type": "logical",
+          "default": "",
+          "body_markdown": "Overrides the `adpt_smr` global variable (see\nSec. Global variables).",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/postw90/postw90params/#logical-dos_adpt_smr",
+          "file_key": "dos_adpt_smr",
+          "usage_count": 1
+        },
+        {
+          "name": "dos_adpt_smr_fac",
+          "type": "real(kind=dp)",
+          "default": "",
+          "body_markdown": "Overrides the `adpt_smr_fac` global variable (see\nSec. Global variables).",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/postw90/postw90params/#realkinddp-dos_adpt_smr_fac",
+          "file_key": "dos_adpt_smr_fac",
+          "usage_count": 0
+        },
+        {
+          "name": "dos_adpt_smr_max",
+          "type": "real(kind=dp)",
+          "default": "",
+          "body_markdown": "Overrides the `adpt_smr_max` global variable (see\nSec. Global variables).",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/postw90/postw90params/#realkinddp-dos_adpt_smr_max",
+          "file_key": "dos_adpt_smr_max",
+          "usage_count": 0
+        },
+        {
+          "name": "dos_smr_fixed_en_width",
+          "type": "real(kind=dp)",
+          "default": "",
+          "body_markdown": "Overrides the `smr_fixed_en_width` global variable (see\nSec. Global variables).\n\nNote that if the width is smaller than twice the energy step\n`dos_energy_step`, the DOS will be unsmeared (thus the default is to\nhave an unsmeared DOS).",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/postw90/postw90params/#realkinddp-dos_smr_fixed_en_width",
+          "file_key": "dos_smr_fixed_en_width",
+          "usage_count": 1
+        },
+        {
+          "name": "dos_smr_type",
+          "type": "character(len=20)",
+          "default": "",
+          "body_markdown": "Overrides the `smr_type` global variable (see\nSec. Global variables).",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/postw90/postw90params/#characterlen20-dos_smr_type",
+          "file_key": "dos_smr_type",
+          "usage_count": 0
+        }
+      ],
+      "constructs": []
+    },
+    {
+      "name": "kpath",
+      "dir": "kpath",
+      "page_dir": "postw90",
+      "page": "postw90.x",
+      "note": "沿 k 路径的能带（kpath_task）",
+      "params": [
+        {
+          "name": "kpath",
+          "type": "logical",
+          "default": "false",
+          "body_markdown": "Determines whether to enter the kpath routines.\n\nThe default value is `false`.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/postw90/postw90params/#logical-kpath",
+          "file_key": "kpath",
+          "usage_count": 8
+        },
+        {
+          "name": "kpath_task",
+          "type": "character(len=20)",
+          "default": "bands",
+          "body_markdown": "The quantities to plot when `kpath=true`\n\nThe valid options for this parameter are:\n\n- `bands` Energy bands, in eV. The following files are created:\n\n-\n`seedname-bands.dat` (data file)\n\n- `seedname-bands.gnu` (`gnuplot` script)\n\n- `seedname-bands.py` (`python` script)\n\n- `seedname-path.kpt` (list of $k$-points along the path, written\n        in the `pwscf` format)\n\n- `curv` Minus the Berry curvature given by\n    Berry Eq. [anomalous Hall Conductivity] of\n    Ch. Berry, in units of `berry_curv_unit`. The following\n    files are created:\n\n-\n`seedname-curv.dat` (data file)\n\n- `seedname-curv_{x,y,z}.gnu` (`gnuplot` scripts)\n\n- `seedname-curv_{x,y,z}.py` (`python` scripts)\n\n- `morb` The integrand of the $k$-space orbital magnetization formula\n    [Berry Eq. [orbital magnetization] of\n    Ch. Berry] in eV$\\cdot$Å$^2$. Four output files are\n    created:\n\n-\n`seedname-morb.dat` (data file)\n\n- `seedname-morb_{x,y,z}.gnu` (`gnuplot` scripts)\n\n- `seedname-morb_{x,y,z}.py` (`python` scripts)\n\n- `shc` The band-projected Berry curvature-like term of spin Hall\n    conductivity given by\n    Berry Eq. [spin Hall conductivity] of\n    Ch. Berry, in units of `berry_curv_unit`. The following\n    files are created:\n\n-\n`seedname-shc.dat` (data file)\n\n- `seedname-shc.gnu` (`gnuplot` scripts)\n\n- `seedname-shc.py` (`python` scripts)\n\n- Any combination of the above. The following combinations are of\n    special interest\n\n-\n`kpath_task = bands+curv`\n\n- `kpath_task = bands+morb`\n\n- `kpath_task = bands+shc`\n\nThey generate the following files:\n\n- `seedname-bands.dat` (data file)\n\n- `seedname-{curv,morb,shc}.dat` (data file)\n\n- `seedname-bands+{curv,morb}_{x,y,z}.py` or\n        `seedname-bands+shc.py` (`python` scripts)\n\nTwo-panel figures are produced, with the energy bands within $\\pm\n0.65$ eV of the Fermi level in the top panel, and the Berry\ncurvature (or $k$-space orbital magnetization, or $k$-resolved Berry\ncurvature-like term of spin Hall conductivity) in the bottom panel.\n\nThe default value is `bands`.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/postw90/postw90params/#characterlen20-kpath_task",
+          "file_key": "kpath_task",
+          "usage_count": 19
+        },
+        {
+          "name": "kpath_num_points",
+          "type": "integer",
+          "default": "100",
+          "body_markdown": "If `kpath`=`true`, then the number of points along the first\nsection of the bandstructure plot given by `kpoint_path`. Other sections\nwill have the same density of $k$-points.\n\nThe default value is 100.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/postw90/postw90params/#integer-kpath_num_points",
+          "file_key": "kpath_num_points",
+          "usage_count": 19
+        },
+        {
+          "name": "kpath_bands_colour",
+          "type": "character(len=20)",
+          "default": "none",
+          "body_markdown": "When `kpath_task=bands`, colour code the energy bands according to the\nspecified quantity.\n\nThe valid options for this parameter are:\n\n- `spin` Spin projection (in units of $\\hbar/2$) along the\n    quantization axis defined by the variables `spin_axis_polar` and\n    `spin_axis_azimuth`, for a spinor calculation\n\n- `shc` Band-projected Berry curvature-like term of spin Hall\n    conductivity (in units of\n    `berry_curv_unit`) defined by the variables `shc_alpha`, `shc_beta`\n    and `shc_gamma`, for a spinor calculation\n\n- `none` no colour coding\n\nThe default value is `none`.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/postw90/postw90params/#characterlen20-kpath_bands_colour",
+          "file_key": "kpath_bands_colour",
+          "usage_count": 8
+        }
+      ],
+      "constructs": []
+    },
+    {
+      "name": "kslice",
+      "dir": "kslice",
+      "page_dir": "postw90",
+      "page": "postw90.x",
+      "note": "k 空间切面 / 费米面（kslice_task）",
+      "params": [
+        {
+          "name": "kslice",
+          "type": "logical",
+          "default": "false",
+          "body_markdown": "Determines whether to enter the kslice routines.\n\nThe default value is `false`.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/postw90/postw90params/#logical-kslice",
+          "file_key": "kslice",
+          "usage_count": 3
+        },
+        {
+          "name": "kslice_task",
+          "type": "character(len=20)",
+          "default": "fermi_lines",
+          "body_markdown": "The quantity to plot when `kslice=true`\n\nThe valid options for this parameter are:\n\n- `fermi_lines` Lines of intersection between constant-energy surfaces\n    and the slice. The energy level is specified by the keyword\n    `fermi_energy`. Output files:\n\n-\n`seedname-kslice-fermi-spn.dat` (data file when\n        `kslice_fermi_lines_colour = spin`)\n\n- `seedname-bnd_n.dat` (`gnuplot` data files when\n        `kslice_fermi_lines_colour = none`)\n\n- `seedname-kslice-coord.dat` (`python` data files when\n        `kslice_fermi_lines_colour = none`)\n\n- `seedname-kslice-bands.dat` (`python` data file when\n        `kslice_fermi_lines_colour = none`)\n\n- `seedname-kslice-fermi_lines.gnu` (`gnuplot` script)\n\n- `seedname-kslice-fermi_lines.py` (`python` script)\n\n- `curv`[+`fermi_lines`] Heatmap of the Berry curvature of the\n    occupied states [together with the constant-energy contours]. The\n    unit of Berry curvature is `berry_curv_unit`.\n\nOutput files:\n\n-\n`seedname-kslice-coord.dat` (data files)\n\n- `seedname-kslice-curv.dat` (data file)\n\n- `[seedname-kslice-bands.dat]` (data file)\n\n- `seedname-kslice-curv_{x,y,z}[+fermi_lines].py` (`python`\n        scripts)\n\n- `morb`[+`fermi_lines`] Heatmap of the $k$-space orbital\n    magnetization in eV$\\cdot$Å$^2$ [together with the constant-energy\n    contours]. Output files:\n\n-\n`seedname-kslice-coord.dat` (data files)\n\n- `seedname-kslice-morb.dat` (data file)\n\n- `[seedname-kslice-bands.dat]` (data file)\n\n- `seedname-kslice-morb_{x,y,z}[+fermi_lines].py` (`python`\n        scripts)\n\n- `shc`[+`fermi_lines`] Heatmap of the Berry curvature-like term of\n    the occupied states [together with the constant-energy contours].\n    The unit of Berry curvature-like term is `berry_curv_unit`.\n\nOutput files:\n\n-\n`seedname-kslice-coord.dat` (data files)\n\n- `seedname-kslice-shc.dat` (data file)\n\n- `[seedname-kslice-bands.dat]` (data file)\n\n- `seedname-kslice-shc[+fermi_lines].py` (`python` scripts)\n\nThe default value is `fermi_lines`.\n\nNote\n\nWhen `kslice_fermi_lines_colour = none` the `gnuplot` scripts draw\nthe $k$-slices with a square shape, even when `kslice_b1` and\n`kslice_b2` below are not at right angles, or do not have equal lengths.\n(The `python` scripts draw the slices with the correct parallelogram\nshape.)",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/postw90/postw90params/#characterlen20-kslice_task",
+          "file_key": "kslice_task",
+          "usage_count": 13
+        },
+        {
+          "name": "kslice_corner",
+          "type": "real(kind=dp)(3)",
+          "default": "$(0",
+          "body_markdown": "Reduced coordinates of the lower-left corner of the slice in k-space.\n\nThe default value is $(0.0,0.0,0.0)$",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/postw90/postw90params/#realkinddp-kslice_corner3",
+          "file_key": "kslice_corner",
+          "usage_count": 13
+        },
+        {
+          "name": "kslice_b1",
+          "type": "real(kind=dp)(3)",
+          "default": "$(1",
+          "body_markdown": "Reduced coordinates of the first reciprocal-space vector defining the\nslice.\n\nThe default value is $(1.0,0.0,0.0)$.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/postw90/postw90params/#realkinddp-kslice_b13",
+          "file_key": "kslice_b1",
+          "usage_count": 13
+        },
+        {
+          "name": "kslice_b2",
+          "type": "real(kind=dp)(3)",
+          "default": "$(0",
+          "body_markdown": "Reduced coordinates of the second reciprocal-space vector defining the\nslice.\n\nThe default value is $(0.0,1.0,0.0)$.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/postw90/postw90params/#realkinddp-kslice_b23",
+          "file_key": "kslice_b2",
+          "usage_count": 13
+        },
+        {
+          "name": "kslice_2dkmesh",
+          "type": "integer(2)",
+          "default": "",
+          "body_markdown": "Dimensions of the $k$-point grid covering the slice. If two integers $m$\n$n$ are given, the slice is sampled on a uniform $m\\times n$ grid. If\nonly one integer $m$ is given, an $m\\times m$ grid is used.\n\nThe default value for `kslice_kmesh` is 50.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/postw90/postw90params/#integer-kslice_2dkmesh2",
+          "file_key": "kslice_2dkmesh",
+          "usage_count": 13
+        },
+        {
+          "name": "kslice_fermi_lines_colour",
+          "type": "character(len=20)",
+          "default": "none",
+          "body_markdown": "When `kslice_task=fermi_lines` (but not when combined with `curv` or\n`morb`), colour code the Fermi lines according to the specified\nquantity.\n\nThe valid options for this parameter are:\n\n- `spin` Spin projection (in units of $\\hbar/2$) along the\n    quantization axis defined by the variables `spin_axis_polar` and\n    `spin_axis_azimuth`, for a spinor calculation\n\n- `none` no colour coding\n\nThe default value is `none`.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/postw90/postw90params/#characterlen20-kslice_fermi_lines_colour",
+          "file_key": "kslice_fermi_lines_colour",
+          "usage_count": 0
+        }
+      ],
+      "constructs": []
+    },
+    {
+      "name": "berry",
+      "dir": "berry",
+      "page_dir": "postw90",
+      "page": "postw90.x",
+      "note": "Berry 相位：反常霍尔、圆二色、位移电流等（berry_task）",
+      "params": [
+        {
+          "name": "berry",
+          "type": "logical",
+          "default": "false",
+          "body_markdown": "Determines whether to enter the berry routines.\n\nThe default value is `false`.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/postw90/postw90params/#logical-berry",
+          "file_key": "berry",
+          "usage_count": 33
+        },
+        {
+          "name": "berry_task",
+          "type": "character(len=120)",
+          "default": "No default",
+          "body_markdown": "The quantity to compute when `berry=true`\n\nThe valid options for this parameter are:\n\n- `kubo` Complex optical conductivity and joint density of states.\n\nOutput files:\n\n-\n`seedname-kubo-S_{xx,yy,zz,xy,xz,yz}.dat` (data files). First\n    column: optical frequency $\\hbar\\omega$ in eV. Second and third\n    columns: real and imaginary parts of the symmetric conductivity\n    $\\sigma^{\\rm\n        S}_{\\alpha\\beta}(\\hbar\\omega)=\\sigma^{\\rm\n        S}_{\\beta\\alpha}(\\hbar\\omega)$ in S/cm. Six additional\n    columns are present if `spin_decomp = true`.\n\n- `seedname-kubo-A_{yz,zx,xy}.dat` (data files). First column:\n    optical frequency $\\hbar\\omega$ in eV. Second and third columns:\n    real and imaginary parts of the antisymmetric conductivity\n    $\\sigma^{\\rm A}_{\\alpha\\beta}(\\hbar\\omega)=-\\sigma^{\\rm\n        A}_{\\beta\\alpha}(\\hbar\\omega)$ in S/cm. Six additional\n    columns are present if `spin_decomp = true`.\n\n- `seedname-jdos.dat` (data file). First column: energy difference\n    $\\hbar\\omega$ in eV between conduction ($c$) and valence ($v$)\n    states with the same crystal momentum ${\\bf\n        k}$. Second column: joint density of states\n    $\\rho_{cv}(\\hbar\\omega)$ (number of states per unit cell per\n    unit energy range, in eV$^{-1}$). Three additional columns are\n    present if `spin_decomp = true`.\n\n- `ahc` Anomalous Hall conductivity, in S/cm. The three independent\n    components $\\sigma_x=\\sigma_{yz}$, $\\sigma_y=\\sigma_{zx}$, and\n    $\\sigma_z=\\sigma_{xy}$ are computed.\n\nOutput files:\n\n- `seedname-ahc-fermiscan.dat` (data file). The first column\n    contains the Fermi level $\\varepsilon_F$ in eV, and the\n    following three column the values of\n    $\\sigma_{x,y,z}(\\varepsilon_F)$. This file is written if a range\n    of Fermi energies is specified via `fermi_energy_min` and\n    `fermi_energy_max`. If a single Fermi energy is given, the AHC\n    is printed in `seedname.wpout` only.\n\n-\n`morb` Orbital magnetisation, in bohr magnetons per cell.\n\nOutput files:\n\n- `seedname-morb-fermiscan.dat` (data file). The first column\n    contains the Fermi level $\\varepsilon_F$ in eV, and the\n    following three column the values of $M^{\\rm\n        orb}_{x,y,z}(\\varepsilon_F)$. This file is written if a\n    range of Fermi energies is specified via `fermi_energy_min` and\n    `fermi_energy_max`. If a single Fermi energy is given, ${\\bf\n        M}^{\\rm orb}$ is printed in `seedname.wpout` only.\n\n-\n`sc` Nonlinear shift current.\n\nOutput files:\n\n- `seedname-sc_{xxx,xxy,xxz,...}.dat` (data files). The shift\n    current is described by a $3\\times3\\times3$ tensor\n    $\\sigma^{abc}$. The program outputs a set of 18 files, and the 9\n    remaining components can be obtained by taking into account that\n    $\\sigma^{abc}$ is symmetric under $b\\leftrightarrow c$ index\n    exchange. First column: optical frequency $\\hbar\\omega$ in eV.\n    Second column: nonlinear shift current\n    $\\sigma^{abc}(\\hbar\\omega)$ in A/V$^{2}$.\n\n-\n`shc` Spin Hall conductivity (SHC), in $(\\hbar/e)$S/cm.\n\nOutput files:\n\n-\n`seedname-shc-fermiscan.dat` (data file). The first column is\n    the number of entries in the list, the second column contains\n    the Fermi level $\\varepsilon_F$ in eV, and the last column\n    contains the values of\n    $\\sigma_{\\alpha\\beta}^{\\text{spin}\\gamma}(\\varepsilon_F)$. This\n    file is written if a range of Fermi energies is specified via\n    `fermi_energy_min` and `fermi_energy_max`. If a single Fermi\n    energy is given, the file will contain SHC at this specific\n    energy.\n\n- `seedname-shc-freqscan.dat` (data file). The first column is the\n    number of the entry in the list, the second column contains the\n    frequency $\\hbar\\omega$ in eV, and the following two columns\n    contain the values of the real part\n    $\\Re[\\sigma_{\\alpha\\beta}^{\\text{spin}\\gamma}(\\omega)]$ and\n    imaginary part\n    $\\Im[\\sigma_{\\alpha\\beta}^{\\text{spin}\\gamma}(\\omega)]$ of ac\n    SHC. This file is written if a range of frequencies is specified\n    via `kubo_freq_min` and `kubo_freq_max`.\n\n-\n`kdotp` $k\\cdot p$ expansion coefficients.\n\nOutput files:\n\n- `seedname-kdotp_{0,1,2}.dat` (data files); respectively, the\n    zeroth, first and second order $k\\cdot p$ expansion\n    coefficients, in units of eV, eV$\\cdot$Å, and eV$\\cdot$Å$^{2}$.\n\nThere is no default value.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/postw90/postw90params/#characterlen120-berry_task",
+          "file_key": "berry_task",
+          "usage_count": 41
+        },
+        {
+          "name": "berry_kmesh",
+          "type": "integer(:)",
+          "default": "",
+          "body_markdown": "Overrides the `kmesh` global variable (see\nSec. Global variables).",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/postw90/postw90params/#integer-berry_kmesh",
+          "file_key": "berry_kmesh",
+          "usage_count": 38
+        },
+        {
+          "name": "berry_kmesh_spacing",
+          "type": "real(kind=dp)",
+          "default": "",
+          "body_markdown": "Overrides the `kmesh_spacing` global variable (see\nSec. Global variables).",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/postw90/postw90params/#realkinddp-berry_kmesh_spacing",
+          "file_key": "berry_kmesh_spacing",
+          "usage_count": 0
+        },
+        {
+          "name": "berry_curv_adpt_kmesh",
+          "type": "integer",
+          "default": "1",
+          "body_markdown": "If a positive integer $n$ is given and `berry_task=ahc`[or\n`berry_task=shc`], an $n\\times n\\times n$ mesh is placed around points\non the uniform mesh (defined by either `berry_kmesh` or\n`berry_kmesh_spacing`) where the magnitude of the $k$-space Berry\ncurvature[$k$-space Berry curvature-like term of SHC] exceeds the\nthreshold value specified in `berry_curv_adpt_kmesh_thresh`. This can\nbe used to densify the BZ integration mesh around spikes in the Berry\ncurvature[Berry curvature-like term of SHC].\n\nThe default value is 1.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/postw90/postw90params/#integer-berry_curv_adpt_kmesh",
+          "file_key": "berry_curv_adpt_kmesh",
+          "usage_count": 1
+        },
+        {
+          "name": "berry_curv_adpt_kmesh_thresh",
+          "type": "real(kind=dp)",
+          "default": "100",
+          "body_markdown": "Magnitude of the Berry curvature[Berry curvature-like term of SHC] (in\nunits of `berry_curv_unit`) that triggers adaptive mesh refinement when\n`berry_task=ahc`[`berry_task=shc`].\n\nThe default value is 100.0.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/postw90/postw90params/#realkinddp-berry_curv_adpt_kmesh_thresh",
+          "file_key": "berry_curv_adpt_kmesh_thresh",
+          "usage_count": 1
+        },
+        {
+          "name": "kubo_freq_min",
+          "type": "real(kind=dp)",
+          "default": "",
+          "body_markdown": "Lower limit of the frequency range for computing the optical\nconductivity, JDOS and ac SHC. Units are eV.\n\nThe default value 0.0.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/postw90/postw90params/#realkinddp-kubo_freq_min",
+          "file_key": "kubo_freq_min",
+          "usage_count": 13
+        },
+        {
+          "name": "kubo_freq_max",
+          "type": "real(kind=dp)",
+          "default": "dis_froz_max",
+          "body_markdown": "Upper limit of the frequency range for computing the optical\nconductivity, JDOS and ac SHC. Units are eV.\n\nIf an inner energy window was specified, the default value is\n`dis_froz_max`-`fermi_energy`+0.6667. Otherwise it is the difference\nbetween the maximum and the minimum energy eigenvalue stored in\n`seedname.eig`, plus 0.6667.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/postw90/postw90params/#realkinddp-kubo_freq_max",
+          "file_key": "kubo_freq_max",
+          "usage_count": 16
+        },
+        {
+          "name": "kubo_freq_step",
+          "type": "real(kind=dp)",
+          "default": "0",
+          "body_markdown": "Difference between consecutive values of the optical frequency between\n`kubo_freq_min` and `kubo_freq_max`. Units are eV.\n\nThe default value is 0.01.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/postw90/postw90params/#realkinddp-kubo_freq_step",
+          "file_key": "kubo_freq_step",
+          "usage_count": 16
+        },
+        {
+          "name": "kubo_eigval_max",
+          "type": "real(kind=dp)",
+          "default": "the upper",
+          "body_markdown": "Maximum energy eigenvalue of the eigenstates to be included in the\nevaluation of the optical conductivity, JDOS and ac SHC. Units are eV.\n\nIf an inner energy window was specified, the default value is the upper\nbound of the inner energy window plus 0.6667. Otherwise it is the\nmaximum energy eigenvalue stored in `seedname.eig` plus 0.6667.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/postw90/postw90params/#realkinddp-kubo_eigval_max",
+          "file_key": "kubo_eigval_max",
+          "usage_count": 2
+        },
+        {
+          "name": "kubo_adpt_smr",
+          "type": "logical",
+          "default": "",
+          "body_markdown": "Overrides the `adpt_smr` global variable (see\nSec. Global variables).",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/postw90/postw90params/#logical-kubo_adpt_smr",
+          "file_key": "kubo_adpt_smr",
+          "usage_count": 15
+        },
+        {
+          "name": "kubo_adpt_smr_fac",
+          "type": "real(kind=dp)",
+          "default": "",
+          "body_markdown": "Overrides the `adpt_smr_fac` global variable (see\nSec. Global variables).",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/postw90/postw90params/#realkinddp-kubo_adpt_smr_fac",
+          "file_key": "kubo_adpt_smr_fac",
+          "usage_count": 1
+        },
+        {
+          "name": "kubo_adpt_smr_max",
+          "type": "real(kind=dp)",
+          "default": "",
+          "body_markdown": "Overrides the `adpt_smr_max` global variable (see\nSec. Global variables).",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/postw90/postw90params/#realkinddp-kubo_adpt_smr_max",
+          "file_key": "kubo_adpt_smr_max",
+          "usage_count": 1
+        },
+        {
+          "name": "kubo_smr_fixed_en_width",
+          "type": "real(kind=dp)",
+          "default": "",
+          "body_markdown": "Overrides the `smr_fixed_en_width` global variable (see\nSec. Global variables).",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/postw90/postw90params/#realkinddp-kubo_smr_fixed_en_width",
+          "file_key": "kubo_smr_fixed_en_width",
+          "usage_count": 7
+        },
+        {
+          "name": "kubo_smr_type",
+          "type": "character(len=120)",
+          "default": "",
+          "body_markdown": "Overrides the `smr_type` global variable (see\nSec. Global variables).",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/postw90/postw90params/#characterlen120-kubo_smr_type",
+          "file_key": "kubo_smr_type",
+          "usage_count": 0
+        },
+        {
+          "name": "shc_freq_scan",
+          "type": "logical",
+          "default": "false",
+          "body_markdown": "Determines whether to calculate the frequency scan (i.e. the ac SHC) or\nthe Fermi energy scan (i.e. the dc SHC) of the spin Hall conductivity.\n\nThe default value is `false`, which means dc SHC is calculated.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/postw90/postw90params/#logical-shc_freq_scan",
+          "file_key": "shc_freq_scan",
+          "usage_count": 15
+        },
+        {
+          "name": "shc_method",
+          "type": "character(len=120)",
+          "default": "",
+          "body_markdown": "If it is `qiao/ryoo`, the ac or dc SHC is calculated using Junfeng\nQiao's/Jihoon Ryoo's method. To calculate the Kubo formula, the spin\ncurrent matrix elements are required, and the two methods differ in the\ndegree of approximation. For details, see the section\nshc.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/postw90/postw90params/#characterlen120-shc_method",
+          "file_key": "shc_method",
+          "usage_count": 15
+        },
+        {
+          "name": "shc_alpha",
+          "type": "integer",
+          "default": "1",
+          "body_markdown": "The $\\alpha$ index of spin Hall conductivity\n$\\sigma_{\\alpha\\beta}^{\\text{spin}\\gamma}$, i.e. the direction of spin\ncurrent. Possible values are `1`, `2` and `3`, representing the `x`, `y`\nand `z` directions respectively.\n\nThe default value is `1`.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/postw90/postw90params/#integer-shc_alpha",
+          "file_key": "shc_alpha",
+          "usage_count": 15
+        },
+        {
+          "name": "shc_beta",
+          "type": "integer",
+          "default": "2",
+          "body_markdown": "The $\\beta$ index of spin Hall conductivity\n$\\sigma_{\\alpha\\beta}^{\\text{spin}\\gamma}$, i.e. the direction of\napplied electric field. Possible values are `1`, `2` and `3`,\nrepresenting the `x`, `y` and `z` directions respectively.\n\nThe default value is `2`.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/postw90/postw90params/#integer-shc_beta",
+          "file_key": "shc_beta",
+          "usage_count": 15
+        },
+        {
+          "name": "shc_gamma",
+          "type": "integer",
+          "default": "3",
+          "body_markdown": "The $\\gamma$ index of spin Hall conductivity\n$\\sigma_{\\alpha\\beta}^{\\text{spin}\\gamma}$, i.e. the spin direction of\nspin current. Possible values are `1`, `2` and `3`, representing the\n`x`, `y` and `z` directions respectively.\n\nThe default value is `3`.\n\nIf all the `shc_alpha`, `shc_beta` and `shc_gamma` are set as default\nvalues, the $\\sigma_{xy}^{\\text{spin}z}$ is computed.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/postw90/postw90params/#integer-shc_gamma",
+          "file_key": "shc_gamma",
+          "usage_count": 15
+        },
+        {
+          "name": "shc_bandshift",
+          "type": "logical",
+          "default": "false",
+          "body_markdown": "Shift all conduction bands by a given amount (defined by\n`shc_bandshift_energyshift`).\n\nNote\n\nthis flag slightly differs from the global `scissors_shift` flag:\nwith `shc_bandshift`, an exact rigid shift is applied *after*\ninterpolation; `scissors_shift` applies instead the shift *before*\ninterpolation. As a consequence, results may slightly differ (and this\nis why we provide both possibilities). Note also that with\n`scissors_shift` you have to provide the number of valence bands\n`num_valence_bands`, while with `shc_bandshift` you should provide the\nfirst band to shift `shc_bandshift_firstband` = `num_valence_bands`$+1$.\n\nThe default value is `false`.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/postw90/postw90params/#logical-shc_bandshift",
+          "file_key": "shc_bandshift",
+          "usage_count": 0
+        },
+        {
+          "name": "shc_bandshift_firstband",
+          "type": "integer",
+          "default": "No default",
+          "body_markdown": "Index of the first conduction band to shift.\n\nThat means that all bands with index\n$i\\ge {\\tt shc\\_bandshift\\_firstband}$ will be shifted by\n`shc_bandshift_energyshift`, if `shc_bandshift` is `true`.\n\nThe units are eV. No default value; if `shc_bandshift` is `true`, this\nflag must be provided.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/postw90/postw90params/#integer-shc_bandshift_firstband",
+          "file_key": "shc_bandshift_firstband",
+          "usage_count": 0
+        },
+        {
+          "name": "shc_bandshift_energyshift",
+          "type": "real(kind=dp)",
+          "default": "No default",
+          "body_markdown": "Energy shift of the conduction bands.\n\nThe units are eV. No default value; if `shc_bandshift` is `true`, this\nflag must be provided.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/postw90/postw90params/#realkinddp-shc_bandshift_energyshift",
+          "file_key": "shc_bandshift_energyshift",
+          "usage_count": 0
+        },
+        {
+          "name": "tetrahedron_method",
+          "type": "logical",
+          "default": "false",
+          "body_markdown": "If `true`, the Brillouin-zone integral for the spin Hall conductivity is\nevaluated by the tetrahedron method of Ghim and Park,\nPhys. Rev. B 106, 075126 (2022), instead of by a smeared sum over the\nuniform mesh. The mesh defined by `berry_kmesh` (or `kmesh`) is divided\ninto tetrahedra following the optimised scheme of Kawamura *et al.*,\nPhys. Rev. B 89, 094515 (2014), and the contribution of each tetrahedron\nis then integrated analytically.\n\nThis is implemented for the spin Hall conductivity only: `berry_task`\nmust contain `shc`, otherwise the run stops with an error. It also\ncannot be combined with `wanint_kpoint_file`.\n\nThe default value is `false`.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/postw90/postw90params/#logical-tetrahedron_method",
+          "file_key": "tetrahedron_method",
+          "usage_count": 2
+        },
+        {
+          "name": "tetrahedron_cutoff",
+          "type": "real(kind=dp)",
+          "default": "$10^{-4}$",
+          "body_markdown": "Relative threshold used to regularise the analytic integral over a\ntetrahedron. If two of the four band-energy differences at the corners of\na tetrahedron lie closer together than this fraction of\n$|\\bar{D}+\\hbar\\omega|$, where $\\bar{D}$ is their mean, they are moved\napart to exactly that separation. This avoids the near-cancellation that\nwould otherwise appear in the denominators of the non-dissipative part of\nthe Kubo formula. The parameter is dimensionless, and is used only if\n`tetrahedron_method = true`.\n\nThe default value is $10^{-4}$.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/postw90/postw90params/#realkinddp-tetrahedron_cutoff",
+          "file_key": "tetrahedron_cutoff",
+          "usage_count": 2
+        },
+        {
+          "name": "tetrahedron_avoid_degeneracy",
+          "type": "real(kind=dp)",
+          "default": "$3\\times10^{-4}$",
+          "body_markdown": "Threshold below which a band splitting at a corner of a tetrahedron is\ntreated as an accidental degeneracy rather than a real one. The splitting\nis then replaced by `tetrahedron_avoid_degeneracy`, keeping its sign, and\nthe corresponding matrix element is set to zero so that the pair of bands\ndoes not contribute. This is applied to the zero-frequency contribution\nonly, and is used only if `tetrahedron_method = true`.\n\nUnits are eV. The default value is $3\\times10^{-4}$.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/postw90/postw90params/#realkinddp-tetrahedron_avoid_degeneracy",
+          "file_key": "tetrahedron_avoid_degeneracy",
+          "usage_count": 1
+        },
+        {
+          "name": "sc_eta",
+          "type": "real(kind=dp)",
+          "default": "0",
+          "body_markdown": "The width $\\eta$ used to broaden energy differences in denominators of\nthe form\n\n$$\n\\begin{equation}\n\\frac{1}{\\varepsilon_{n\\bf{k}}-\\varepsilon_{m\\bf{k}}}\\rightarrow\n\\text{Re}\\frac{1}{\\varepsilon_{n\\bf{k}}-\\varepsilon_{m\\bf{k}}+i\\eta}.\n\\end{equation}\n$$\n\nThe above is needed in shift-current calculations in order to avoid\nnumerical problems caused by near-degeneracies in the sum over virtual\nstates.\n\nThe units are eV. The default value is 0.4.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/postw90/postw90params/#realkinddp-sc_eta",
+          "file_key": "sc_eta",
+          "usage_count": 8
+        },
+        {
+          "name": "sc_phase_conv",
+          "type": "integer",
+          "default": "1",
+          "body_markdown": "Convention for the expansion of the Bloch states in shift-current\ncalculations. It can only take the values one or two. We follow the\nconvention of Ref. 4:\n\n-\n1: Include Wannier centre\n    ${\\bm \\tau}_{n}=\\langle w_{n{\\bf 0}}|{\\bf r}| w_{n{\\bf 0}} \\rangle$\n    in the phase factor (so-called tight-binding convention):\n\n$$\n\\begin{equation}\n|u_{n\\bf{k}}\\rangle = \\sum_{\\bf{R}} e^{-i{\\bf k}({\\bf r}-{\\bf R}\n    -{\\bm \\tau}_{n})}| w_{n\\bf{R}} \\rangle\n\\end{equation}\n$$\n\n-\n2: Do not include Wannier centre in the phase factor (usual\n    `Wannier90` convention):\n\n$$\n\\begin{equation}\n|u_{n\\bf{k}}\\rangle = \\sum_{\\bf{R}} e^{-i\\bf{k}(\\bf{r}-\\bf{R})}|\n    w_{n\\bf{R}} \\rangle\n\\end{equation}\n$$\n\nIf `sc_use_eta_corr=true`, the convention does not affect the full\nshift-current matrix element, but it does affect the weights of the\ninternal components that compose it (see Ref.\n5). If `sc_use_eta_corr=false`, the convention\ncan affect the full shift-current matrix element (see Ref.\n1).\n\nThe default value is 1.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/postw90/postw90params/#integer-sc_phase_conv",
+          "file_key": "sc_phase_conv",
+          "usage_count": 7
+        },
+        {
+          "name": "sc_w_thr",
+          "type": "real(kind=dp)",
+          "default": "5",
+          "body_markdown": "Parameter $\\alpha_{t}$ for speeding up the frequency integration in\nshift-current calculations. It settles the frequency threshold\n$\\omega_{t}=\\alpha_{t}\\eta_{n{\\bf k}}$ (a factor times the broadening)\nbeyond which the delta functions are taken as zero.\n\nThe default value is 5.0.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/postw90/postw90params/#realkinddp-sc_w_thr",
+          "file_key": "sc_w_thr",
+          "usage_count": 0
+        },
+        {
+          "name": "kdotp_kpoint",
+          "type": "real(kind=dp)(3)",
+          "default": "0",
+          "body_markdown": "Defines the $k$ point around which the $k\\cdot p$ expansion is\nperformed.\n\nThe default value is 0.0 0.0 0.0 ($\\Gamma$).",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/postw90/postw90params/#realkinddp-kdotp_kpoint3",
+          "file_key": "kdotp_kpoint",
+          "usage_count": 2
+        },
+        {
+          "name": "kdotp_num_bands",
+          "type": "integer",
+          "default": "No default",
+          "body_markdown": "Number of bands forming the $k\\cdot p$ basis set.\n\nNo default value.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/postw90/postw90params/#integer-kdotp_num_bands",
+          "file_key": "kdotp_num_bands",
+          "usage_count": 2
+        },
+        {
+          "name": "kdotp_bands",
+          "type": "integer(kdotp_num_bands)",
+          "default": "No default",
+          "body_markdown": "Band indexes of bands belonging to $k\\cdot p$ basis. Number of entries\nmust be equal to the integer defined in `kdotp_num_bands`. The band\nlabelling follows that of \"wannierised\" bands.\n\nNo default value.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/postw90/postw90params/#integer-kdotp_bandskdotp_num_bands",
+          "file_key": "kdotp_bands",
+          "usage_count": 2
+        }
+      ],
+      "constructs": []
+    },
+    {
+      "name": "Gyrotropic",
+      "dir": "gyrotropic",
+      "page_dir": "postw90",
+      "page": "postw90.x",
+      "note": "旋光（gyrotropic_task）",
+      "params": [
+        {
+          "name": "gyrotropic",
+          "type": "logical",
+          "default": "false",
+          "body_markdown": "Determines whether to enter the gyrotropic routines.\n\nThe default value is `false`.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/postw90/postw90params/#logical-gyrotropic",
+          "file_key": "gyrotropic",
+          "usage_count": 8
+        },
+        {
+          "name": "gyrotropic_task",
+          "type": "character(len=120)",
+          "default": "No default",
+          "body_markdown": "The quantity to compute when `gyrotropic=true`\n\nMay contain one or more of the following valid options (note that each\noption starts with a '-'):\n\n- `-D0` The Berry-curvature dipole tensor (dimensionless)\n\nOutput file: `seedname-gyrotropic-D.dat` ( see Sec.\noutput data format for file format description)\n\n- `-Dw` The finite-frequency Berry-curvature dipole tensor\n    (dimensionless)\n\nOutput file: `seedname-gyrotropic-tildeD.dat` ( see Sec.\noutput data format for file format description)\n\n- `-C` The ohmic conductivity tensor (Ampere/cm)\n\nOutput file: `seedname-gyrotropic-C.dat` ( see Sec.\noutput data format for file format description)\n\n- `-K` The orbital contribution to the kME tensor (Ampere)\n\nOutput file: `seedname-gyrotropic-K_orb.dat` ( see Sec.\noutput data format for file format description)\n\n-\n`-spin` : if this task is present, compute also the spin\n    contribution.\n\nOutput file: `seedname-gyrotropic-K_spin.dat`\n\n- `-NOA` The orbital contribution to the NOA (Å)\n\nOutput file: `seedname-gyrotropic-NOA_orb.dat` ( see Sec.\noutput data format for file format description)\n\n-\n`-spin` : if this task is present, compute also the spin\n    contribution.\n\nOutput file: `seedname-gyrotropic-NOA_spin.dat`\n\n- `-dos` the density of states\n\nOutput file:\n`seedname-gyrotropic-DOS.dat`. First column - energy (eV), second\ncolumn - DOS ($1/(\\mathrm{eV}\\times\\mathring{A}^3)$)\n\nThere is no default value.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/postw90/postw90params/#characterlen120-gyrotropic_task",
+          "file_key": "gyrotropic_task",
+          "usage_count": 8
+        },
+        {
+          "name": "gyrotropic_kmesh",
+          "type": "integer(:)",
+          "default": "",
+          "body_markdown": "Overrides the `kmesh` global variable (see\nSec. Global variables).",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/postw90/postw90params/#integer-gyrotropic_kmesh",
+          "file_key": "gyrotropic_kmesh",
+          "usage_count": 8
+        },
+        {
+          "name": "gyrotropic_kmesh_spacing",
+          "type": "real(kind=dp)",
+          "default": "",
+          "body_markdown": "Overrides the `kmesh_spacing` global variable (see\nSec. Global variables).",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/postw90/postw90params/#realkinddp-gyrotropic_kmesh_spacing",
+          "file_key": "gyrotropic_kmesh_spacing",
+          "usage_count": 0
+        },
+        {
+          "name": "gyrotropic_freq_min",
+          "type": "real(kind=dp)",
+          "default": "",
+          "body_markdown": "Lower limit of the frequency range for computing the optical activity.\n\nUnits are eV. The default value 0.0.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/postw90/postw90params/#realkinddp-gyrotropic_freq_min",
+          "file_key": "gyrotropic_freq_min",
+          "usage_count": 8
+        },
+        {
+          "name": "gyrotropic_freq_max",
+          "type": "real(kind=dp)",
+          "default": "dis_froz_max",
+          "body_markdown": "Upper limit of the frequency range for computing the optical activity.\nUnits are eV.\n\nIf an inner energy window was specified, the default value is\n`dis_froz_max`-`fermi_energy`+0.6667. Otherwise it is the difference\nbetween the maximum and the minimum energy eigenvalue stored in\n`seedname.eig`, plus 0.6667.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/postw90/postw90params/#realkinddp-gyrotropic_freq_max",
+          "file_key": "gyrotropic_freq_max",
+          "usage_count": 8
+        },
+        {
+          "name": "gyrotropic_freq_step",
+          "type": "real(kind=dp)",
+          "default": "0",
+          "body_markdown": "Difference between consecutive values of the optical frequency between\n`gyrotropic_freq_min` and `gyrotropic_freq_max`.\n\nUnits are eV. The default value is 0.01.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/postw90/postw90params/#realkinddp-gyrotropic_freq_step",
+          "file_key": "gyrotropic_freq_step",
+          "usage_count": 8
+        },
+        {
+          "name": "gyrotropic_eigval_max",
+          "type": "real(kind=dp)",
+          "default": "the upper",
+          "body_markdown": "Maximum energy eigenvalue of the eigenstates to be included in the\nevaluation of the Natural optical activity. Units are eV.\n\nIf an inner energy window was specified, the default value is the upper\nbound of the inner energy window plus 0.6667. Otherwise it is the\nmaximum energy eigenvalue stored in `seedname.eig` plus 0.6667.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/postw90/postw90params/#realkinddp-gyrotropic_eigval_max",
+          "file_key": "gyrotropic_eigval_max",
+          "usage_count": 0
+        },
+        {
+          "name": "gyrotropic_smr_fixed_en_width",
+          "type": "real(kind=dp)",
+          "default": "",
+          "body_markdown": "Overrides the `smr_fixed_en_width` global variable (see\nSec. Global variables).",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/postw90/postw90params/#realkinddp-gyrotropic_smr_fixed_en_width",
+          "file_key": "gyrotropic_smr_fixed_en_width",
+          "usage_count": 8
+        },
+        {
+          "name": "gyrotropic_smr_max_arg",
+          "type": "real(kind=dp)",
+          "default": "",
+          "body_markdown": "Overrides the `smr_max_arg` global variable (see\nSec. Global variables).",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/postw90/postw90params/#realkinddp-gyrotropic_smr_max_arg",
+          "file_key": "gyrotropic_smr_max_arg",
+          "usage_count": 8
+        },
+        {
+          "name": "gyrotropic_smr_type",
+          "type": "character(len=120)",
+          "default": "",
+          "body_markdown": "Overrides the `smr_type` global variable (see\nSec. Global variables).",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/postw90/postw90params/#characterlen120-gyrotropic_smr_type",
+          "file_key": "gyrotropic_smr_type",
+          "usage_count": 0
+        },
+        {
+          "name": "gyrotropic_degen_thresh",
+          "type": "real(kind=dp)",
+          "default": "",
+          "body_markdown": "The threshould to eliminate degenerate bands from the calculation in\norder to avoid divergences.\n\nUnits are eV. The dfault value is 0.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/postw90/postw90params/#realkinddp-gyrotropic_degen_thresh",
+          "file_key": "gyrotropic_degen_thresh",
+          "usage_count": 8
+        },
+        {
+          "name": "gyrotropic_box_center",
+          "type": "character(len=120)",
+          "default": "value is 0",
+          "body_markdown": "- three real numbers. Optionally the integration may be restricted to a\nparallelogram, centered at `gyrotropic_box_center` and defined by\nvectors `gyrotropic_box_b{1,2,3}`\n\nIn reduced coordinates. Default value is 0.5 0.5 0.5",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/postw90/postw90params/#characterlen120-gyrotropic_box_center",
+          "file_key": "gyrotropic_box_center",
+          "usage_count": 8
+        },
+        {
+          "name": "gyrotropic_box_b1",
+          "type": "character(len=120)",
+          "default": "value is 1",
+          "body_markdown": "- three real numbers. In reduced coordinates. Default value is 1.0 0.0\n0.0",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/postw90/postw90params/#characterlen120-gyrotropic_box_b1",
+          "file_key": "gyrotropic_box_b1",
+          "usage_count": 8
+        },
+        {
+          "name": "gyrotropic_box_b2",
+          "type": "character(len=120)",
+          "default": "value is 0",
+          "body_markdown": "- three real numbers. In reduced coordinates. Default value is 0.0 1.0\n0.0",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/postw90/postw90params/#characterlen120-gyrotropic_box_b2",
+          "file_key": "gyrotropic_box_b2",
+          "usage_count": 8
+        },
+        {
+          "name": "gyrotropic_box_b3",
+          "type": "character(len=120)",
+          "default": "value is 0",
+          "body_markdown": "- three real numbers. In reduced coordinates. Default value is 0.0 0.0\n1.0",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/postw90/postw90params/#characterlen120-gyrotropic_box_b3",
+          "file_key": "gyrotropic_box_b3",
+          "usage_count": 8
+        }
+      ],
+      "constructs": [
+        {
+          "name": "output data format",
+          "type": "",
+          "default": "",
+          "body_markdown": "The calculated tensors are written as functions of Fermi level $E_F$\n(first column) and frequency $\\omega$ (second column). If the tensor\ndoes not denend on $\\omega$, the second column is filled by zeros. Data\nis grouped in blocks of the same $\\omega$ separated by two blank lines.\nIn case of natural optical activity the columns 3 to 11 contain the\nindependent components of $\\gamma_{abc}$ (antisymmetric in $ab$): $yzx$,\n$zxy$ ,$xyz$, $yzy$, $yzz$, $zxz$, $xyy$, $xyx$ and $zxx$. For tensors\n$C_{ab}$, $D_{ab}$, $\\widetilde D_{ab}$, $K_{ab}$ the symmetric and\nantisymmetric components are writted. Thus, the columns 3 to 11 are\nmarked as $xx$, $yy$, $zz$, $xy$, $xz$, $yz$, $x$, $y$, $z$, which\ncorrespond ,e.g., for $D_{ab}$ to $D_{xx}$, $D_{yy}$, $D_{zz}$,\n$(D_{xy}+D_{yx})/2$, $(D_{xz}+D_{zx})/2$, $(D_{yz}+D_{zy})/2$,\n$(D_{yz}-D_{zy})/2$, $(D_{zx}-D_{xz})/2$, $(D_{xy}-D_{yx})/2$",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/postw90/postw90params/#output-data-format"
+        }
+      ]
+    },
+    {
+      "name": "BoltzWann",
+      "dir": "boltzwann",
+      "page_dir": "postw90",
+      "page": "postw90.x",
+      "note": "BoltzWann 玻尔兹曼输运（boltzwann）",
+      "params": [
+        {
+          "name": "boltzwann",
+          "type": "logical",
+          "default": "false",
+          "body_markdown": "Determines whether to enter the  routines.\n\nThe default value is `false`.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/postw90/postw90params/#logical-boltzwann",
+          "file_key": "boltzwann",
+          "usage_count": 3
+        },
+        {
+          "name": "boltz_kmesh",
+          "type": "integer(:)",
+          "default": "",
+          "body_markdown": "It determines the interpolation $k$ mesh used to calculate the TDF (from\nwhich the transport coefficient are calculated). If\n`boltz_calc_also_dos` is `true`, the same $k$ mesh is used also for the\nDOS. Overrides the `kmesh` global variable (see\nSec. Global variables).",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/postw90/postw90params/#integer-boltz_kmesh",
+          "file_key": "boltz_kmesh",
+          "usage_count": 0
+        },
+        {
+          "name": "boltz_kmesh_spacing",
+          "type": "real(kind=dp)",
+          "default": "",
+          "body_markdown": "Overrides the `kmesh_spacing` global variable (see\nSec. Global variables).",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/postw90/postw90params/#realkinddp-boltz_kmesh_spacing",
+          "file_key": "boltz_kmesh_spacing",
+          "usage_count": 0
+        },
+        {
+          "name": "boltz_2d_dir",
+          "type": "character(len=4)",
+          "default": "no",
+          "body_markdown": "For two-dimensional systems, the direction along which the system is\nnon-periodic. It can assume the following values: `x` for a 2D system on\nthe $yz$ plane, `y` for a 2D system on the $xz$ plane, `z` for a 2D\nsystem on the $xy$ plane, or `no` for a 3D system with periodicity along\nall three directions.\n\nThis value is used when calculating the Seebeck coefficient, where the\nelectrical conductivity tensor needs to be inverted. If the value is\ndifferent from zero, only the relevant $2\\times 2$ sub-block of the\nelectrical conductivity is inverted.\n\nThe default value is `no`.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/postw90/postw90params/#sec:boltz2ddir",
+          "file_key": "boltz_2d_dir",
+          "usage_count": 0
+        },
+        {
+          "name": "boltz_relax_time",
+          "type": "real(kind=dp)",
+          "default": "10 fs",
+          "body_markdown": "The relaxation time to be used for the calculation of the TDF and the\ntransport coefficients.\n\nThe units are fs. The default value is 10 fs.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/postw90/postw90params/#realkinddp-boltz_relax_time",
+          "file_key": "boltz_relax_time",
+          "usage_count": 3
+        },
+        {
+          "name": "boltz_mu_min",
+          "type": "real(kind=dp)",
+          "default": "No default",
+          "body_markdown": "Minimum value for the chemical potential $\\mu$ for which we want to\ncalculate the transport coefficients.\n\nThe units are eV. No default value.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/postw90/postw90params/#realkinddp-boltz_mu_min",
+          "file_key": "boltz_mu_min",
+          "usage_count": 3
+        },
+        {
+          "name": "boltz_mu_max",
+          "type": "real(kind=dp)",
+          "default": "No default",
+          "body_markdown": "Maximum value for the chemical potential $\\mu$ for which we want to\ncalculate the transport coefficients.\n\nThe units are eV. No default value.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/postw90/postw90params/#realkinddp-boltz_mu_max",
+          "file_key": "boltz_mu_max",
+          "usage_count": 3
+        },
+        {
+          "name": "boltz_mu_step",
+          "type": "real(kind=dp)",
+          "default": "No default",
+          "body_markdown": "Energy step for the grid of chemical potentials $\\mu$ for which we want\nto calculate the transport coefficients.\n\nThe units are eV. No default value.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/postw90/postw90params/#realkinddp-boltz_mu_step",
+          "file_key": "boltz_mu_step",
+          "usage_count": 3
+        },
+        {
+          "name": "boltz_temp_min",
+          "type": "real(kind=dp)",
+          "default": "No default",
+          "body_markdown": "Minimum value for the temperature $T$ for which we want to calculate the\ntransport coefficients.\n\nThe units are K. No default value.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/postw90/postw90params/#realkinddp-boltz_temp_min",
+          "file_key": "boltz_temp_min",
+          "usage_count": 3
+        },
+        {
+          "name": "boltz_temp_max",
+          "type": "real(kind=dp)",
+          "default": "No default",
+          "body_markdown": "Maximum value for the temperature $T$ for which we want to calculate the\ntransport coefficients.\n\nThe units are K. No default value.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/postw90/postw90params/#realkinddp-boltz_temp_max",
+          "file_key": "boltz_temp_max",
+          "usage_count": 3
+        },
+        {
+          "name": "boltz_temp_step",
+          "type": "real(kind=dp)",
+          "default": "No default",
+          "body_markdown": "Energy step for the grid of temperatures $T$ for which we want to\ncalculate the transport coefficients.\n\nThe units are K. No default value.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/postw90/postw90params/#realkinddp-boltz_temp_step",
+          "file_key": "boltz_temp_step",
+          "usage_count": 3
+        },
+        {
+          "name": "boltz_tdf_energy_step",
+          "type": "real(kind=dp)",
+          "default": "0",
+          "body_markdown": "Energy step for the grid of energies for the TDF.\n\nThe units are eV. The default value is 0.001 eV.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/postw90/postw90params/#realkinddp-boltz_tdf_energy_step",
+          "file_key": "boltz_tdf_energy_step",
+          "usage_count": 0
+        },
+        {
+          "name": "boltz_tdf_smr_type",
+          "type": "character(len=120)",
+          "default": "the one given via the",
+          "body_markdown": "The type of smearing function to be used for the TDF. The available\nstrings are the same of the global `smr_type` input flag.\n\nThe default value is the one given via the `smr_type` input flag (if\ndefined).",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/postw90/postw90params/#characterlen120-boltz_tdf_smr_type",
+          "file_key": "boltz_tdf_smr_type",
+          "usage_count": 0
+        },
+        {
+          "name": "boltz_tdf_smr_fixed_en_width",
+          "type": "real(kind=dp)",
+          "default": "0 eV",
+          "body_markdown": "Energy width for the smearing function. Note that for the TDF, a\nstandard (non-adaptive) smearing scheme is used.\n\nThe units are eV. The default value is 0 eV. Note that if the width is\nsmaller than twice the energy step `boltz_tdf_energy_step`, the TDF will\nbe unsmeared (thus the default is to have an unsmeared TDF).",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/postw90/postw90params/#realkinddp-boltz_tdf_smr_fixed_en_width",
+          "file_key": "boltz_tdf_smr_fixed_en_width",
+          "usage_count": 0
+        },
+        {
+          "name": "boltz_calc_also_dos",
+          "type": "logical",
+          "default": "false",
+          "body_markdown": "Whether to calculate also the DOS while calculating the TDF.\n\nIf one needs also the DOS, it is faster to calculate the DOS using this\nflag instead of using independently the routines of the `dos` module,\nsince in this way the interpolation on the $k$ points will be performed\nonly once.\n\nThe default value is `false`.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/postw90/postw90params/#logical-boltz_calc_also_dos",
+          "file_key": "boltz_calc_also_dos",
+          "usage_count": 3
+        },
+        {
+          "name": "boltz_dos_energy_min",
+          "type": "real(kind=dp)",
+          "default": "minval(eigval)-0",
+          "body_markdown": "The minimum value for the energy grid for the calculation of the DOS.\n\nThe units are eV. The default value is `minval(eigval)-0.6667`, where\n`minval(eigval)` i s the minimum eigenvalue returned by the ab-initio\ncode on the ab-initio $q$ me sh.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/postw90/postw90params/#realkinddp-boltz_dos_energy_min",
+          "file_key": "boltz_dos_energy_min",
+          "usage_count": 0
+        },
+        {
+          "name": "boltz_dos_energy_max",
+          "type": "real(kind=dp)",
+          "default": "maxval(eigval)+0",
+          "body_markdown": "The maximum value for the energy grid for the calculation of the DOS.\n\nThe units are eV. The default value is `maxval(eigval)+0.6667`, where\n`maxval(eigval)` i s the maximum eigenvalue returned by the ab-initio\ncode on the ab-initio $q$ me sh.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/postw90/postw90params/#realkinddp-boltz_dos_energy_max",
+          "file_key": "boltz_dos_energy_max",
+          "usage_count": 0
+        },
+        {
+          "name": "boltz_dos_energy_step",
+          "type": "real(kind=dp)",
+          "default": "0",
+          "body_markdown": "Energy step for the grid of energies for the DOS.\n\nThe units are eV. The default value is 0.001 eV.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/postw90/postw90params/#realkinddp-boltz_dos_energy_step",
+          "file_key": "boltz_dos_energy_step",
+          "usage_count": 3
+        },
+        {
+          "name": "boltz_dos_smr_type",
+          "type": "character(len=120)",
+          "default": "",
+          "body_markdown": "Overrides the `smr_type` global variable (see\nSec. Global variables).",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/postw90/postw90params/#characterlen120-boltz_dos_smr_type",
+          "file_key": "boltz_dos_smr_type",
+          "usage_count": 0
+        },
+        {
+          "name": "boltz_dos_adpt_smr",
+          "type": "logical",
+          "default": "",
+          "body_markdown": "Overrides the `adpt_smr` global variable (see\nSec. Global variables).",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/postw90/postw90params/#logical-boltz_dos_adpt_smr",
+          "file_key": "boltz_dos_adpt_smr",
+          "usage_count": 3
+        },
+        {
+          "name": "boltz_dos_adpt_smr_fac",
+          "type": "real(kind=dp)",
+          "default": "",
+          "body_markdown": "Overrides the `adpt_smr_fac` global variable (see\nSec. Global variables).",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/postw90/postw90params/#realkinddp-boltz_dos_adpt_smr_fac",
+          "file_key": "boltz_dos_adpt_smr_fac",
+          "usage_count": 0
+        },
+        {
+          "name": "boltz_dos_adpt_smr_max",
+          "type": "real(kind=dp)",
+          "default": "",
+          "body_markdown": "Overrides the `adpt_smr_max` global variable (see\nSec. Global variables).",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/postw90/postw90params/#realkinddp-boltz_dos_adpt_smr_max",
+          "file_key": "boltz_dos_adpt_smr_max",
+          "usage_count": 0
+        },
+        {
+          "name": "boltz_dos_smr_fixed_en_width",
+          "type": "real(kind=dp)",
+          "default": "",
+          "body_markdown": "Overrides the `smr_fixed_en_width` global variable (see\nSec. Global variables).",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/postw90/postw90params/#realkinddp-boltz_dos_smr_fixed_en_width",
+          "file_key": "boltz_dos_smr_fixed_en_width",
+          "usage_count": 3
+        },
+        {
+          "name": "boltz_bandshift",
+          "type": "logical",
+          "default": "false",
+          "body_markdown": "Shift all conduction bands by a given amount (defined by\n`boltz_bandshift_energyshift`).\n\nNote\n\nthis flag slightly differs from the global `scissors_shift` flag:\nwith `boltz_bandshift`, an exact rigid shift is applied *after*\ninterpolation; `scissors_shift` applies instead the shift *before*\ninterpolation. As a consequence, results may slightly differ (and this\nis why we provide both possibilities). Note also that with\n`scissors_shift` you have to provide the number of valence bands\n`num_valence_bands`, while with `boltz_bandshift` you should provide the\nfirst band to shift `boltz_bandshift_firstband` =\n`num_valence_bands`$+1$.\n\nThe default value is `false`.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/postw90/postw90params/#logical-boltz_bandshift",
+          "file_key": "boltz_bandshift",
+          "usage_count": 0
+        },
+        {
+          "name": "boltz_bandshift_firstband",
+          "type": "integer",
+          "default": "No default",
+          "body_markdown": "Index of the first conduction band to shift.\n\nThat means that all bands with index\n$i\\ge {\\tt boltz\\_bandshift\\_firstband}$ will be shifted by\n`boltz_bandshift_energyshift`, if `boltz_bandshift` is `true`.\n\nThe units are eV. No default value; if `boltz_bandshift` is `true`, this\nflag must be provided.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/postw90/postw90params/#integer-boltz_bandshift_firstband",
+          "file_key": "boltz_bandshift_firstband",
+          "usage_count": 0
+        },
+        {
+          "name": "boltz_bandshift_energyshift",
+          "type": "real(kind=dp)",
+          "default": "No default",
+          "body_markdown": "Energy shift of the conduction bands.\n\nThe units are eV. No default value; if `boltz_bandshift` is `true`, this\nflag must be provided.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/postw90/postw90params/#realkinddp-boltz_bandshift_energyshift",
+          "file_key": "boltz_bandshift_energyshift",
+          "usage_count": 0
+        }
+      ],
+      "constructs": []
+    },
+    {
+      "name": "Generic Band Interpolation",
+      "dir": "generic_band_interpolation",
+      "page_dir": "postw90",
+      "page": "postw90.x",
+      "note": "通用能带插值（geninterp）",
+      "params": [
+        {
+          "name": "geninterp",
+          "type": "logical",
+          "default": "false",
+          "body_markdown": "Determines whether to enter the Generic Band Interpolation routines.\n\nThe default value is `false`.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/postw90/postw90params/#logical-geninterp",
+          "file_key": "geninterp",
+          "usage_count": 4
+        },
+        {
+          "name": "geninterp_alsofirstder",
+          "type": "logical",
+          "default": "false",
+          "body_markdown": "Whether to calculate also the first derivatives of the bands at the\ngiven $k$ points.\n\nThe default value is `false`.",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/postw90/postw90params/#logical-geninterp_alsofirstder",
+          "file_key": "geninterp_alsofirstder",
+          "usage_count": 4
+        },
+        {
+          "name": "geninterp_single_file",
+          "type": "logical",
+          "default": "true",
+          "body_markdown": "Whether to write a single `seedname_geninterp.dat` file (all I/O is done\nby the root node); or instead multiple files (one for each node) with\nnames `seedname_geninterp_NNNNN.dat`, where `NNNNN` is the node number.\nSee also the discussion in\nSec. `seedname_geninterp.dat` or `seedname_geninterp_NNNNN.dat`.\n\nThe default value is `true`.\n\n- Jae-Mo Lihm. Comment on “ab initio calculation of the shift photocurrent by wannier interpolation”. *Phys. Rev. B*, 103:247101, Jun 2021. URL: https://link.aps.org/doi/10.1103/PhysRevB.103.247101, doi:10.1103/PhysRevB.103.247101. ↩↩↩\n\n- J. R. Yates, X. Wang, D. Vanderbilt, and I. Souza. Spectral and fermi surface properties from wannier interpolation. *Phys. Rev. B*, 75:195121, 2007. ↩\n\n- X. Wang, J. R. Yates, I. Souza, and D. Vanderbilt. Ab initio calculation of the anomalous hall conductivity by wannier interpolation. *Phys. Rev. B*, 74:195118, 2006. ↩\n\n- T. Yusufaly, D. Vanderbilt, and S. Coh. Tight-Binding Formalism in the Context of the PythTB Package. \\url http://physics.rutgers.edu/pythtb/formalism.html. ↩\n\n- Julen Ibañez-Azpiroz, Stepan S. Tsirkin, and Ivo Souza. Ab initio calculation of the shift photocurrent by wannier interpolation. *Phys. Rev. B*, 97:245143, Jun 2018. URL: https://link.aps.org/doi/10.1103/PhysRevB.97.245143, doi:10.1103/PhysRevB.97.245143. ↩\n\n    2026-09-16\n\n    2024-02-16\n\nvar target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith(\"__tabbed_\"))\n\n  Back to top",
+          "url": "https://wannier90.readthedocs.io/en/latest/user_guide/postw90/postw90params/#logical-geninterp_single_file",
+          "file_key": "geninterp_single_file",
+          "usage_count": 0
+        }
+      ],
+      "constructs": []
+    }
+  ],
+  "pages": [
+    {
+      "name": "wannier90.x",
+      "dir": "seedname_win",
+      "note": "`seedname.win` 里由 wannier90.x 读取的参数（官方 Keyword List）",
+      "url": "https://wannier90.readthedocs.io/en/latest/user_guide/wannier90/parameters/",
+      "intro_markdown": "Parameters"
+    },
+    {
+      "name": "postw90.x",
+      "dir": "postw90",
+      "note": "`seedname.win` 里由 postw90.x 读取的后处理参数（按功能模块分组）",
+      "url": "https://wannier90.readthedocs.io/en/latest/user_guide/postw90/postw90params/",
+      "intro_markdown": "Parameters"
+    }
+  ],
+  "usage_scope": "wannier90 官方仓库里全部 .win 文件（examples + test-suite）",
+  "usage_total_files": 167
+}

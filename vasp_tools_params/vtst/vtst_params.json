@@ -1,0 +1,713 @@
+{
+  "tool": "vtst",
+  "fetched_utc": "2026-10-05T10:26:13Z",
+  "groups": [
+    {
+      "name": "NEB",
+      "dir": "neb",
+      "page": "neb",
+      "note": "Nudged Elastic Band / CI-NEB：最小能量路径与鞍点搜索",
+      "url": "https://henkelmangroup.github.io/vtsttools/neb.html",
+      "params": [
+        {
+          "name": "ICHAIN",
+          "default": "0",
+          "type": "int",
+          "description": "Indicates which method to run. NEB (ICHAIN=0) is the default",
+          "url": "https://henkelmangroup.github.io/vtsttools/neb.html",
+          "is_standard_vasp": false,
+          "kind": "VTST 参数",
+          "file_key": "ICHAIN",
+          "usage_count": 3
+        },
+        {
+          "name": "IMAGES",
+          "default": "none",
+          "type": "int",
+          "description": "（这是 VASP 标准标签，VTST 的方法也会用到它；详细说明见 vasp_incar_params/tags/） Number of NEB images between the fixed endpoints",
+          "url": "https://henkelmangroup.github.io/vtsttools/neb.html",
+          "is_standard_vasp": true,
+          "kind": "VASP 标准标签（VTST 方法也会用到）",
+          "file_key": "IMAGES",
+          "usage_count": 1
+        },
+        {
+          "name": "SPRING",
+          "default": "-5.0",
+          "type": "float",
+          "description": "（这是 VASP 标准标签，VTST 的方法也会用到它；详细说明见 vasp_incar_params/tags/） The spring constant, in eV/Ang^2 between the images; negative value turns on nudging",
+          "url": "https://henkelmangroup.github.io/vtsttools/neb.html",
+          "is_standard_vasp": true,
+          "kind": "VASP 标准标签（VTST 方法也会用到）",
+          "file_key": "SPRING",
+          "usage_count": 1
+        },
+        {
+          "name": "LCLIMB",
+          "default": ".TRUE.",
+          "type": "boolean",
+          "description": "Flag to turn on the climbing image algorithm",
+          "url": "https://henkelmangroup.github.io/vtsttools/neb.html",
+          "is_standard_vasp": false,
+          "kind": "VTST 参数",
+          "file_key": "LCLIMB",
+          "usage_count": 1
+        },
+        {
+          "name": "LTANGENTOLD",
+          "default": ".FALSE.",
+          "type": "boolean",
+          "description": "Flag to turn on the old central difference tangent",
+          "url": "https://henkelmangroup.github.io/vtsttools/neb.html",
+          "is_standard_vasp": false,
+          "kind": "VTST 参数",
+          "file_key": "LTANGENTOLD",
+          "usage_count": 0
+        },
+        {
+          "name": "LDNEB",
+          "default": ".FALSE.",
+          "type": "boolean",
+          "description": "Flag to turn on modified double nudging",
+          "url": "https://henkelmangroup.github.io/vtsttools/neb.html",
+          "is_standard_vasp": false,
+          "kind": "VTST 参数",
+          "file_key": "LDNEB",
+          "usage_count": 0
+        },
+        {
+          "name": "LNEBCELL",
+          "default": ".FALSE.",
+          "type": "boolean",
+          "description": "Flag to turn on SS-NEB. Used with ISIF=3 and IOPT=3.",
+          "url": "https://henkelmangroup.github.io/vtsttools/neb.html",
+          "is_standard_vasp": false,
+          "kind": "VTST 参数",
+          "file_key": "LNEBCELL",
+          "usage_count": 0
+        },
+        {
+          "name": "JACOBIAN",
+          "default": "(Ω/N)^{1/3}N^{1/2}",
+          "type": "real",
+          "description": "Controls weight of lattice to atomic motion. Ω is volume and N is the number of atoms.",
+          "url": "https://henkelmangroup.github.io/vtsttools/neb.html",
+          "is_standard_vasp": false,
+          "kind": "VTST 参数",
+          "file_key": "JACOBIAN",
+          "usage_count": 0
+        }
+      ]
+    },
+    {
+      "name": "Dimer",
+      "dir": "dimer",
+      "page": "dimer",
+      "note": "Dimer 方法：只已知一个初态时寻找鞍点",
+      "url": "https://henkelmangroup.github.io/vtsttools/dimer.html",
+      "params": [
+        {
+          "name": "ICHAIN",
+          "default": "2",
+          "type": "",
+          "description": "Use the dimer method (required for the latest code)",
+          "url": "https://henkelmangroup.github.io/vtsttools/dimer.html",
+          "is_standard_vasp": false,
+          "kind": "VTST 参数",
+          "file_key": "ICHAIN",
+          "usage_count": 3
+        },
+        {
+          "name": "IBRION",
+          "default": "3",
+          "type": "",
+          "description": "（这是 VASP 标准标签，VTST 的方法也会用到它；详细说明见 vasp_incar_params/tags/） Specify that VASP do MD with a zero time step",
+          "url": "https://henkelmangroup.github.io/vtsttools/dimer.html",
+          "is_standard_vasp": true,
+          "kind": "VASP 标准标签（VTST 方法也会用到）",
+          "file_key": "IBRION",
+          "usage_count": 3
+        },
+        {
+          "name": "POTIM",
+          "default": "0",
+          "type": "",
+          "description": "（这是 VASP 标准标签，VTST 的方法也会用到它；详细说明见 vasp_incar_params/tags/） Zero time step so that VASP does not move the ions",
+          "url": "https://henkelmangroup.github.io/vtsttools/dimer.html",
+          "is_standard_vasp": true,
+          "kind": "VASP 标准标签（VTST 方法也会用到）",
+          "file_key": "POTIM",
+          "usage_count": 3
+        }
+      ]
+    },
+    {
+      "name": "Lanczos",
+      "dir": "lanczos",
+      "page": "lanczos",
+      "note": "Lanczos 方法：求最低曲率模式并沿其寻找鞍点",
+      "url": "https://henkelmangroup.github.io/vtsttools/lanczos.html",
+      "params": [
+        {
+          "name": "ICHAIN",
+          "default": "3",
+          "type": "",
+          "description": "Use the Lanczos method",
+          "url": "https://henkelmangroup.github.io/vtsttools/lanczos.html",
+          "is_standard_vasp": false,
+          "kind": "VTST 参数",
+          "file_key": "ICHAIN",
+          "usage_count": 3
+        },
+        {
+          "name": "IBRION",
+          "default": "3",
+          "type": "",
+          "description": "（这是 VASP 标准标签，VTST 的方法也会用到它；详细说明见 vasp_incar_params/tags/） Specify that VASP do MD with a zero time step",
+          "url": "https://henkelmangroup.github.io/vtsttools/lanczos.html",
+          "is_standard_vasp": true,
+          "kind": "VASP 标准标签（VTST 方法也会用到）",
+          "file_key": "IBRION",
+          "usage_count": 3
+        },
+        {
+          "name": "POTIM",
+          "default": "0",
+          "type": "",
+          "description": "（这是 VASP 标准标签，VTST 的方法也会用到它；详细说明见 vasp_incar_params/tags/） Zero time step so that VASP does not move the ions",
+          "url": "https://henkelmangroup.github.io/vtsttools/lanczos.html",
+          "is_standard_vasp": true,
+          "kind": "VASP 标准标签（VTST 方法也会用到）",
+          "file_key": "POTIM",
+          "usage_count": 3
+        },
+        {
+          "name": "EDIFF",
+          "default": "1E-8",
+          "type": "",
+          "description": "（这是 VASP 标准标签，VTST 的方法也会用到它；详细说明见 vasp_incar_params/tags/） Strict force criteria to accurately find force differences (curvature)",
+          "url": "https://henkelmangroup.github.io/vtsttools/lanczos.html",
+          "is_standard_vasp": true,
+          "kind": "VASP 标准标签（VTST 方法也会用到）",
+          "file_key": "EDIFF",
+          "usage_count": 3
+        },
+        {
+          "name": "SLTOL",
+          "default": "0.01",
+          "type": "",
+          "description": "Use the Lanczos method",
+          "url": "https://henkelmangroup.github.io/vtsttools/lanczos.html",
+          "is_standard_vasp": false,
+          "kind": "VTST 参数",
+          "file_key": "SLTOL",
+          "usage_count": 1
+        },
+        {
+          "name": "SdR",
+          "default": "0.001",
+          "type": "",
+          "description": "Specify that VASP do MD with a zero time step",
+          "url": "https://henkelmangroup.github.io/vtsttools/lanczos.html",
+          "is_standard_vasp": false,
+          "kind": "VTST 参数",
+          "file_key": "SDR",
+          "usage_count": 1
+        },
+        {
+          "name": "SNL",
+          "default": "20",
+          "type": "",
+          "description": "Zero time step so that VASP does not move the ions",
+          "url": "https://henkelmangroup.github.io/vtsttools/lanczos.html",
+          "is_standard_vasp": false,
+          "kind": "VTST 参数",
+          "file_key": "SNL",
+          "usage_count": 1
+        }
+      ]
+    },
+    {
+      "name": "Optimizers",
+      "dir": "optimizers",
+      "page": "optimizers",
+      "note": "VTST 提供的离子/结构优化器（IOPT 系列）",
+      "url": "https://henkelmangroup.github.io/vtsttools/optimizers.html",
+      "params": [
+        {
+          "name": "IBRION",
+          "default": "3",
+          "type": "",
+          "description": "（这是 VASP 标准标签，VTST 的方法也会用到它；详细说明见 vasp_incar_params/tags/） Specify that VASP do molecular dynamics (with zero time step)",
+          "url": "https://henkelmangroup.github.io/vtsttools/optimizers.html",
+          "is_standard_vasp": true,
+          "kind": "VASP 标准标签（VTST 方法也会用到）",
+          "file_key": "IBRION",
+          "usage_count": 3
+        },
+        {
+          "name": "POTIM",
+          "default": "0",
+          "type": "",
+          "description": "（这是 VASP 标准标签，VTST 的方法也会用到它；详细说明见 vasp_incar_params/tags/） Zero time step so that VASP does not move the ions",
+          "url": "https://henkelmangroup.github.io/vtsttools/optimizers.html",
+          "is_standard_vasp": true,
+          "kind": "VASP 标准标签（VTST 方法也会用到）",
+          "file_key": "POTIM",
+          "usage_count": 3
+        },
+        {
+          "name": "IOPT",
+          "default": "3",
+          "type": "",
+          "description": "Quick-Min is the most beginner-friendly (default is IOPT=0)",
+          "url": "https://henkelmangroup.github.io/vtsttools/optimizers.html",
+          "is_standard_vasp": false,
+          "kind": "VTST 参数",
+          "file_key": "IOPT",
+          "usage_count": 2
+        },
+        {
+          "name": "NSW",
+          "default": "100",
+          "type": "",
+          "description": "（这是 VASP 标准标签，VTST 的方法也会用到它；详细说明见 vasp_incar_params/tags/） Number of ionic relaxation steps (see VASP doc on NSW)",
+          "url": "https://henkelmangroup.github.io/vtsttools/optimizers.html",
+          "is_standard_vasp": true,
+          "kind": "VASP 标准标签（VTST 方法也会用到）",
+          "file_key": "NSW",
+          "usage_count": 3
+        },
+        {
+          "name": "EDIFFG",
+          "default": "-0.01",
+          "type": "",
+          "description": "（这是 VASP 标准标签，VTST 的方法也会用到它；详细说明见 vasp_incar_params/tags/） Must be negative (see VASP doc on EDIFFG",
+          "url": "https://henkelmangroup.github.io/vtsttools/optimizers.html",
+          "is_standard_vasp": true,
+          "kind": "VASP 标准标签（VTST 方法也会用到）",
+          "file_key": "EDIFFG",
+          "usage_count": 3
+        },
+        {
+          "name": "MAXMOVE",
+          "default": "0.2",
+          "type": "",
+          "description": "Maximum allowed step size for translation",
+          "url": "https://henkelmangroup.github.io/vtsttools/optimizers.html",
+          "is_standard_vasp": false,
+          "kind": "VTST 参数",
+          "file_key": "MAXMOVE",
+          "usage_count": 0
+        },
+        {
+          "name": "ILBFGSMEM",
+          "default": "20",
+          "type": "",
+          "description": "Number of steps saved when building the inverse Hessian matrix",
+          "url": "https://henkelmangroup.github.io/vtsttools/optimizers.html",
+          "is_standard_vasp": false,
+          "kind": "VTST 参数",
+          "file_key": "ILBFGSMEM",
+          "usage_count": 0
+        },
+        {
+          "name": "LGLOBAL",
+          "default": ".TRUE.",
+          "type": "",
+          "description": "Optimize the NEB globally instead of image-by-image",
+          "url": "https://henkelmangroup.github.io/vtsttools/optimizers.html",
+          "is_standard_vasp": false,
+          "kind": "VTST 参数",
+          "file_key": "LGLOBAL",
+          "usage_count": 0
+        },
+        {
+          "name": "LAUTOSCALE",
+          "default": ".TRUE.",
+          "type": "",
+          "description": "Automatically determines INVCURV",
+          "url": "https://henkelmangroup.github.io/vtsttools/optimizers.html",
+          "is_standard_vasp": false,
+          "kind": "VTST 参数",
+          "file_key": "LAUTOSCALE",
+          "usage_count": 0
+        },
+        {
+          "name": "INVCURV",
+          "default": "0.01",
+          "type": "",
+          "description": "Initial inverse curvature, used to construct the inverse Hessian matrix",
+          "url": "https://henkelmangroup.github.io/vtsttools/optimizers.html",
+          "is_standard_vasp": false,
+          "kind": "VTST 参数",
+          "file_key": "INVCURV",
+          "usage_count": 0
+        },
+        {
+          "name": "LLINEOPT",
+          "default": ".FALSE.",
+          "type": "",
+          "description": "Use a force based line minimizer for translation",
+          "url": "https://henkelmangroup.github.io/vtsttools/optimizers.html",
+          "is_standard_vasp": false,
+          "kind": "VTST 参数",
+          "file_key": "LLINEOPT",
+          "usage_count": 0
+        },
+        {
+          "name": "FDSTEP",
+          "default": "5E-3",
+          "type": "",
+          "description": "Finite difference step size for line optimizer",
+          "url": "https://henkelmangroup.github.io/vtsttools/optimizers.html",
+          "is_standard_vasp": false,
+          "kind": "VTST 参数",
+          "file_key": "FDSTEP",
+          "usage_count": 0
+        },
+        {
+          "name": "MAXMOVE",
+          "default": "0.2",
+          "type": "",
+          "description": "Maximum allowed step size for translation",
+          "url": "https://henkelmangroup.github.io/vtsttools/optimizers.html",
+          "is_standard_vasp": false,
+          "kind": "VTST 参数",
+          "file_key": "MAXMOVE",
+          "usage_count": 0
+        },
+        {
+          "name": "FDSTEP",
+          "default": "5E-3",
+          "type": "",
+          "description": "Finite difference step size to calculate curvature",
+          "url": "https://henkelmangroup.github.io/vtsttools/optimizers.html",
+          "is_standard_vasp": false,
+          "kind": "VTST 参数",
+          "file_key": "FDSTEP",
+          "usage_count": 0
+        },
+        {
+          "name": "MAXMOVE",
+          "default": "0.2",
+          "type": "",
+          "description": "Maximum allowed step size for translation",
+          "url": "https://henkelmangroup.github.io/vtsttools/optimizers.html",
+          "is_standard_vasp": false,
+          "kind": "VTST 参数",
+          "file_key": "MAXMOVE",
+          "usage_count": 0
+        },
+        {
+          "name": "TIMESTEP",
+          "default": "0.1",
+          "type": "",
+          "description": "Dynamical time step",
+          "url": "https://henkelmangroup.github.io/vtsttools/optimizers.html",
+          "is_standard_vasp": false,
+          "kind": "VTST 参数",
+          "file_key": "TIMESTEP",
+          "usage_count": 0
+        },
+        {
+          "name": "MAXMOVE",
+          "default": "0.2",
+          "type": "",
+          "description": "Maximum allowed step size for translation",
+          "url": "https://henkelmangroup.github.io/vtsttools/optimizers.html",
+          "is_standard_vasp": false,
+          "kind": "VTST 参数",
+          "file_key": "MAXMOVE",
+          "usage_count": 0
+        },
+        {
+          "name": "SDALPHA",
+          "default": "0.01",
+          "type": "",
+          "description": "Ratio between force and step size",
+          "url": "https://henkelmangroup.github.io/vtsttools/optimizers.html",
+          "is_standard_vasp": false,
+          "kind": "VTST 参数",
+          "file_key": "SDALPHA",
+          "usage_count": 0
+        },
+        {
+          "name": "MAXMOVE",
+          "default": "0.2",
+          "type": "",
+          "description": "Maximum allowed step size for translation",
+          "url": "https://henkelmangroup.github.io/vtsttools/optimizers.html",
+          "is_standard_vasp": false,
+          "kind": "VTST 参数",
+          "file_key": "MAXMOVE",
+          "usage_count": 0
+        },
+        {
+          "name": "TIMESTEP",
+          "default": "0.1",
+          "type": "",
+          "description": "Dynamical time step",
+          "url": "https://henkelmangroup.github.io/vtsttools/optimizers.html",
+          "is_standard_vasp": false,
+          "kind": "VTST 参数",
+          "file_key": "TIMESTEP",
+          "usage_count": 0
+        },
+        {
+          "name": "FTIMEMAX",
+          "default": "1.0",
+          "type": "",
+          "description": "Maximum dynamical time step allowed",
+          "url": "https://henkelmangroup.github.io/vtsttools/optimizers.html",
+          "is_standard_vasp": false,
+          "kind": "VTST 参数",
+          "file_key": "FTIMEMAX",
+          "usage_count": 0
+        },
+        {
+          "name": "FTIMEDEC",
+          "default": "0.5",
+          "type": "",
+          "description": "Factor to decrease dt",
+          "url": "https://henkelmangroup.github.io/vtsttools/optimizers.html",
+          "is_standard_vasp": false,
+          "kind": "VTST 参数",
+          "file_key": "FTIMEDEC",
+          "usage_count": 0
+        },
+        {
+          "name": "FTIMEINC",
+          "default": "1.1",
+          "type": "",
+          "description": "Factor to increase dt",
+          "url": "https://henkelmangroup.github.io/vtsttools/optimizers.html",
+          "is_standard_vasp": false,
+          "kind": "VTST 参数",
+          "file_key": "FTIMEINC",
+          "usage_count": 0
+        },
+        {
+          "name": "FALPHA",
+          "default": "0.1",
+          "type": "",
+          "description": "Parameter that controls velocity damping",
+          "url": "https://henkelmangroup.github.io/vtsttools/optimizers.html",
+          "is_standard_vasp": false,
+          "kind": "VTST 参数",
+          "file_key": "FALPHA",
+          "usage_count": 0
+        },
+        {
+          "name": "FNMIN",
+          "default": "5",
+          "type": "",
+          "description": "Minimum number of iterations before adjusting alpha and dt",
+          "url": "https://henkelmangroup.github.io/vtsttools/optimizers.html",
+          "is_standard_vasp": false,
+          "kind": "VTST 参数",
+          "file_key": "FNMIN",
+          "usage_count": 0
+        },
+        {
+          "name": "PYAMFF_MODEL",
+          "default": "mlff.pyamff",
+          "type": "",
+          "description": "Input file name for neural network parameters",
+          "url": "https://henkelmangroup.github.io/vtsttools/optimizers.html",
+          "is_standard_vasp": false,
+          "kind": "VTST 参数",
+          "file_key": "PYAMFF_MODEL",
+          "usage_count": 0
+        },
+        {
+          "name": "PYAMFF_CONV",
+          "default": "GRADNORM",
+          "type": "",
+          "description": "Convergence criteria of neural network training (GRADNORM, RMSE)",
+          "url": "https://henkelmangroup.github.io/vtsttools/optimizers.html",
+          "is_standard_vasp": false,
+          "kind": "VTST 参数",
+          "file_key": "PYAMFF_CONV",
+          "usage_count": 0
+        },
+        {
+          "name": "PYAMFF_ETOL",
+          "default": "0.001",
+          "type": "",
+          "description": "Energy RMSE tolerance of neural network training",
+          "url": "https://henkelmangroup.github.io/vtsttools/optimizers.html",
+          "is_standard_vasp": false,
+          "kind": "VTST 参数",
+          "file_key": "PYAMFF_ETOL",
+          "usage_count": 0
+        },
+        {
+          "name": "PYAMFF_FTOL",
+          "default": "0.01",
+          "type": "",
+          "description": "Force RMSE tolerance of neural network training",
+          "url": "https://henkelmangroup.github.io/vtsttools/optimizers.html",
+          "is_standard_vasp": false,
+          "kind": "VTST 参数",
+          "file_key": "PYAMFF_FTOL",
+          "usage_count": 0
+        },
+        {
+          "name": "PYAMFF_TOL",
+          "default": "0.001",
+          "type": "",
+          "description": "Grandnorm tolerance of neural network training",
+          "url": "https://henkelmangroup.github.io/vtsttools/optimizers.html",
+          "is_standard_vasp": false,
+          "kind": "VTST 参数",
+          "file_key": "PYAMFF_TOL",
+          "usage_count": 0
+        },
+        {
+          "name": "PYAMFF_FCOEFF",
+          "default": "1.0",
+          "type": "",
+          "description": "Parameter that controls contribution of force loss to the training",
+          "url": "https://henkelmangroup.github.io/vtsttools/optimizers.html",
+          "is_standard_vasp": false,
+          "kind": "VTST 参数",
+          "file_key": "PYAMFF_FCOEFF",
+          "usage_count": 0
+        },
+        {
+          "name": "PYAMFF_MAXEPOCH",
+          "default": "2000",
+          "type": "",
+          "description": "Maximum number of epochs of neural network training",
+          "url": "https://henkelmangroup.github.io/vtsttools/optimizers.html",
+          "is_standard_vasp": false,
+          "kind": "VTST 参数",
+          "file_key": "PYAMFF_MAXEPOCH",
+          "usage_count": 0
+        },
+        {
+          "name": "PYAMFF_OPT",
+          "default": "RPROP",
+          "type": "",
+          "description": "Type of optimizer for neural network training (RPROP, ADAM, LBFGS)",
+          "url": "https://henkelmangroup.github.io/vtsttools/optimizers.html",
+          "is_standard_vasp": false,
+          "kind": "VTST 参数",
+          "file_key": "PYAMFF_OPT",
+          "usage_count": 0
+        },
+        {
+          "name": "PYAMFF_SWFTOL",
+          "default": "0.05",
+          "type": "",
+          "description": "Criteria of switching optimizer type from ML-optimizer to LBFGS",
+          "url": "https://henkelmangroup.github.io/vtsttools/optimizers.html",
+          "is_standard_vasp": false,
+          "kind": "VTST 参数",
+          "file_key": "PYAMFF_SWFTOL",
+          "usage_count": 0
+        },
+        {
+          "name": "PYAMFF_MAXMOVE",
+          "default": "0.5",
+          "type": "",
+          "description": "Maximum allowed step size in total for translation by ML-optimizer",
+          "url": "https://henkelmangroup.github.io/vtsttools/optimizers.html",
+          "is_standard_vasp": false,
+          "kind": "VTST 参数",
+          "file_key": "PYAMFF_MAXMOVE",
+          "usage_count": 0
+        },
+        {
+          "name": "PYAMFF_MAXITER",
+          "default": "30",
+          "type": "",
+          "description": "Maximum number of relaxation steps on ML potential energy surface",
+          "url": "https://henkelmangroup.github.io/vtsttools/optimizers.html",
+          "is_standard_vasp": false,
+          "kind": "VTST 参数",
+          "file_key": "PYAMFF_MAXITER",
+          "usage_count": 0
+        }
+      ]
+    },
+    {
+      "name": "Dynamical Matrix",
+      "dir": "dymmat",
+      "page": "dymmat",
+      "note": "有限差分动力学矩阵：振动模式与反应前置因子",
+      "url": "https://henkelmangroup.github.io/vtsttools/dymmat.html",
+      "params": [
+        {
+          "name": "ICHAIN",
+          "default": "1",
+          "type": "",
+          "description": "Use the Dynamical Matrix method",
+          "url": "https://henkelmangroup.github.io/vtsttools/dymmat.html",
+          "is_standard_vasp": false,
+          "kind": "VTST 参数",
+          "file_key": "ICHAIN",
+          "usage_count": 3
+        },
+        {
+          "name": "IBRION",
+          "default": "3",
+          "type": "",
+          "description": "（这是 VASP 标准标签，VTST 的方法也会用到它；详细说明见 vasp_incar_params/tags/） Specify that VASP do MD with a zero time step",
+          "url": "https://henkelmangroup.github.io/vtsttools/dymmat.html",
+          "is_standard_vasp": true,
+          "kind": "VASP 标准标签（VTST 方法也会用到）",
+          "file_key": "IBRION",
+          "usage_count": 3
+        },
+        {
+          "name": "POTIM",
+          "default": "0",
+          "type": "",
+          "description": "（这是 VASP 标准标签，VTST 的方法也会用到它；详细说明见 vasp_incar_params/tags/） Zero time step so that VASP does not move the ions",
+          "url": "https://henkelmangroup.github.io/vtsttools/dymmat.html",
+          "is_standard_vasp": true,
+          "kind": "VASP 标准标签（VTST 方法也会用到）",
+          "file_key": "POTIM",
+          "usage_count": 3
+        },
+        {
+          "name": "EDIFF",
+          "default": "1E-8",
+          "type": "",
+          "description": "（这是 VASP 标准标签，VTST 的方法也会用到它；详细说明见 vasp_incar_params/tags/） Strict force criteria to accurately find force differences (curvature)",
+          "url": "https://henkelmangroup.github.io/vtsttools/dymmat.html",
+          "is_standard_vasp": true,
+          "kind": "VASP 标准标签（VTST 方法也会用到）",
+          "file_key": "EDIFF",
+          "usage_count": 3
+        },
+        {
+          "name": "EDIFFG",
+          "default": "-1E-8",
+          "type": "",
+          "description": "（这是 VASP 标准标签，VTST 的方法也会用到它；详细说明见 vasp_incar_params/tags/） Make sure that vasp does not quit if the forces are low",
+          "url": "https://henkelmangroup.github.io/vtsttools/dymmat.html",
+          "is_standard_vasp": true,
+          "kind": "VASP 标准标签（VTST 方法也会用到）",
+          "file_key": "EDIFFG",
+          "usage_count": 3
+        },
+        {
+          "name": "NSW",
+          "default": "DOF+1",
+          "type": "",
+          "description": "（这是 VASP 标准标签，VTST 的方法也会用到它；详细说明见 vasp_incar_params/tags/） Do a force call at equilibrium and along each degree of freedom",
+          "url": "https://henkelmangroup.github.io/vtsttools/dymmat.html",
+          "is_standard_vasp": true,
+          "kind": "VASP 标准标签（VTST 方法也会用到）",
+          "file_key": "NSW",
+          "usage_count": 3
+        }
+      ]
+    }
+  ],
+  "usage_scope": "VTST 官网提供的示例 INCAR（NEB / Dimer / Lanczos）",
+  "usage_total_files": 3
+}

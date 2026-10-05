@@ -1,0 +1,6 @@
+# 原始抓取缓存（上游 HTML / Markdown），可由 fetch_tool_params.py 重新生成
+.cache/
+
+# Python 运行产物
+__pycache__/
+*.pyc

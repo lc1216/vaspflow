@@ -1,0 +1,212 @@
+{
+  "fetched_utc": "2026-10-05T10:26:13Z",
+  "tools": {
+    "wannier90": {
+      "display": "Wannier90",
+      "param_count": 248,
+      "entry_count": 248,
+      "groups": [
+        {
+          "name": "System",
+          "dir": "seedname_win/system",
+          "count": 13,
+          "note": "体系设置：单元格、k 点网格、投影基组、Shells",
+          "page": "wannier90.x"
+        },
+        {
+          "name": "Job Control",
+          "dir": "seedname_win/job_control",
+          "count": 14,
+          "note": "任务控制：读写文件、重启、打印级别、单位",
+          "page": "wannier90.x"
+        },
+        {
+          "name": "Disentanglement",
+          "dir": "seedname_win/disentanglement",
+          "count": 15,
+          "note": "解纠缠：能量窗口与收敛控制",
+          "page": "wannier90.x"
+        },
+        {
+          "name": "Wannierise",
+          "dir": "seedname_win/wannierise",
+          "count": 23,
+          "note": "Wannierise：展宽最小化的迭代与收敛",
+          "page": "wannier90.x"
+        },
+        {
+          "name": "Post-Processing",
+          "dir": "seedname_win/post_processing",
+          "count": 55,
+          "note": "后处理：能带/费米面绘图、输运、hopping 输出",
+          "page": "wannier90.x"
+        },
+        {
+          "name": "Global variables",
+          "dir": "postw90/global_variables",
+          "count": 27,
+          "note": "postw90 全局量：后处理 k 网格、有效模型、能带插值",
+          "page": "postw90.x"
+        },
+        {
+          "name": "DOS",
+          "dir": "postw90/dos",
+          "count": 13,
+          "note": "态密度（dos_task）",
+          "page": "postw90.x"
+        },
+        {
+          "name": "kpath",
+          "dir": "postw90/kpath",
+          "count": 4,
+          "note": "沿 k 路径的能带（kpath_task）",
+          "page": "postw90.x"
+        },
+        {
+          "name": "kslice",
+          "dir": "postw90/kslice",
+          "count": 7,
+          "note": "k 空间切面 / 费米面（kslice_task）",
+          "page": "postw90.x"
+        },
+        {
+          "name": "berry",
+          "dir": "postw90/berry",
+          "count": 32,
+          "note": "Berry 相位：反常霍尔、圆二色、位移电流等（berry_task）",
+          "page": "postw90.x"
+        },
+        {
+          "name": "Gyrotropic",
+          "dir": "postw90/gyrotropic",
+          "count": 16,
+          "note": "旋光（gyrotropic_task）",
+          "page": "postw90.x"
+        },
+        {
+          "name": "BoltzWann",
+          "dir": "postw90/boltzwann",
+          "count": 26,
+          "note": "BoltzWann 玻尔兹曼输运（boltzwann）",
+          "page": "postw90.x"
+        },
+        {
+          "name": "Generic Band Interpolation",
+          "dir": "postw90/generic_band_interpolation",
+          "count": 3,
+          "note": "通用能带插值（geninterp）",
+          "page": "postw90.x"
+        }
+      ]
+    },
+    "vtst": {
+      "display": "VTST",
+      "param_count": 42,
+      "entry_count": 60,
+      "groups": [
+        {
+          "name": "NEB",
+          "dir": "neb",
+          "count": 8,
+          "note": "Nudged Elastic Band / CI-NEB：最小能量路径与鞍点搜索",
+          "page": "neb"
+        },
+        {
+          "name": "Dimer",
+          "dir": "dimer",
+          "count": 3,
+          "note": "Dimer 方法：只已知一个初态时寻找鞍点",
+          "page": "dimer"
+        },
+        {
+          "name": "Lanczos",
+          "dir": "lanczos",
+          "count": 7,
+          "note": "Lanczos 方法：求最低曲率模式并沿其寻找鞍点",
+          "page": "lanczos"
+        },
+        {
+          "name": "Optimizers",
+          "dir": "optimizers",
+          "count": 36,
+          "note": "VTST 提供的离子/结构优化器（IOPT 系列）",
+          "page": "optimizers"
+        },
+        {
+          "name": "Dynamical Matrix",
+          "dir": "dymmat",
+          "count": 6,
+          "note": "有限差分动力学矩阵：振动模式与反应前置因子",
+          "page": "dymmat"
+        }
+      ]
+    },
+    "vaspsol": {
+      "display": "VASPsol",
+      "param_count": 26,
+      "entry_count": 26,
+      "groups": [
+        {
+          "name": "General",
+          "dir": "general",
+          "count": 5,
+          "note": "通用开关：是否开启溶剂化、溶剂化模型选择",
+          "page": ""
+        },
+        {
+          "name": "Cavity definition",
+          "dir": "cavity",
+          "count": 4,
+          "note": "空腔定义：vdW 空腔判据与空腔生成自由能",
+          "page": ""
+        },
+        {
+          "name": "Solvent specification",
+          "dir": "solvent",
+          "count": 8,
+          "note": "溶剂物性：介电常数、分子数密度、溶剂半径",
+          "page": ""
+        },
+        {
+          "name": "Electrolyte specification",
+          "dir": "electrolyte",
+          "count": 6,
+          "note": "电解质：离子浓度、价态、德拜屏蔽",
+          "page": ""
+        },
+        {
+          "name": "Constant potential calculations",
+          "dir": "constant_potential",
+          "count": 3,
+          "note": "恒电位（grand canonical）计算",
+          "page": ""
+        }
+      ]
+    },
+    "lobster": {
+      "display": "LOBSTER",
+      "param_count": 61,
+      "entry_count": 61,
+      "groups": [
+        {
+          "name": "Standard commands",
+          "dir": "lobsterin/standard",
+          "count": 33,
+          "note": "标准命令：日常分析最常改的这些（都可选，不写就用默认）"
+        },
+        {
+          "name": "For experts only",
+          "dir": "lobsterin/experts",
+          "count": 28,
+          "note": "专家命令：只在明确知道后果时才用"
+        },
+        {
+          "name": "Output files",
+          "dir": "output_files",
+          "count": 33,
+          "note": "手册 §3.1 的输出文件"
+        }
+      ]
+    }
+  }
+}
