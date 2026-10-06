@@ -7,7 +7,9 @@ import subprocess
 import numpy as np
 from pathlib import Path
 from core import parse_poscar, setup_magmom_and_u, get_fft_grid_from_outcar, get_kspacing_from_kpoints, smart_modify_incar
+from .pdos_common import read_poscar_geometry
 from ui import TaskSubmitter
+from .batch import is_batch_args
 
 MAG_THRESHOLD = 0.05
 
@@ -39,24 +41,20 @@ def get_cell_params(cell):
     return a, b, c, alpha, beta, gamma
 
 def read_poscar_geom(filename="POSCAR"):
+    """读晶胞、逐原子元素符号与**分数坐标**（几何解析走共享内核）。
+
+    返回 (cell, atom_symbols, frac_coords)。分数坐标由共享内核给出的笛卡尔坐标反解而来：
+    旧实现在 Cartesian 分支里除以 cell 时把 scale 也除了一次，scale != 1 时坐标会整体
+    差一个因子；这里一并修正。
+    """
     if not Path(filename).exists():
         print(f"[-] 错误: 未找到 {filename} 文件！"); sys.exit(1)
-    with open(filename, 'r', encoding='utf-8', errors='ignore') as f: lines = f.readlines()
-    scale = float(lines[1].strip())
-    cell = np.array([[float(x) for x in line.split()] for line in lines[2:5]]) * scale
-    line5 = lines[5].split()
-    if line5[0].isalpha():
-        elements = line5
-        counts = [int(x) for x in lines[6].split()]
-        start_idx = 7
-    else:
-        counts = [int(x) for x in line5]; elements = ["X"] * len(counts); start_idx = 6
-    if lines[start_idx].strip().lower().startswith('s'): start_idx += 1
-    coord_type = lines[start_idx].strip().lower(); start_idx += 1
-    coords = np.array([[float(x) for x in line.split()[:3]] for line in lines[start_idx:start_idx+sum(counts)]])
-    if coord_type.startswith('c') or coord_type.startswith('k'): coords = np.dot(coords, np.linalg.inv(cell))
+    cell, elements, counts, cart = read_poscar_geometry(filename)
+    if cell is None:
+        print(f"[-] 错误: {filename} 解析失败（几何头异常）！"); sys.exit(1)
     atom_symbols = []
     for el, count in zip(elements, counts): atom_symbols.extend([el]*count)
+    coords = np.dot(cart, np.linalg.inv(cell))
     return cell, atom_symbols, coords
 
 def read_incar_mag(filename="INCAR", num_atoms=0):
@@ -212,7 +210,16 @@ def run_mag_workflow(args):
         print("  [-] 提示: OUTCAR 存在但未能提取到分原子磁矩大表。\n      👉 请检查当前计算是否已完成，且 INCAR 内已同时开启 ISPIN=2 与 LORBIT=11。")
     print(f"\n[√] 🎉 磁性三维矢量造样域执行完毕！全量数据已妥善存留至 ./{target_dir} 目录下。")
 
-def run_chgspin():
+def run_chgspin(args=None):
+    """🚀 VASPFLOW CHGSPIN: 流式提取纯自旋密度
+
+    子模式: `python vaspflow.py chgspin batch`
+      —— 以当前目录为容器（如 defect/），批量提取并归集 CHGCARspin。
+    """
+    if is_batch_args(args):
+        from .batch import run_chgspin_batch
+        run_chgspin_batch((args or [])[1:])
+        return
     if not Path("CHGCAR").exists(): print("[-] 错误: 未找到 CHGCAR 文件！"); sys.exit(1)
     print("=== [VASPFLOW MODE: CHGSPIN] 流式提取纯自旋密度 ===")
     grid_pattern = re.compile(r'^\s*(\d+)\s+(\d+)\s+(\d+)\s*$')
@@ -262,7 +269,16 @@ def run_chgspin():
     except Exception as e: print(f"[-] 异常错误: {e}")
 
 def run_post_workflow(task, args):
-    """🚀 VASPFLOW 电子结构分析环境组装并全自动派发 sbatch 计算 (专职支持 elf)"""
+    """🚀 VASPFLOW 电子结构分析环境组装并全自动派发 sbatch 计算 (专职支持 elf)
+
+    子模式: `python vaspflow.py elf batch`
+      —— 以当前目录为容器（如 defect/），批量提交并归集 ELFCAR。
+    返回提交成功的 Job ID（批量的并发部署阶段依赖该返回值）。
+    """
+    if is_batch_args(args):
+        from .batch import run_elf_batch
+        run_elf_batch(args[1:])
+        return None
     target_dir = args[0] if len(args) > 0 else task
     tp = Path(target_dir)
     tp.mkdir(exist_ok=True)
@@ -292,11 +308,15 @@ def run_post_workflow(task, args):
     if grid:
         targets.update(grid)
 
-    smart_modify_incar(tp / "INCAR", targets, ["NSW", "ISIF", "IBRION", "EDIFFG"])
+    incar_target = tp / "INCAR"
+    if not incar_target.exists():
+        print("  [-] 提示: 未找到 INCAR，已创建空白 INCAR 供后续写入显式参数。")
+        incar_target.touch()
+    smart_modify_incar(incar_target, targets, ["NSW", "ISIF", "IBRION", "EDIFFG"])
     print(f"[√] {task.upper()} 静态计算环境配置就绪（已同步继承母版 ALGO = {inherited_algo}）。")
 
-    # 统一使用 TaskSubmitter 派发任务
-    TaskSubmitter.submit_job(tp, "vasp_slurm.sh", desc=f"ESC {task.upper()}")
+    # 统一使用 TaskSubmitter 派发任务（返回 Job ID 供批量部署阶段收集）
+    return TaskSubmitter.submit_job(tp, "vasp_slurm.sh", desc=f"ESC {task.upper()}")
 
 def run_cdd_workflow(args):
     target_dir = args[0] if len(args) > 0 else 'cdd'

@@ -128,7 +128,7 @@ def main():
         esc.run_bader_vtst_workflow(args)
 
     elif cmd == 'chgspin':
-        esc.run_chgspin()
+        esc.run_chgspin(args)
 
     elif cmd == 'mag':
         esc.run_mag_workflow(args)

@@ -9,6 +9,7 @@ import subprocess
 from pathlib import Path
 from core import parse_poscar, smart_modify_incar, get_fft_grid_from_outcar
 from ui import TaskSubmitter, job_is_running
+from .batch import is_batch_args, run_bader_batch, run_bader_vtst_batch
 
 # =====================================================================
 # 🛠️ VTST Scripts 路径配置中心
@@ -138,7 +139,14 @@ def generate_bader_summary(tp, base_dir=None):
 
 
 def run_bader_workflow(args):
-    """🚀 VASPFLOW BADER: 常规价电子 Bader 电荷拓扑拆解"""
+    """🚀 VASPFLOW BADER: 常规价电子 Bader 电荷拓扑拆解
+
+    子模式: `python vaspflow.py bader batch`
+      —— 以当前目录为容器（如 defect/），批量分析其下所有子目录。
+    """
+    if is_batch_args(args):
+        run_bader_batch(args[1:])
+        return
     target_dir = args[0] if len(args) > 0 else 'bader'
     print(f"\n=== [VASPFLOW MODE: BADER] 建立常规 Bader 电荷分析子目录: {target_dir} ===")
     base_dir = Path(".")
@@ -170,8 +178,72 @@ def run_bader_workflow(args):
         print("[-] 核心错误: 未能在系统环境或 ~/.bashrc 中解析到可用的 'bader' 命令！")
 
 
-def run_bader_vtst_workflow(args):
-    """🚀 VASPFLOW BADER_VTST: 自动部署环境、提交 sbatch、实时监听收敛并自动完成 Bader 全电荷求解"""
+def finalize_vtst_bader(tp, base_dir, target_dir=None):
+    """AECCAR0 + AECCAR2 -> chgsum.pl -> bader -ref CHGCAR_sum -> bader.out
+
+    从 run_bader_vtst_workflow 抽出，供单目录流程与批量守护进程共用。
+    返回是否完整走完。
+    """
+    tp, base_dir = Path(tp), Path(base_dir)
+    if target_dir is None:
+        target_dir = tp.name
+
+    if not ((tp / "AECCAR0").exists() and (tp / "AECCAR2").exists() and (tp / "AECCAR0").stat().st_size > 0):
+        print(f"[-] 致命异常: 在 ./{target_dir}/ 中未检测到有效的 AECCAR0/AECCAR2 文件！")
+        return False
+
+    print(f"\n  [√] 核心全电子电荷资产 (AECCAR0, AECCAR2) 锁定成功！")
+
+    if tp.resolve() != base_dir.resolve():
+        for f in ["CHGCAR", "AECCAR0", "AECCAR2", "POTCAR", "CONTCAR", "POSCAR"]:
+            if (base_dir / f).exists() and (base_dir / f).stat().st_size > 0 and not (tp / f).exists():
+                shutil.copy2(base_dir / f, tp / f)
+
+    chgsum_script = get_chgsum_script()
+    if not Path(chgsum_script).exists():
+        print(f"[-] 严重错误: 未能在以下路径定位到 chgsum.pl: {chgsum_script}")
+        return False
+
+    print(f"  [*] 正在调用 chgsum.pl 融合全电子网格 (AECCAR0 + AECCAR2 -> CHGCAR_sum)...")
+    try:
+        perl_cmd = ["perl", chgsum_script, "AECCAR0", "AECCAR2"]
+        subprocess.run(perl_cmd, cwd=tp, check=True)
+        print(f"  [√] 融合完成: ./{target_dir}/CHGCAR_sum 已生成！")
+    except subprocess.CalledProcessError as e:
+        print(f"[-] 错误: 执行 chgsum.pl 失败: {e}")
+        return False
+    except FileNotFoundError:
+        print(f"[-] 错误: 系统未找到 perl 执行器。")
+        return False
+
+    bader_cmd = get_bader_cmd()
+    print(f"  [*] 正在唤醒 Bader 核心引擎执行高精零通量面分割 (参考网格: CHGCAR_sum)...")
+    try:
+        cmd_tokens = shlex.split(bader_cmd) + ['CHGCAR', '-ref', 'CHGCAR_sum']
+        subprocess.run(cmd_tokens, cwd=tp, check=True)
+        print(f"  [√] Bader 计算成功，正在融合 POTCAR 价电子数进行报告对齐...")
+        generate_bader_summary(tp, base_dir)
+        print("\n" + "=" * 90)
+        print(f"[√] 🎉 VTST-Bader 全流程自动化执行圆满大功告成！")
+        print(f"    👉 最终精细对齐报告文件: ./{target_dir}/bader.out")
+        print("=" * 90 + "\n")
+        return True
+    except subprocess.CalledProcessError as e:
+        print(f"[-] 核心错误: Bader 计算引擎执行崩溃: {e}")
+    except FileNotFoundError:
+        print("[-] 核心错误: 未能在系统环境中找到可用的 'bader' 命令！")
+    return False
+
+
+def run_bader_vtst_workflow(args, deploy_only=False):
+    """🚀 VASPFLOW BADER_VTST: 自动部署环境、提交 sbatch、实时监听收敛并自动完成 Bader 全电荷求解
+
+    deploy_only=True 时只做"部署 + 提交"并返回 Job ID，不做等待与后处理，
+    供 `python vaspflow.py bader_vtst batch` 的并发提交阶段使用。
+    """
+    if not deploy_only and is_batch_args(args):
+        run_bader_vtst_batch(args[1:])
+        return None
     target_dir = args[0] if len(args) > 0 else 'bader_vtst'
     print(f"\n" + "=" * 90)
     print(f" 🧭 VASPFLOW VTST-BADER 全自动无人值守流水线 ➡️ [ 目标域: ./{target_dir}/ ]")
@@ -181,7 +253,7 @@ def run_bader_vtst_workflow(args):
     tp = base_dir if base_dir.resolve().name == target_dir else (base_dir / target_dir)
     tp.mkdir(exist_ok=True)
 
-    chgsum_script = get_chgsum_script()
+    job_id = None
 
     # 1. 检查是否存在 AECCAR0 和 AECCAR2 资产
     has_aeccar_in_base = (base_dir / "AECCAR0").exists() and (base_dir / "AECCAR2").exists() and (base_dir / "AECCAR0").stat().st_size > 0
@@ -232,7 +304,9 @@ def run_bader_vtst_workflow(args):
         # 统一使用 TaskSubmitter 提交
         job_id = TaskSubmitter.submit_job(tp, "vasp_slurm.sh", desc="VTST AECCAR Gen")
         if not job_id:
-            return
+            return None
+        if deploy_only:
+            return job_id          # 批量模式：等待与后处理交由守护进程完成
 
         print(f"\n  ⏱️  [自动监听守护已启动] 正在追踪 Job ID: {job_id} 的自洽进程...")
         print("      (系统每 10 秒轮询一次作业状态，完成后将无缝衔接执行 Bader 分析)")
@@ -243,46 +317,6 @@ def run_bader_vtst_workflow(args):
                 print(f"\n  [√] Job ID {job_id} 已运行完毕离开队列！开始检验资产完整度...")
                 break
 
-        if not ((tp / "AECCAR0").exists() and (tp / "AECCAR2").exists() and (tp / "AECCAR0").stat().st_size > 0):
-            print(f"[-] 致命异常: 自洽作业已结束，但在 ./{target_dir}/ 中未检测到有效的 AECCAR0/AECCAR2 文件！")
-            return
-
     # 3. 资产齐备：调用 chgsum.pl 与 bader -ref
-    print(f"\n  [√] 核心全电子电荷资产 (AECCAR0, AECCAR2) 锁定成功！")
-    
-    if tp != base_dir:
-        for f in ["CHGCAR", "AECCAR0", "AECCAR2", "POTCAR", "CONTCAR", "POSCAR"]:
-            if (base_dir / f).exists() and (base_dir / f).stat().st_size > 0 and not (tp / f).exists():
-                shutil.copy2(base_dir / f, tp / f)
-
-    if not Path(chgsum_script).exists():
-        print(f"[-] 严重错误: 未能在以下路径定位到 chgsum.pl: {chgsum_script}")
-        return
-
-    print(f"  [*] 正在调用 chgsum.pl 融合全电子网格 (AECCAR0 + AECCAR2 -> CHGCAR_sum)...")
-    try:
-        perl_cmd = ["perl", chgsum_script, "AECCAR0", "AECCAR2"]
-        subprocess.run(perl_cmd, cwd=tp, check=True)
-        print(f"  [√] 融合完成: ./{target_dir}/CHGCAR_sum 已生成！")
-    except subprocess.CalledProcessError as e:
-        print(f"[-] 错误: 执行 chgsum.pl 失败: {e}")
-        return
-    except FileNotFoundError:
-        print(f"[-] 错误: 系统未找到 perl 执行器。")
-        return
-
-    bader_cmd = get_bader_cmd()
-    print(f"  [*] 正在唤醒 Bader 核心引擎执行高精零通量面分割 (参考网格: CHGCAR_sum)...")
-    try:
-        cmd_tokens = shlex.split(bader_cmd) + ['CHGCAR', '-ref', 'CHGCAR_sum']
-        subprocess.run(cmd_tokens, cwd=tp, check=True)
-        print(f"  [√] Bader 计算成功，正在融合 POTCAR 价电子数进行报告对齐...")
-        generate_bader_summary(tp, base_dir)
-        print("\n" + "=" * 90)
-        print(f"[√] 🎉 VTST-Bader 全流程自动化执行圆满大功告成！")
-        print(f"    👉 最终精细对齐报告文件: ./{target_dir}/bader.out")
-        print("=" * 90 + "\n")
-    except subprocess.CalledProcessError as e:
-        print(f"[-] 核心错误: Bader 计算引擎执行崩溃: {e}")
-    except FileNotFoundError:
-        print("[-] 核心错误: 未能在系统环境中找到可用的 'bader' 命令！")
+    finalize_vtst_bader(tp, base_dir, target_dir)
+    return job_id

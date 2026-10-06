@@ -7,6 +7,7 @@ import numpy as np
 from pathlib import Path
 
 from core import parse_poscar, get_fft_grid_from_outcar, smart_modify_incar
+from .pdos_common import read_poscar_geometry
 from .esc_core import get_inherited_algo
 from ui import TaskSubmitter
 
@@ -54,33 +55,11 @@ def run_wf_workflow(args=None):
     shutil.copy2(src_structure, target_dir / "POSCAR")
     print(f"[*] 结构模型载入完成: {src_structure.name} ➡️ ./{target_folder}/POSCAR")
 
-    # 2. 读取晶胞与几何，自动检测真空层指向轴
-    with open(src_structure, 'r', encoding='utf-8', errors='ignore') as f:
-        raw_lines = [l.strip() for l in f if l.strip()]
-
-    scale = float(raw_lines[1])
-    cell = np.array([[float(x) for x in raw_lines[i].split()] for i in range(2, 5)]) * scale
-
-    line5 = raw_lines[5].split()
-    if line5[0].isalpha():
-        counts = [int(x) for x in raw_lines[6].split()]
-        start_idx = 7
-    else:
-        counts = [int(x) for x in line5]
-        start_idx = 6
-
-    if raw_lines[start_idx].lower().startswith('s'):
-        start_idx += 1
-    coord_type = raw_lines[start_idx].lower()
-    start_idx += 1
-
-    total_atoms = sum(counts)
-    raw_coords = np.array([[float(x) for x in raw_lines[start_idx + i].split()[:3]] for i in range(total_atoms)])
-
-    if coord_type.startswith('d') or coord_type.startswith('f'):
-        coords_cart = np.dot(raw_coords, cell)
-    else:
-        coords_cart = raw_coords * scale
+    # 2. 读取晶胞与几何（解析走共享内核），自动检测真空层指向轴
+    cell, _wf_elements, _wf_counts, coords_cart = read_poscar_geometry(src_structure)
+    if cell is None:
+        print("[-] 错误: 无法解析结构文件的晶胞与坐标！")
+        return
 
     vac_axis_idx, vac_axis_name, max_gap = detect_vacuum_axis(cell, coords_cart)
     print(f"    • 自动检出真空层指向轴: 【{vac_axis_name.upper()} 轴】 (连续真空区域跨度: {max_gap:.3f} Å)")

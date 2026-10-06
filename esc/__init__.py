@@ -16,6 +16,12 @@ from .wf import run_wf_workflow
 from .dbc import run_dbc_workflow
 from .rsh import run_rsh_workflow
 from .bca import run_bca_workflow
+from .batch import (
+    run_bader_batch,
+    run_bader_vtst_batch,
+    run_elf_batch,
+    run_chgspin_batch,
+)
 
 __all__ = [
     'run_bader_workflow',
@@ -37,4 +43,8 @@ __all__ = [
     'run_dbc_workflow',
     'run_rsh_workflow',
     'run_bca_workflow',
+    'run_bader_batch',
+    'run_bader_vtst_batch',
+    'run_elf_batch',
+    'run_chgspin_batch',
 ]

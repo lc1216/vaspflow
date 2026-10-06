@@ -1,71 +1,78 @@
-# VASPFLOW CLI 用户指南与参考手册 (v.2026.10)
-> 基于高通量第一性原理计算与自动化后处理流的科学工作流套件
+# VASPFLOW CLI 指令速查 (v.2026.10)
+> 本页只写"怎么执行"；每条指令的作用、交互与产出，详见 docs/commands.md
 
-统一主入口调用命令格式：
-`python ~/vasp/vaspflow/vaspflow.py  [可选参数] [--no-submit]`
+统一主入口：`python ~/vasp/vaspflow/vaspflow.py <指令> [参数] [--no-submit]`
 ---
-## 💡 全局调度开关 (Dry-Run 演练模式)
-* `--no-submit` : 任意指令后追加该参数，全流程 100% 完整生成输入结构文件、缺陷造样、INCAR 参数继承覆写、KPOINTS 与 POTCAR 配平，但拦截向 Slurm 派发计算作业与后台守护监听，便于快速进行前置结构校验与目录检查。
+## 💡 全局开关与通用写法
+* `--no-submit`         : 追加在任意指令之后；只生成文件与目录，不提交作业、不启守护
+* `help` / `-h` / `--help` : `python vaspflow.py help`，或直接不带参数执行
+* `<指令> [目录名]`     : 目录名省略时使用各模块的默认目录（见下方括注）
 ---
-## 🖥️ SCRIPT 模块 - 集群硬件透视与 Slurm 提交脚本智能生成
-* `cpu`                 : 生成 CPU 版 VASP 计算脚本 (自动扫描节点 CPU/GPU 负载，默认调用物理核心数，发挥超线程最佳通信性能)。
-* `sol`                 : 生成 VASPsol 隐式溶剂化计算脚本 (针对 AMD 芯片注入 AVX2/512 内核优化，采用 MPIRUN 启动)。
-* `gpu`                 : 生成 GPU 版 VASP 计算脚本 (自动匹配显卡拓扑架构，交互配置 GPU 卡数与 OpenMP 核心配比)。
-* `vtst`                : 生成 VTST NEB 过渡态计算脚本 (自动校验核心数能否被 IMAGES 整除，并优化 OneAPI 栈空间)。
-* `w90`                 : 生成 Wannier90 辅助计算脚本 (自动配置动态链接库环境变量与 `.win` 文件语法检测)。
+## 🖥️ SCRIPT 模块
+* `cpu`                 : 母版目录原地执行，无参数
+* `sol`                 : 母版目录原地执行，无参数
+* `gpu`                 : 母版目录原地执行，交互配置 GPU 卡数与 OpenMP
+* `vtst`                : 母版目录原地执行，无参数
+* `w90`                 : 母版目录原地执行，无参数
+* `script <类型>`       : `python vaspflow.py script cpu|sol|gpu|vtst|w90`
 ---
-## ⚙️ OPT 模块 - 结构优化与拓扑缺陷工程
-* `cell [目录名]`       : 全胞变胞完全优化 (ISIF=3，晶格常数、体积与原子坐标全放开弛豫；支持原位执行或专属目录隔离)。
-* `geo [目录名]`        : 固定单胞几何优化 (ISIF=2，固定晶格参数与体积，仅优化原子内部坐标)。
-* `surf [目录名]`       : 表面平板模型定向固定与弛豫 (自适应检测最大真空层指向轴，支持厚度区间选择性固定，自适应继承并对齐自旋与 Hubbard U，默认输出目录 `surf/`)。
-* `cont [目录名]`       : 无损接续计算 (提取 `CONTCAR` 转换为 `POSCAR`，继承已收敛的 `WAVECAR`/`CHGCAR` 并配置热启动标签)。
-* `defect [目录名]`     : 缺陷/掺杂与梯度剥离高通量引擎 (支持 Spglib 空间群位点反演、链式梯度剥离与随机种子 Seed 可复现乱序，全量深度继承母版收敛参数并按扣除原子数升序批量提交)。
-* `sym [目录名]`        : 晶体空间群与 Wyckoff 位点深度解析 (流式反演点阵对称性及原子点群；支持防 SCF 震荡的不等价点位定向造样，默认收纳至 `./sym/` 或指定目录)。
+## ⚙️ OPT 模块
+* `cell [目录名]`       : 母版目录执行；给目录名则隔离到该目录（别名 `i`）
+* `geo [目录名]`        : 母版目录执行；给目录名则隔离到该目录
+* `surf [目录名]`       : 母版目录执行；默认输出 `surf/`，给目录名则改写（别名 `surf_opt`）
+* `cont [目录名]`       : 在已算完的计算目录内执行（别名 `restart`）
+* `defect [目录名]`     : 母版目录执行，交互选元素与扣除数；默认收纳 `defect/`
+* `sym [目录名]`        : 母版目录执行；默认收纳 `./sym/`，给目录名则改写
 ---
-## 🔥 MD 模块 - 分子动力学、热力学退火与阿伦尼乌斯扩散
-* `aimd [目录名]`       : 常规定温分子动力学控制台 (支持交互式切除特定原子构建缺陷初态，自动重置自旋 MAGMOM，配置 NVT 系综与时间步长)。
-* `arrhenius [目录名]`  : 阿伦尼乌斯公式多温区扩散激活能流水线 (第一阶段自动随机缺陷造样并在 `opt/` 执行优化，后台守护监听收敛后，全自动生成指定温区工作区并批量下发 AIMD 动力学任务)。
-* `aimd gradient [目录]` : 可复现随机接续梯度脱出高通量中心 (指定元素种类、步长与随机种子严格递进缺损，继承母版 INCAR 泛函，统一下发动力学参数)。
-* `aimd dp [目录名]`    : 神经网络力场 (NN/DP) 高通量造样矩阵 (多浓度 × 各浓度多组独立无序构型 × 多温区笛卡尔积采样，目录格式为 `c浓度_s构型_温度K`)。
-* `anneal [目录名]`     : 升温熔融-降温退火全自动控温流水线 (后台静默双阶段自动衔接，生成连续拼接轨迹 `XDATCAR_anneal` 与热力学大表 `AIMD_THERMO.dat`)。
+## 🔥 MD 模块
+* `aimd [目录名]`       : 母版目录执行，交互确认系综与时间步长
+* `aimd gradient [目录]` : `python vaspflow.py aimd gradient [目录名]`，交互给元素/步长/种子（别名 `aimd grad`）
+* `aimd dp [目录名]`    : `python vaspflow.py aimd dp [目录名]`（别名 `aimd nn` / `aimd dp_gen`）
+* `arrhenius [目录名]`  : 母版目录执行，交互给温区与步长（别名 `arr`）
+* `anneal [目录名]`     : 母版目录执行；给目录名则隔离到该目录
 ---
-## 🔋 VOLT 模块 - 开路电压与晶格形变后处理分析
-* `volt [目录名]`       : 脱嵌理论电压台阶与晶格演化求解 (自动扫描并比对母相与子相收敛资产，自动跳过未收敛子目录，输出晶格形变大表 `LATTICE_PARAMETERS.dat`、理论开路电压曲线 `VOLTAGE_PROFILE.dat` 以及骨架配位多面体 Baur 畸变指数/体积演化大表，默认分析 `defect/`)。
+## 🔋 VOLT 模块
+* `volt [目录名]`       : 母版目录执行；默认分析 `defect/`（别名 `voltage` / `voltage_calc`）
 ---
-## 🧭 NEB 模块 - 过渡态橡皮筋能带寻径
-* `neb`                 : NEB 全自动一键流水线 (串联 neb1 与 neb2，支持 Linear / IDPP 两种插值算法自选，后台静默双重守护，完工后自动导出势垒报告及轨迹)。
-* `neb multi`           : 多段连续跃迁 NEB 流水线 (A -> B -> C... 多位点智能解耦，链式串联多段寻径，当连续 10 步能垒波动 < 0.002 eV 时自动早停并推进下一段，合成长程轨迹 `POSCAR_traj_all` 与 `MULTI_NEB_REPORT.txt`)。
-* `neb1`                : 智能缺陷初末态切片衍生 (交互式指定迁移原子与目标占据空位，原地衍生 `IS/` 与 `FS/` 初始构型)。
-* `neb2 [目录名]`       : 跨周期智能路径插值与算力对齐 (支持初末态 MIC 位移拓扑诊断，消除跨周期边界撕裂，自适应对齐并行核数与 IMAGES)。
-* `neb3`                : 过渡态链式无损续算空间构建 (从已有镜像中提取演化构型组装 `path_restart/` 并重构自旋/DFT+U 资产)。
+## 🧭 NEB 模块
+* `neb`                 : 母版目录执行，交互自选 Linear / IDPP 插值
+* `neb multi`           : `python vaspflow.py neb multi`，交互指定位点顺序（别名 `neb chain`）
+* `neb1`                : 母版目录执行，交互指定迁移原子与空位
+* `neb2 [目录名]`       : 母版目录执行，可给目录名
+* `neb3`                : 母版目录原地执行
 ---
-## 📊 CONV 模块 - 多维数据矩阵监控中心
-* `neb_energy [n]`      : 势垒收敛大表与滚动统计面板 (基于真实物理定义以初末态为基准流式提取各步正向能垒 Ea(fwd) 与逆向能垒 Ea(rev)，支持自定义滑动采样步长 n，默认 15)。
-* `neb_force [f_tol]`   : 原生解析各镜像 OUTCAR 受力收敛 (流式提取各镜像最大残余力，并输出全路径梯度力学收敛大表)。
-* `neb_traj`            : 真实优化路径轨迹无损熔炼 (消除周期性边界断裂与跳跃，生成可直接在 VESTA 中播放动画的轨迹文件 `POSCAR_traj`)。
+## 📊 CONV 模块
+* `neb_energy [n]`      : 在 NEB 根目录执行；`n` 为滑动采样步长，默认 15（别名 `energy`）
+* `neb_force [f_tol]`   : 在 NEB 根目录执行；可选给出力收敛阈值（别名 `force`）
+* `neb_traj`            : 在 NEB 根目录执行，无参数（别名 `traj`）
 ---
-## 🔬 ESC 模块 - 电子结构特性分析
-* `bader [目录名]`      : 自动化网格常规 Bader 价电子电荷布居拓扑拆解。
-* `bader_vtst [目录名]` : 全电子 VTST-Bader 高精电荷拆解 (自动识别/部署/提交 LAECHG 静态作业，实时监听收敛并调用 `chgsum.pl` 融合核心电荷生成 9 列精细报告 `bader.out`)。
-* `elf [目录名]`        : 建立电子定位函数静态分析子目录 (LELF=.TRUE. 环境一键切换并通过统一接口派发)。
-* `dos [目录名]`        : 态密度高密网格分析执行环境 (LORBIT=11 高阶投影、NEDOS 采样对齐、KPATH 自动重构；支持高通量自动后处理 PDOS 矩阵融合与 pigz 并行压缩打包)。
-* `dos_90 [目录名]`     : Wannier90 辅助高精态密度前处理 (交互式配置能窗与轨道投影，激活 LWANNIER90=.TRUE. 接口)。
-* `cohp [目录名]`       : 晶体轨道哈密顿布居分析 (支持点对点成键、单中心配体及类中心批量搜索，一个参数自由控制 COHP/COOP/COBI 开关，输出可直接在 Origin 绘图的规整大表 `COHP_PLOT_DATA.dat`，VASP 收敛后自动级联提交 LOBSTER)。
-* `wf [目录名]`         : 表面静电势与功函数计算 (自动定位真空层法向轴，开启 LVHAR/LVTOT 及对应方向的 IDIPOL 偶极矩修正，默认目录 `wf/`)。
-* `chgspin`             : 流式扫描并剥离 CHGCAR (无损提取三维自旋密度区块，自动导出纯自旋密度文件 `CHGCARspin`)。
-* `mag [目录名]`        : 磁矩三维空间矢量造样与演化追踪 (捕获自洽前后分原子磁矩分量，导出 VESTA 与 MCIF 矢量可视化文件)。
-* `parchg  ` : 解析 EIGENVAL 局部波函数精细造样 (智能切分能级，提取指定通道的 VBM/CBM 并自动下发计算)。
-* `parchg batch`        : 全自动批量并发计算 6 个前线轨道 (t/u/d × vbm/cbm)，后台独立静默守护，完工后自动打包归档 `PARCHG_all_orbitals.tar.gz`。
-* `f-band [文件夹名]`   : 全自旋物理真禁带边缘电子态并发流水线 (采用严格 2σ 展宽判据排除碎片微能隙，提取真禁带上下边缘 4 通道电子密度，自动提交并守护打包)。
-* `cdd [文件夹名]`      : 差分电荷密度高精度静态分析区构筑 (VASPKIT 自动重构匹配 POTCAR/KPOINTS，锁定母版格点并提交任务)。
-* `cfs`                 : 晶体场分裂能定量计算 (LOBSTER 实空间在位对角化消除配位八面体几何倾角伪影，提取 10Dq 与晶体场稳定化能 CFSE)。
-* `pbc`                 : 配体 p-带中心与阴离子活性分析 (基于态密度零平谷自适应划分前线/骨架物理能区，输出综合分块报告)。
-* `dbc`                 : 金属 d-带中心与前线活性分析 (自动提取 5 个 d 轨道，计算总 d、eg、t2g 轨道中心及费米面近邻占据量)。
-* `rsh`                 : LOBSTER 实空间哈密顿矩阵解析 (提取 t_dp/t_dd 轨间跳跃积分，解耦 σ/π 成键并模拟电子转移特征时间 τ)。
-* `bca`                 : 能带中心耦合分析 (Band Coupling Analysis，自动划分物理子带并联合评估 d-p 耦合强度与氧化还原活性)。
+## 🔬 ESC 模块
+* `bader [目录名]`      : 在带 `CHGCAR` 的算完目录执行；默认子目录 `bader/`
+* `bader batch`         : 在 `defect/` 内、其同级（自动进入 `defect/`）、或 `bader batch <文件夹名> [--label=列名]`
+* `bader_vtst [目录名]` : 在带 `CHGCAR` 的算完目录执行；默认子目录 `bader_vtst/`
+* `bader_vtst batch`    : 同 `bader batch` 的三种执行位置
+* `elf [目录名]`        : 在算完目录执行；默认子目录 `elf/`
+* `elf batch`           : 同 `bader batch` 的三种执行位置
+* `dos [目录名]`        : 单目录执行；或在母容器目录执行以批量处理其下各子目录
+* `dos_90 [目录名]`     : 计算目录执行，交互配置能窗与轨道（别名 `dos90` / `wannier_dos`）
+* `cohp [目录名]`       : 计算目录执行；默认子目录 `cohp/`
+* `wf [目录名]`         : 计算目录执行；默认输出 `wf/`（别名 `workfunction`）
+* `chgspin`             : 在带 `CHGCAR` 的目录执行，无参数、纯本地
+* `chgspin batch`       : 同 `bader batch` 的三种执行位置
+* `mag [目录名]`        : 计算目录执行
+* `parchg`              : 在含 `EIGENVAL` 的目录执行，交互选通道与 vbm/cbm
+* `parchg batch`        : `python vaspflow.py parchg batch`，容器为当前目录
+* `f-band [文件夹名]`   : `python vaspflow.py f-band [文件夹名]`（别名 `fband` / `forbidden_band`）
+* `cdd [文件夹名]`      : `python vaspflow.py cdd [文件夹名]`
+* `cfs`                 : 计算目录执行，交互接受或指定 `n_d,HS/LS`（别名 `10dq`）
+* `pbc`                 : 在带 `POSCAR`+`DOSCAR` 的目录执行，交互选目标（别名 `pband` / `p_band`）
+* `dbc`                 : 在带 `POSCAR`+`DOSCAR` 的目录执行，交互输入过渡金属（别名 `dband` / `d_band`）
+* `rsh`                 : 在带 LOBSTER 输出的目录执行，交互给配对与 `R_cut`（别名 `hamiltonian` / `hopping`）
+* `bca`                 : 在带 `POSCAR`+`DOSCAR` 的目录执行，交互输入 TM 与配体（别名 `band_coupling` / `coupling`）
 ---
-## 🎵 FREQ 模块 - 振动频率与吉布斯自由能分析
-* `freq [目录名]`       : 振动频率计算自动化环境组装 (自适应识别孤立分子 vs 表面吸附；表面模型自动定位吸附质，支持完全固定基底或放开表层成键原子的 Selective dynamics 模式，激活 IBRION=5 与精密自洽收敛)。
+## 🎵 FREQ 模块
+* `freq [目录名]`       : 计算目录执行，交互选择固定/放开模式（别名 `frequency`）
 ---
 ## ❓ 帮助系统
-* `help` / `-h`         : 唤醒此控制台说明手册。
+* `help` / `-h` / `--help` : `python vaspflow.py help`，或直接不带参数执行
+* 详解手册              : 见 `docs/commands.md`（写作用、交互与产出）

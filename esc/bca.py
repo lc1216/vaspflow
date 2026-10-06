@@ -1,7 +1,15 @@
 # -*- coding: utf-8 -*-
 """
-VASPFLOW BCA: 过渡金属 d - 配体 p 动态能带中心与多物理能区耦合分析引擎
-专注于联合分析：基于平谷认定标准 (态密度阈值 + 最小能宽) 动态划分物理子带，分区域独立排版输出
+VASPFLOW BCA: 过渡金属 d 带中心 与 配体 p 带中心 的能级错位分析
+
+给出每个 TM 位点的 d 带中心与各配体元素 p 带中心之差 Δ_CT(d−p)，即
+Zaanen–Sawatzky–Allen 图意义上的电荷转移能代理量。窗口构造与积分内核来自
+esc/pdos_common.py，与 pbc/dbc 共用同一份实现。
+
+【已移除】原先按 |Δ| 的 0.85 / 1.50 eV 阈值给位点贴
+"Strong Covalent / Moderate Covalency / Deep-Weak Coupling" 标签。那两个阈值是
+体系相关的经验数；而且把"能级错位"直接等同于"共价性"在概念上并不成立
+（共价性应由 COHP/COOP 积分或杂化矩阵元度量）。现在只如实输出 Δ_CT 数值。
 """
 
 import os
@@ -12,124 +20,25 @@ import subprocess
 import numpy as np
 from pathlib import Path
 
-
-def integrate_curve(y, x):
-    if hasattr(np, 'trapezoid'):
-        return np.trapezoid(y, x)
-    return np.trapz(y, x)
-
-
-def parse_poscar_full(poscar_path="POSCAR"):
-    poscar_p = Path(poscar_path)
-    if not poscar_p.exists():
-        return None, None, {}
-
-    with open(poscar_p, 'r', encoding='utf-8', errors='ignore') as f:
-        lines = [line.strip() for line in f if line.strip()]
-
-    line5_parts = lines[5].split()
-    if line5_parts[0].isalpha():
-        elements = line5_parts
-        counts = [int(x) for x in lines[6].split()]
-    else:
-        counts = [int(x) for x in line5_parts]
-        elements = [f"X{i+1}" for i in range(len(counts))]
-
-    atom_map = {el: [] for el in elements}
-    tag_to_global = {}
-    current_idx = 1
-    for el, count in zip(elements, counts):
-        for local_i in range(1, count + 1):
-            tag_local = f"{el}{local_i}"
-            tag_global = f"{el}{current_idx}"
-            atom_map[el].append({'global_idx': current_idx, 'tag': tag_local, 'elem': el})
-            tag_to_global[tag_local] = current_idx
-            tag_to_global[tag_global] = current_idx
-            tag_to_global[str(current_idx)] = current_idx
-            current_idx += 1
-
-    return elements, atom_map, tag_to_global
-
-
-def parse_incar_hubbard(incar_path="INCAR", poscar_path="POSCAR"):
-    incar_p, poscar_p = Path(incar_path), Path(poscar_path)
-    hubbard_map = {}
-    if not incar_p.exists() or not poscar_p.exists():
-        return hubbard_map
-
-    elements, _, _ = parse_poscar_full(poscar_p)
-    if not elements:
-        return hubbard_map
-
-    ldau_active = False
-    lda_l_list, lda_u_list, lda_j_list = [], [], []
-
-    with open(incar_p, 'r', encoding='utf-8', errors='ignore') as f:
-        for line in f:
-            clean = line.split('#')[0].split('!')[0].split(';')[0].strip()
-            if not clean or '=' not in clean:
-                continue
-
-            tag_part, val_part = clean.split('=', 1)
-            tag_part = tag_part.strip().upper()
-
-            if tag_part == 'LDAU':
-                val = val_part.strip().upper()
-                if any(v in val for v in ['.TRUE.', 'TRUE', '.T.', 'T', '1']):
-                    ldau_active = True
-            elif tag_part == 'LDAUL':
-                lda_l_list = [int(x) for x in re.findall(r'[-+]?\b\d+\b', val_part)]
-            elif tag_part == 'LDAUU':
-                lda_u_list = [float(x) for x in re.findall(r'[-+]?(?:\d*\.\d+|\d+)(?:[eE][-+]?\d+)?', val_part)]
-            elif tag_part == 'LDAUJ':
-                lda_j_list = [float(x) for x in re.findall(r'[-+]?(?:\d*\.\d+|\d+)(?:[eE][-+]?\d+)?', val_part)]
-
-    if ldau_active and len(lda_l_list) == len(elements) and len(lda_u_list) == len(elements):
-        if len(lda_j_list) != len(elements):
-            lda_j_list = [0.0] * len(elements)
-
-        for el, l_val, u_val, j_val in zip(elements, lda_l_list, lda_u_list, lda_j_list):
-            u_eff = max(0.0, u_val - j_val) if l_val > 0 else 0.0
-            hubbard_map[el] = {
-                'LDAUL': l_val,
-                'LDAUU': u_val,
-                'LDAUJ': j_val,
-                'U_eff': u_eff
-            }
-    return hubbard_map
-
-
-def parse_outcar_last_magnetic_moments(outcar_path="OUTCAR"):
-    outcar_p = Path(outcar_path)
-    if not outcar_p.exists():
-        return {}
-    mag_dict = {}
-    with open(outcar_p, 'r', encoding='utf-8', errors='ignore') as f:
-        lines = f.readlines()
-    block_indices = [i for i, line in enumerate(lines) if "magnetization (x)" in line]
-    if not block_indices:
-        return {}
-    last_idx = block_indices[-1]
-    # 从表头往下找第一条数据行（以原子序号开头），不再假定固定偏移 4 行：
-    # 若 OUTCAR 表头没有空行，固定偏移会正好落在 "-----" 规则行上并立即 break，
-    # 使所有磁矩静默变成 0.0。
-    start_row = last_idx + 1
-    while start_row < len(lines):
-        _s = lines[start_row].strip()
-        if _s and not _s.startswith("---") and _s.split()[0].isdigit():
-            break
-        start_row += 1
-    for line in lines[start_row:]:
-        line_str = line.strip()
-        if not line_str or line_str.startswith("---") or line_str.startswith("tot") or "total charge" in line_str:
-            break
-        parts = line_str.split()
-        if len(parts) >= 5:
-            try:
-                mag_dict[int(parts[0])] = float(parts[-1])
-            except ValueError:
-                continue
-    return mag_dict
+from .pdos_common import (
+    has_content as _has_content,
+    integrate_curve,
+    parse_outcar_last_magnetic_moments,
+    parse_incar_hubbard,
+    parse_pdos_file,
+    find_orbital_cols,
+    detect_zero_dos_midpoints,
+    construct_band_windows,
+    valley_diagnostics,
+    calc_band_moments,
+    resolve_energy_reference,
+    format_reference,
+    active_window_params,
+    parse_param_overrides,
+    format_window_params,
+    read_poscar_full,
+    mic_distance,
+)
 
 
 def extract_single_atom_dos(g_idx, tag, dest_file, orbitals, cwd="."):
@@ -146,185 +55,73 @@ def extract_single_atom_dos(g_idx, tag, dest_file, orbitals, cwd="."):
     return True
 
 
-def parse_pdos_file(dat_path):
-    # 先做存在性/有效性检查：旧实现在调用方未校验文件时直接 open()，
-    # 提取失败会抛 FileNotFoundError 打断整个流程，而不是被 "energy is None" 跳过。
-    dat_path = Path(dat_path)
-    if not dat_path.exists() or dat_path.stat().st_size == 0:
-        return None, None, None
-    try:
-        with open(dat_path, 'r', encoding='utf-8', errors='ignore') as f:
-            header = None
-            for line in f:
-                if line.strip().startswith("#Energy") or line.strip().startswith("# Energy"):
-                    header = line.strip()
-                    break
-        if not header:
-            return None, None, None
-        col_names = re.split(r'\s+', header.lstrip('#').strip())
-        raw_data = np.loadtxt(dat_path, comments='#', ndmin=2)
-    except Exception:
-        return None, None, None
-    if raw_data.size == 0 or raw_data.shape[0] == 0:
-        return None, None, None
-    return raw_data[:, 0], col_names, raw_data
+def build_neighbor_map(atom_map, tm_elements, lig_elements, cart, lattice, r_cut):
+    """为每个 TM 原子列出它在 R_cut 内的近邻配体原子。
+
+    返回 {tm_tag: {lig_elem: [lig_tag, ...]}}。坐标不可用时返回 {}（调用方退回元素级平均）。
+    """
+    neighbor_map = {}
+    if lattice is None or cart is None:
+        return neighbor_map
+    for tm in tm_elements:
+        for a in atom_map.get(tm, []):
+            near = {}
+            for lig in lig_elements:
+                for la in atom_map.get(lig, []):
+                    try:
+                        d = mic_distance(cart[a['global_idx'] - 1], cart[la['global_idx'] - 1], lattice)
+                    except Exception:
+                        continue
+                    if d <= r_cut:
+                        near.setdefault(lig, []).append(la['tag'])
+            neighbor_map[a['tag']] = near
+    return neighbor_map
 
 
-def find_orbital_cols(col_names, g_idx, orb_name):
-    up_idx, dw_idx = None, None
-    target_tag = f"_{g_idx}_"
-    orb_keyword_map = {
-        'dz2': ['dz2', 'z2'],
-        'dx2-y2': ['dx2-y', 'dx2-y2', 'x2-y'],
-        'dxy': ['dxy'],
-        'dxz': ['dxz'],
-        'dyz': ['dyz'],
-        'px': ['px'],
-        'py': ['py'],
-        'pz': ['pz'],
-        'tot': ['tot']
-    }
-    keywords = orb_keyword_map.get(orb_name, [orb_name])
-    for idx, col in enumerate(col_names[1:], 1):
-        col_lower = col.lower()
-        if target_tag not in col_lower:
-            continue
-        matched = any(kw in col_lower for kw in keywords)
-        if matched:
-            if col_lower.startswith("up"):
-                up_idx = idx
-            elif col_lower.startswith("dw"):
-                dw_idx = idx
-            elif up_idx is None and dw_idx is None:
-                up_idx = idx
-    return up_idx, dw_idx
-
-
-def calc_band_moments(energy, dos, e_min, e_max):
-    mask = (energy >= e_min) & (energy <= e_max)
-    sub_e = energy[mask]
-    sub_dos = np.abs(dos[mask])
-    int_val = integrate_curve(sub_dos, sub_e)
-    # 该窗口内没有态时返回 NaN（而不是 0.0）：0.0 会被下游当成"真实能带中心"，
-    # 进而算出貌似合理但毫无意义的 10Dq / Δ(d-p)，甚至翻转成键判定。
-    center = (integrate_curve(sub_e * sub_dos, sub_e) / int_val) if int_val > 1e-5 else float('nan')
-    return center, int_val
-
-
-def detect_zero_dos_midpoints(energy, total_dos, tol=0.05, min_gap_width=0.15):
-    is_zero = (total_dos <= tol)
-    zero_regions = []
-    in_gap = False
-    start_idx = 0
-
-    for i, z in enumerate(is_zero):
-        if z and not in_gap:
-            in_gap = True
-            start_idx = i
-        elif not z and in_gap:
-            in_gap = False
-            e_start = energy[start_idx]
-            e_end = energy[i - 1]
-            if (e_end - e_start) >= min_gap_width:
-                zero_regions.append((e_start, e_end, (e_start + e_end) / 2.0, float(np.min(total_dos[start_idx:i]))))
-
-    if in_gap:
-        e_start = energy[start_idx]
-        e_end = energy[-1]
-        if (e_end - e_start) >= min_gap_width:
-            zero_regions.append((e_start, e_end, (e_start + e_end) / 2.0, float(np.min(total_dos[start_idx:]))))
-
-    return zero_regions
-
-
-def construct_subband_windows(energy, total_dos, tol=0.05, min_gap_width=0.15):
-    zero_regions = detect_zero_dos_midpoints(energy, total_dos, tol=tol, min_gap_width=min_gap_width)
-    valleys = [r[2] for r in zero_regions]
-    e_min_total = float(np.min(energy))
-
-    deep_zeros = [r for r in zero_regions if r[1] < -5.0]
-    val_bottom = deep_zeros[-1][2] if deep_zeros else max(-10.0, e_min_total)
-
-    internal_val_valleys = [v for v in valleys if -3.8 < v < -1.5]
-
-    windows = []
-    windows.append({
-        'label': 'Full Occupied Valence Band (完整已占据价带)',
-        'type': 'Valence-Full',
-        'e_min': val_bottom,
-        'e_max': 0.00
-    })
-
-    if internal_val_valleys:
-        split_pt = internal_val_valleys[0]
-        windows.append({
-            'label': f'Frontier Valence Band (前线活性价带，截断于平谷中点 {split_pt:.2f} eV)',
-            'type': 'Valence-Frontier',
-            'e_min': split_pt,
-            'e_max': 0.00
-        })
-        windows.append({
-            'label': f'Deep Covalent Bonding Band (深层配位成键骨架带)',
-            'type': 'Valence-Deep',
-            'e_min': val_bottom,
-            'e_max': split_pt
-        })
-
-    conduction_zeros = [r for r in zero_regions if r[0] > 0.5]
-    if conduction_zeros:
-        cond_split = conduction_zeros[0][2]
-        windows.append({
-            'label': f'Frontier Conduction Band (前线导带未占据受体带)',
-            'type': 'Conduction-Frontier',
-            'e_min': 0.00,
-            'e_max': cond_split
-        })
-
-    return windows, zero_regions
-
-
-def generate_multi_window_bca_reports(window_results, cwd="."):
+def generate_multi_window_bca_reports(window_results, cwd=".", ref_info=None, win_params=None):
     cwd_path = Path(cwd)
     total_rpt_path = cwd_path / "BCA_REPORT_TOTAL.txt"
 
     with open(total_rpt_path, 'w', encoding='utf-8') as f:
-        f.write("=" * 185 + "\n")
-        f.write("             PROJECTED BAND CENTER COUPLING REPORT (DYNAMIC ZERO-DOS SUB-BAND PARTITION)\n")
-        f.write("=" * 185 + "\n")
+        f.write("=" * 160 + "\n")
+        f.write("        TM d-BAND CENTER  vs  LIGAND p-BAND CENTER   (Δ_CT ENERGY OFFSET REPORT)\n")
+        f.write("=" * 160 + "\n")
+        f.write(" Note: Δ_CT(d−p) = ε_d − ε_p 是金属/配体的能级错位，即 Zaanen–Sawatzky–Allen\n")
+        f.write("       图意义上的电荷转移能代理量。它**不是**共价性的直接度量（共价性应由\n")
+        f.write("       COHP/COOP 积分或杂化矩阵元给出），因此这里不再按 Δ 的绝对阈值给位点贴\n")
+        f.write("       \"强共价 / 中等 / 弱耦合\" 标签 —— 那类阈值是体系相关的经验数。\n")
+        f.write("       粒度: TM 侧逐原子；配体侧取**该 TM 位点在 R_cut 内的配体原子平均**\n")
+        f.write("       （Ligand 列的 _xN 即参与平均的配体原子数；_elemmean 表示退回了元素级平均，\n")
+        f.write("        此时两侧粒度不一致，Δ_CT 只能粗略参考）。\n")
+        f.write("=" * 160 + "\n")
+        f.write(" [能量轴参考系]\n")
+        f.write((format_reference(ref_info) if ref_info else "    (未做能量轴参考系判定)") + "\n")
+        f.write("-" * 160 + "\n")
+        f.write((format_window_params(win_params) if win_params else "    (未提供窗口参数)") + "\n")
+        f.write("=" * 160 + "\n")
 
         for win in window_results:
             info = win['info']
             res = win['results']
-            f.write("\n" + "#" * 185 + "\n")
-            f.write(f"  [SUB-BAND REGION]: {info['label']}\n")
+            f.write("\n" + "#" * 160 + "\n")
+            f.write(f"  [REGION]: {info['label']}\n")
             f.write(f"  [INTEGRATION RANGE]: E_min = {info['e_min']:.3f} eV  --->  E_max = {info['e_max']:.3f} eV\n")
-            f.write("#" * 185 + "\n")
-            f.write(f"{'TM-Site':^10} | {'Ligand':^10} | {'d-Center(eV)':^14} | {'p-Center(eV)':^14} | {'Delta(d-p)':^12} | "
-                    f"{'N_d(int)':^10} | {'N_p(int)':^10} | {'Hubbard U':^10} | {'Coupling/Activity Status':^28}\n")
-            f.write("-" * 185 + "\n")
+            f.write("#" * 160 + "\n")
+            f.write(f"{'TM-Site':^10} | {'Ligand':^10} | {'d-Center(eV)':^14} | {'p-Center(eV)':^14} | {'Δ_CT(d-p)':^12} | "
+                    f"{'N_d(int)':^10} | {'N_p(int)':^10} | {'Hubbard U':^10}\n")
+            f.write("-" * 160 + "\n")
 
             for r in res:
                 u_str = f"{r['u_val']:.2f}" if r['u_val'] > 0 else "-"
-                delta_dp = r['d_center'] - r['p_center']
+                delta_ct = r['d_center'] - r['p_center']
+                f.write(f"{r['tm_tag']:^10} | {r['lig_tag']:^10} | {r['d_center']:^14.3f} | {r['p_center']:^14.3f} | {delta_ct:^12.3f} | "
+                        f"{r['d_int']:^10.3f} | {r['p_int']:^10.3f} | {u_str:^10}\n")
 
-                if 'Conduction' in info['type']:
-                    status = "Unoccupied Acceptor Band"
-                else:
-                    if abs(delta_dp) <= 0.85:
-                        status = "Strong Covalent / Redox Active"
-                    elif abs(delta_dp) <= 1.50:
-                        status = "Moderate Covalency"
-                    else:
-                        status = "Deep / Weak Coupling"
+            f.write("-" * 160 + "\n")
 
-                f.write(f"{r['tm_tag']:^10} | {r['lig_tag']:^10} | {r['d_center']:^14.3f} | {r['p_center']:^14.3f} | {delta_dp:^12.3f} | "
-                        f"{r['d_int']:^10.3f} | {r['p_int']:^10.3f} | {u_str:^10} | {status:^28}\n")
-
-            f.write("-" * 185 + "\n")
-
-        f.write("\n" + "=" * 185 + "\n")
-        f.write(" Note: Energy bounds are strictly extracted from midpoints of zero-DOS valleys to eliminate bias.\n")
-        f.write("=" * 185 + "\n")
+        f.write("\n" + "=" * 160 + "\n")
+        f.write(" Note: 窗口边界取自零态密度平谷中点；不存在按化学环境硬编码的子带切分点。\n")
+        f.write("=" * 160 + "\n")
 
     return total_rpt_path
 
@@ -344,7 +141,12 @@ def run_bca_workflow(args=None):
         print("[-] 错误: 当前目录下缺失 POSCAR 或 DOSCAR！")
         return
 
-    elem_order, atom_map, tag_to_global = parse_poscar_full(poscar_f)
+    # POSCAR 解析走共享内核（全仓唯一实现）
+    geom = read_poscar_full(poscar_f)
+    if geom is None:
+        print("[-] 错误: 无法解析 POSCAR（文件缺失或格式异常）。")
+        return
+    elem_order, atom_map = geom['elements'], geom['atom_map']
     mag_moments = parse_outcar_last_magnetic_moments(outcar_f) if outcar_f.exists() else {}
     hubbard_info = parse_incar_hubbard(incar_f, poscar_f)
 
@@ -377,6 +179,25 @@ def run_bca_workflow(args=None):
     print(f"\n[+] 成功锁定分析组:")
     print(f"    • 过渡金属: {', '.join(tm_elements)}")
     print(f"    • 配体阴离子: {', '.join(lig_elements)}")
+
+    # 近邻配对：让配体侧与 TM 侧处在**同一粒度**。
+    # 旧实现是"逐原子 d 带中心"减"整类配体的元素平均 p 带中心"，两个数粒度不同，
+    # 相减之后没有明确的物理对应物。这里改成：每个 TM 位点只与它自己在 R_cut 内
+    # 的那些配体原子求平均比较。
+    lattice, cart = geom['lattice'], geom['cart_coords']
+    cut_in = input("  [?] TM–配体近邻截断 R_cut (Å, 回车默认 3.00): ").strip()
+    try:
+        r_cut = float(cut_in) if cut_in else 3.00
+    except ValueError:
+        r_cut = 3.00
+
+    neighbor_map = build_neighbor_map(atom_map, tm_elements, lig_elements, cart, lattice, r_cut)
+    if neighbor_map:
+        n_pairs = sum(len(v) for near in neighbor_map.values() for v in near.values())
+        print(f"    • 近邻配对: R_cut = {r_cut:.2f} Å，共 {n_pairs} 对 TM–配体原子接触")
+    else:
+        print("    [!] 提示: 无法解析 POSCAR 的晶格/坐标，配体侧将退回元素级平均"
+              "（此时两侧粒度不一致，请谨慎解读 Δ_CT）。")
 
     d_orbitals = ['dz2', 'dx2-y2', 'dxy', 'dxz', 'dyz']
     p_orbitals = ['px', 'py', 'pz']
@@ -439,6 +260,17 @@ def run_bca_workflow(args=None):
                 lig_data_cache[lig][a['tag']] = {'global_idx': a['global_idx'], 'dos': dos_tot}
                 sum_pdos += dos_tot
 
+    # 能量轴参考系判定：窗口上界硬编码 0.00 eV 隐含"已减费米能"，这里显式校验而不是默默假设
+    ref = resolve_energy_reference(energy, sum_pdos, outcar_path=base_dir / "OUTCAR",
+                                   doscar_path=base_dir / "DOSCAR")
+    print("\n" + "=" * 95)
+    print(" 🧭 【能量轴参考系判定】")
+    print(format_reference(ref))
+    print("=" * 95)
+    if ref['shift']:
+        energy = energy + ref['shift']
+        print(f"  [*] 已把能量轴平移 {ref['shift']:+.4f} eV，后续窗口统一按 E − E_F = 0 划定。")
+
     max_d = float(np.max(sum_pdos)) if len(sum_pdos) > 0 else 1.0
     rec_tol = max(0.05, round(max_d * 0.008, 4))
     rec_width = 0.15
@@ -456,12 +288,20 @@ def run_bca_workflow(args=None):
     width_in = input(f"  [?] 输入平谷最小连续能量宽度 (eV, 回车默认 {rec_width:.2f}): ").strip()
     min_gap_width = float(width_in) if width_in else rec_width
 
-    auto_windows, zero_regions = construct_subband_windows(energy, sum_pdos, tol=tol, min_gap_width=min_gap_width)
+    par_in = input("  [?] 其余窗口参数 (格式 k=v,k=v；直接回车用默认): ").strip()
+    win_params = active_window_params(parse_param_overrides(par_in))
+    print(format_window_params(win_params, indent="      "))
+
+    auto_windows, zero_regions = construct_band_windows(
+        energy, sum_pdos, tol=tol, min_gap_width=min_gap_width,
+        full_label='Full Occupied Valence Band (完整已占据价带)', full_type='Valence-Full',
+        cond_label='Frontier Conduction Band (前线导带未占据受体带)', cond_type='Conduction-Frontier',
+        params=win_params,
+    )
 
     print("\n" + "=" * 95)
-    print(f" 🔍 【根据阈值 (DOS <= {tol:.4f}) 探测到的物理平谷/能隙】:")
-    for idx, r in enumerate(zero_regions, 1):
-        print(f"    [{idx}] 区间: [{r[0]:.3f}, {r[1]:.3f}] eV (跨度 {r[1]-r[0]:.3f} eV, 谷底极小 {r[3]:.4f})  -->  中点: {r[2]:.3f} eV")
+    print(f" 🔍 【根据阈值 (DOS <= {tol:.4f}) 探测到的物理平谷/能隙（仅作诊断，不参与切窗）】:")
+    print(valley_diagnostics(zero_regions))
     print("=" * 95)
 
     print("\n📋 自动规划的子带积分方案:")
@@ -514,24 +354,47 @@ def run_bca_workflow(args=None):
             }
 
         for tm, lig in coupling_pairs:
-            l_stat = lig_mean_stats[lig]
             u_val = hubbard_info.get(tm, {}).get('U_eff', 0.0)
 
             for a_tag, a_data in tm_data_cache[tm].items():
                 c_d, int_d = calc_band_moments(energy, a_data['dos'], w_min, w_max)
+
+                # 配体侧优先取"该 TM 位点近邻"的配体原子平均（与 d 侧同粒度）
+                near_tags = neighbor_map.get(a_tag, {}).get(lig, [])
+                centers, occs = [], []
+                for lt in near_tags:
+                    ld = lig_data_cache.get(lig, {}).get(lt)
+                    if not ld:
+                        continue
+                    cc, oo = calc_band_moments(energy, ld['dos'], w_min, w_max)
+                    centers.append(cc)
+                    occs.append(oo)
+                valid_near = [c for c in centers if not np.isnan(c)]
+
+                if valid_near:
+                    p_center = float(np.mean(valid_near))
+                    p_int = float(np.mean(occs)) if occs else 0.0
+                    lig_tag = f"<{lig}>_x{len(valid_near)}"
+                else:
+                    # 该 TM 在 R_cut 内没有此配体（或坐标不可用）-> 退回元素级平均并明确标注
+                    p_center = lig_mean_stats[lig]['p_center']
+                    p_int = lig_mean_stats[lig]['p_int']
+                    lig_tag = f"<{lig}>_elemmean"
+
                 res_list.append({
                     'tm_tag': a_tag,
-                    'lig_tag': f"<{lig}>_mean",
+                    'lig_tag': lig_tag,
                     'd_center': c_d,
-                    'p_center': l_stat['p_center'],
+                    'p_center': p_center,
                     'd_int': int_d,
-                    'p_int': l_stat['p_int'],
+                    'p_int': p_int,
                     'u_val': u_val
                 })
 
         window_results.append({'info': win, 'results': res_list})
 
-    rpt_path = generate_multi_window_bca_reports(window_results, cwd=base_dir)
+    rpt_path = generate_multi_window_bca_reports(window_results, cwd=base_dir, ref_info=ref,
+                                                 win_params=win_params)
 
     print("\n" + "=" * 95)
     print(f"[√] 全部分区计算大功告成！结构化报告已导出至: {rpt_path.resolve()}")
@@ -544,11 +407,11 @@ def run_bca_workflow(args=None):
         print(f" 📌 区域: {info['label']}")
         print(f"    积分窗口: [{info['e_min']:.3f} eV  --->  {info['e_max']:.3f} eV]")
         print("-" * 105)
-        print(f"{'TM-Site':^10} | {'Ligand':^10} | {'d-Center(eV)':^14} | {'p-Center(eV)':^14} | {'Delta(d-p)':^12} | {'N_d(int)':^10} | {'N_p(int)':^10}")
+        print(f"{'TM-Site':^10} | {'Ligand':^10} | {'d-Center(eV)':^14} | {'p-Center(eV)':^14} | {'Δ_CT(d-p)':^12} | {'N_d(int)':^10} | {'N_p(int)':^10}")
         print("-" * 105)
         for r in res[:8]:
-            delta = r['d_center'] - r['p_center']
-            print(f"{r['tm_tag']:^10} | {r['lig_tag']:^10} | {r['d_center']:^14.3f} | {r['p_center']:^14.3f} | {delta:^12.3f} | {r['d_int']:^10.3f} | {r['p_int']:^10.3f}")
+            delta_ct = r['d_center'] - r['p_center']
+            print(f"{r['tm_tag']:^10} | {r['lig_tag']:^10} | {r['d_center']:^14.3f} | {r['p_center']:^14.3f} | {delta_ct:^12.3f} | {r['d_int']:^10.3f} | {r['p_int']:^10.3f}")
         if len(res) > 8:
             print(f"{'...':^105} (共 {len(res)} 条位点数据，完整见 BCA_REPORT_TOTAL.txt)")
 

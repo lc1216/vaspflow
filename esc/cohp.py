@@ -8,6 +8,7 @@ import numpy as np
 from pathlib import Path
 
 from core import parse_poscar, TM_DATA, smart_modify_incar
+from .pdos_common import read_poscar_geometry
 from ui import TaskSubmitter
 from .esc_core import get_inherited_algo
 
@@ -268,37 +269,17 @@ class LobsterinGenerator:
 
 
 def parse_structure_geometry(poscar_path="POSCAR"):
-    with open(poscar_path, 'r', encoding='utf-8', errors='ignore') as f:
-        lines = [l.strip() for l in f if l.strip()]
+    """读 POSCAR 的晶胞 / 元素 / 计数 / 笛卡尔坐标，外加本模块用的原子标签。
 
-    scale = float(lines[1])
-    cell = np.array([[float(x) for x in lines[i].split()] for i in range(2, 5)]) * scale
+    几何解析走共享内核（原先这里自写了一份同样逻辑的读取器）。
+    返回 (cell, elements, counts, coords, atom_labels, atom_symbols)；
+    解析失败时各字段为 None。
+    """
+    cell, elements, counts, coords = read_poscar_geometry(poscar_path)
+    if cell is None:
+        return None, None, None, None, None, None
 
-    line5 = lines[5].split()
-    if line5[0].isalpha():
-        elements = line5
-        counts = [int(x) for x in lines[6].split()]
-        start_idx = 7
-    else:
-        counts = [int(x) for x in line5]
-        elements = [f"X{i+1}" for i in range(len(counts))]
-        start_idx = 6
-
-    if lines[start_idx].lower().startswith('s'):
-        start_idx += 1
-    coord_type = lines[start_idx].lower()
-    start_idx += 1
-
-    total_atoms = sum(counts)
-    raw_coords = np.array([[float(x) for x in lines[start_idx + i].split()[:3]] for i in range(total_atoms)])
-
-    if coord_type.startswith('d') or coord_type.startswith('f'):
-        coords = np.dot(raw_coords, cell)
-    else:
-        coords = raw_coords * scale
-
-    atom_labels = []
-    atom_symbols = []
+    atom_labels, atom_symbols = [], []
     for el, c in zip(elements, counts):
         for idx in range(1, c + 1):
             atom_labels.append(f"{el}{idx}")

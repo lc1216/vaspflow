@@ -5,73 +5,22 @@ import re
 import numpy as np
 from pathlib import Path
 
-try:
-    from scipy.linalg import expm
-    SCIPY_AVAILABLE = True
-except ImportError:
-    expm = None
-    SCIPY_AVAILABLE = False
+from .pdos_common import read_poscar_full, read_poscar_elements
 
+# 本模块现在只用 numpy：原先依赖 scipy.linalg.expm 的唯一位置是 Lindblad 动力学
+# 求解器，该层已按评审意见整体移除（理由见下）。
 
-def parse_poscar_full(poscar_path="POSCAR"):
-    poscar_p = Path(poscar_path)
-    if not poscar_p.exists():
-        return None, None, None, None
-
-    with open(poscar_p, 'r', encoding='utf-8', errors='ignore') as f:
-        lines = [line.strip() for line in f if line.strip()]
-
-    scale = float(lines[1].split()[0])
-    lattice = np.array([[float(x) for x in lines[i].split()[:3]] for i in range(2, 5)]) * scale
-
-    line5_parts = lines[5].split()
-    if line5_parts[0].isalpha():
-        elements = line5_parts
-        counts = [int(x) for x in lines[6].split()]
-        check_start_idx = 7
-    else:
-        counts = [int(x) for x in line5_parts]
-        elements = [f"X{i+1}" for i in range(len(counts))]
-        check_start_idx = 6
-
-    coord_start = check_start_idx
-    is_direct = True
-    for idx in range(check_start_idx, len(lines)):
-        first_word = lines[idx].split()[0].lower()
-        if first_word.startswith('s'):
-            continue
-        elif first_word.startswith('d'):
-            is_direct = True
-            coord_start = idx + 1
-            break
-        elif first_word.startswith('c') or first_word.startswith('k'):
-            is_direct = False
-            coord_start = idx + 1
-            break
-
-    coord_lookup = {}
-    global_to_local_map = {}
-    current_idx = 1
-    row_idx = coord_start
-
-    for el, count in zip(elements, counts):
-        for local_i in range(1, count + 1):
-            c_parts = [float(x) for x in lines[row_idx].split()[:3]]
-            row_idx += 1
-            c_arr = np.array(c_parts)
-            real_cart = np.dot(c_arr, lattice) if is_direct else c_arr * scale
-
-            local_tag = f"{el}{local_i}"
-            global_tag = f"{el}{current_idx}"
-            coord_lookup[local_tag] = real_cart
-            coord_lookup[global_tag] = real_cart
-            coord_lookup[f"{el}_{current_idx}"] = real_cart
-            coord_lookup[f"{el}_{local_i}"] = real_cart
-            global_to_local_map[global_tag] = local_tag
-            global_to_local_map[f"{el}_{current_idx}"] = local_tag
-            current_idx += 1
-
-    return lattice, elements, coord_lookup, global_to_local_map
+# -------------------------------------------------------------------------
+# 分类阈值：以前是散在代码里的魔数，而且同一个"强共价"概念有两套互相矛盾的阈值
+# （逐对用 t > 0.5Δ，综合报告用 γ = t/Δ ≥ 1.0）。现在统一到**归一化杂化系数** α：
+#
+#     α = t / √(t² + (Δ/2)²)        （有界 0..1，报告里本来就在打印）
+#
+# α = 1/√2 对应 2t = Δ，是两个能级"强混合"的自然临界点，物理意义明确；
+# 逐对标注与综合 Regime 现在用同一套阈值，不再各说各话。
+# -------------------------------------------------------------------------
+ALPHA_STRONG = 1.0 / np.sqrt(2.0)   # ≈ 0.7071，即 2t = Δ 的临界点
+ALPHA_INTERMEDIATE = 0.5            # 次级分界（约定值）
 
 
 def parse_incar_hubbard(incar_path="INCAR", poscar_path="POSCAR"):
@@ -80,10 +29,7 @@ def parse_incar_hubbard(incar_path="INCAR", poscar_path="POSCAR"):
     if not incar_p.exists() or not poscar_p.exists():
         return hubbard_map
 
-    with open(poscar_p, 'r', encoding='utf-8', errors='ignore') as f:
-        lines = [line.strip() for line in f if line.strip()]
-    line5_parts = lines[5].split()
-    elements = line5_parts if line5_parts[0].isalpha() else None
+    elements, _ = read_poscar_elements(poscar_p)
     if not elements:
         return hubbard_map
 
@@ -245,49 +191,6 @@ def hybridization_mixing_coefficient(t, delta):
     return float(alpha), strength
 
 
-def simulate_lindblad_dissipative_fast(e_lig, e_tm, t_dp, tau_deph_fs=15.0, tau_relax_fs=50.0, t_max_fs=60.0, steps=100):
-    hbar = 0.6582119514
-    delta = abs(e_tm - e_lig)
-    tau_coh, _ = calc_quantum_coherence_and_transfer_prob(delta, t_dp)
-
-    gamma_deph = 1.0 / max(tau_deph_fs, 1.0)
-    gamma_relax = 1.0 / max(tau_relax_fs, 1.0)
-
-    H = np.array([[e_lig, t_dp], [t_dp, e_tm]], dtype=np.complex128)
-    L_deph = np.sqrt(gamma_deph / 2.0) * np.array([[1.0, 0.0], [0.0, -1.0]], dtype=np.complex128)
-
-    if e_tm < e_lig:
-        L_relax = np.sqrt(gamma_relax) * np.array([[0.0, 0.0], [1.0, 0.0]], dtype=np.complex128)
-        rho0_vec = np.array([1.0, 0.0, 0.0, 0.0], dtype=np.complex128)
-        high_idx = 0
-    else:
-        L_relax = np.sqrt(gamma_relax) * np.array([[0.0, 1.0], [0.0, 0.0]], dtype=np.complex128)
-        rho0_vec = np.array([0.0, 0.0, 0.0, 1.0], dtype=np.complex128)
-        high_idx = 3
-
-    # 构建 4x4 刘维尔超算符生成元
-    I2 = np.eye(2, dtype=np.complex128)
-    M = -1j * (np.kron(H, I2) - np.kron(I2, H.T)) / hbar
-
-    for L in [L_deph, L_relax]:
-        L_dag_L = L.conj().T @ L
-        M += np.kron(L, L.conj()) - 0.5 * (np.kron(L_dag_L, I2) + np.kron(I2, L_dag_L.T))
-
-    times = np.linspace(0.0, t_max_fs, steps)
-    p_high = []
-    for t in times:
-        rho_t = expm(M * t) @ rho0_vec
-        p_high.append(rho_t[high_idx].real)
-    p_high = np.array(p_high)
-
-    p_inf = float(p_high[-1])
-    target = p_inf + (1.0 - p_inf) * np.exp(-1.0)
-    idx = np.where(p_high <= target)[0]
-    tau_rel = float(times[idx[0]]) if len(idx) > 0 else float(tau_coh * 1.5)
-
-    return tau_coh, tau_rel, p_inf
-
-
 def extract_hopping_for_spin(basis_labels, H_mat, target_pairs, coord_lookup, lattice, pair_rcuts, global_to_local_map):
     atom_indices = {}
     for idx, b in enumerate(basis_labels):
@@ -347,9 +250,11 @@ def extract_hopping_for_spin(basis_labels, H_mat, target_pairs, coord_lookup, la
 
                 tau_coh, p_max = calc_quantum_coherence_and_transfer_prob(delta, top['t'])
                 alpha, alpha_str = hybridization_mixing_coefficient(top['t'], delta)
-                # α² 必须与上面的 α 自洽：α = t/√(t²+(Δ/2)²)，故 α² = t²/(t²+Δ²/4)。
-                # 旧实现写成 t²/Δ²，与旁边打印的 α 列互相矛盾。
+                # α² 与上面的 α 自洽：α = t/√(t²+(Δ/2)²)，故 α² = t²/(t²+Δ²/4)。
                 alpha_sq = alpha ** 2
+                # 另一个独立描述符（docs/README.md 第七节）：微扰近似共价混合权重 t²/Δ²。
+                # 它与 α² 并非同一个量，两列各自保留、各表其物理含义。
+                t2_over_delta2 = (top['t'] ** 2) / max(delta ** 2, 1e-4)
 
                 results[pair_key] = {
                     'pair': pair_key, 'local_pair': local_pair, 'r_dist': real_r,
@@ -357,47 +262,42 @@ def extract_hopping_for_spin(basis_labels, H_mat, target_pairs, coord_lookup, la
                     'e_tm': top['e_tm'], 'e_lig': top['e_lig'], 'delta': delta,
                     'tau_coh': tau_coh, 'p_max': p_max,
                     'alpha': alpha, 'alpha_str': alpha_str, 'alpha_sq': alpha_sq,
+                    't2_over_delta2': t2_over_delta2,
                     't_sigma_max': t_sigma, 't_pi_max': t_pi,
-                    'strong_covalent': (top['t'] > 0.5 * max(delta, 0.1))
+                    'strong_covalent': (alpha >= ALPHA_STRONG)
                 }
     return results
 
 
 def write_single_spin_reports(results, spin_tag, cwd="."):
+    """只输出实空间跳跃积分/杂化报告。
+
+    【已移除】原先附带一份 RSH_DYNAMICS_SPIN_*.txt，内容是由两能级 Lindblad 主方程
+    算出的 τ_rel 与 "Ultrafast / Intermediate / Bottleneck" 分档。该层的输出基本由
+    人为给定的声子退相干/弛豫时间常数（15 fs / 50 fs）决定——改这两个假设值，所有
+    位点会集体换档，因此它不是从第一性原理算出来的物理量。跳跃积分提取、σ/π 分解
+    与杂化系数 α 不受影响，全部保留。
+    """
     cwd_p = Path(cwd)
     hop_f = cwd_p / f"RSH_HOPPING_SPIN_{spin_tag}.txt"
-    dyn_f = cwd_p / f"RSH_DYNAMICS_SPIN_{spin_tag}.txt"
 
     with open(hop_f, 'w', encoding='utf-8') as f:
-        f.write("=" * 175 + "\n")
+        f.write("=" * 190 + "\n")
         f.write(f"          LOBSTER REAL-SPACE HAMILTONIAN p-d HOPPING REPORT (SPIN: {spin_tag})\n")
-        f.write("=" * 175 + "\n")
+        f.write("=" * 190 + "\n")
         f.write(f"{'Local Pair':^13} | {'Global Pair':^13} | {'R':^6} | {'t_max':^8} | {'t_σ':^8} | {'t_π':^8} | "
-                f"{'Δ_CT':^8} | {'α':^7} | {'α²':^8} | {'Hybridization':^18} | {'TM Orb':^16} | {'Lig Orb':^16} | {'Note':^12}\n")
-        f.write("-" * 175 + "\n")
+                f"{'Δ_CT':^8} | {'α':^7} | {'α²':^8} | {'t²/Δ²':^9} | {'Hybridization':^18} | {'TM Orb':^16} | "
+                f"{'Lig Orb':^16} | {'Note':^12}\n")
+        f.write("-" * 190 + "\n")
         for r in results.values():
             note = "Strong Cov!" if r.get('strong_covalent') else ""
             f.write(f"{r['local_pair']:^13} | {r['pair']:^13} | {r['r_dist']:^6.3f} | {r['t_max']:^8.3f} | "
                     f"{r['t_sigma_max']:^8.3f} | {r['t_pi_max']:^8.3f} | {r['delta']:^8.3f} | {r['alpha']:^7.3f} | "
-                    f"{r['alpha_sq']:^8.3f} | {r['alpha_str']:^18} | {r['top_tm_orb']:^16} | {r['top_lig_orb']:^16} | {note:^12}\n")
+                    f"{r['alpha_sq']:^8.3f} | {r.get('t2_over_delta2', 0.0):^9.3f} | {r['alpha_str']:^18} | "
+                    f"{r['top_tm_orb']:^16} | {r['top_lig_orb']:^16} | {note:^12}\n")
         f.write("=" * 175 + "\n")
 
-    with open(dyn_f, 'w', encoding='utf-8') as f:
-        f.write("=" * 155 + "\n")
-        f.write(f"          ILLUSTRATIVE TWO-LEVEL DYNAMICS (SPIN: {spin_tag})\n")
-        f.write("=" * 155 + "\n")
-        f.write(f"{'Local Pair':^13} | {'t_dp':^8} | {'Δ':^8} | {'P_max%':^8} | {'τ_coh':^9} | {'τ_rel':^9} | {'Regime':^16}\n")
-        f.write("-" * 155 + "\n")
-        for r in results.values():
-            tau_coh, tau_rel, _ = simulate_lindblad_dissipative_fast(r['e_lig'], r['e_tm'], r['t_max'])
-            regime = "Ultrafast" if tau_rel < 5 else ("Intermediate" if tau_rel < 25 else "Bottleneck")
-            f.write(f"{r['local_pair']:^13} | {r['t_max']:^8.3f} | {r['delta']:^8.3f} | {r['p_max']*100:^8.1f} | "
-                    f"{tau_coh:^9.2f} | {tau_rel:^9.2f} | {regime:^16}\n")
-        f.write("=" * 155 + "\n")
-        f.write(" WARNING: Two-level dynamics times are purely illustrative and rely on phenomenological bath times.\n")
-        f.write("=" * 155 + "\n")
-
-    return hop_f, dyn_f
+    return hop_f
 
 
 def write_comprehensive_report(comp_results, u_eff, cwd="."):
@@ -407,28 +307,29 @@ def write_comprehensive_report(comp_results, u_eff, cwd="."):
         f.write("                    REAL-SPACE HAMILTONIAN COMPREHENSIVE ANALYSIS REPORT\n")
         f.write(f" Reference U_eff = {u_eff:.2f} eV (Evaluated for reference ZSA classification)\n")
         f.write("=" * 215 + "\n")
-        f.write(f"{'Local Pair':^13} | {'R':^6} | {'t_avg':^8} | {'Δ_CT':^8} | {'α':^7} | {'α²':^8} | "
+        f.write(f"{'Local Pair':^13} | {'R':^6} | {'t_avg':^8} | {'Δ_CT':^8} | {'α':^7} | {'α²':^8} | {'t²/Δ²':^9} | "
                 f"{'P_max%':^8} | {'dd_CT':^8} | {'τ_coh':^8} | {'ZSA_ref':^12} | {'Redox Center':^16} | {'Regime':^14}\n")
         f.write("-" * 215 + "\n")
         for r in comp_results:
             f.write(f"{r['local_pair']:^13} | {r['r_dist']:^6.3f} | {r['t_avg']:^8.3f} | {r['delta_avg']:^8.3f} | "
-                    f"{r['alpha']:^7.3f} | {r['alpha_sq']:^8.3f} | {r['p_max']*100:^8.1f} | {r['delta_delta_ct']:^8.3f} | "
+                    f"{r['alpha']:^7.3f} | {r['alpha_sq']:^8.3f} | {r.get('t2_over_delta2', 0.0):^9.3f} | "
+                    f"{r['p_max']*100:^8.1f} | {r['delta_delta_ct']:^8.3f} | "
                     f"{r['tau_coh']:^8.2f} | {r['zsa_state']:^12} | {r['redox_center']:^16} | {r['regime']:^14}\n")
         f.write("=" * 215 + "\n")
         f.write(" [THEORETICAL MODEL LIMITATIONS]\n")
-        f.write("  1. α = t / sqrt(t²+(Δ/2)²)  — Normalized two-level hybridization mixing parameter (0 to 1).\n")
-        f.write("  2. ZSA_ref               — Reference only; assumes correlated insulating state (no band gap verified).\n")
-        f.write("  3. Dynamics              — Two-level illustrative estimates with phenomenological phonon dephasing.\n")
+        f.write("  1. α    = t / sqrt(t²+(Δ/2)²)  — Normalized two-level hybridization mixing parameter (0 to 1).\n")
+        f.write("       α²   = α·α, kept self-consistent with the α column above.\n")
+        f.write("  2. t²/Δ² — Perturbation-approximation covalent mixing weight (see docs/README.md §7). This is a\n")
+        f.write("       DIFFERENT descriptor from α², therefore reported in its own column rather than merged.\n")
+        f.write("  3. ZSA_ref — Reference only; assumes correlated insulating state (no band gap verified).\n")
+        f.write(f"  4. 分类阈值（rsh.py 模块常量，可直接改）: 逐对标注与综合 Regime **统一**使用归一化杂化系数\n")
+        f.write(f"     α = t/√(t²+(Δ/2)²)：α ≥ {ALPHA_STRONG:.4f} (= 1/√2，即 2t = Δ 的临界点) -> Strong Covalent；\n")
+        f.write(f"     α ≥ {ALPHA_INTERMEDIATE:.4f} -> Intermediate；否则 Localized。\n")
         f.write("=" * 215 + "\n")
     return out_f
 
 
 def run_rsh_workflow(args=None):
-    # 顶层 scipy 依赖缺失时给出友好提示，而不是裸 ModuleNotFoundError 栈
-    if not SCIPY_AVAILABLE:
-        print("[-] 核心依赖缺失: rsh 模块需要 scipy (from scipy.linalg import expm)。")
-        print("    请在当前 Python 环境中执行: pip install scipy")
-        return
     base_dir = Path(".")
     ham_file = locate_hamiltonian_file(base_dir)
 
@@ -442,7 +343,11 @@ def run_rsh_workflow(args=None):
 
     poscar_f = base_dir / "POSCAR"
     incar_f = base_dir / "INCAR"
-    lattice, _, coord_lookup, global_to_local = parse_poscar_full(poscar_f) if poscar_f.exists() else (None, None, None, None)
+    # POSCAR 解析走共享内核（全仓唯一实现）；缺 POSCAR 时给空表，让坐标判据自然跳过
+    geom = read_poscar_full(poscar_f) if poscar_f.exists() else None
+    lattice = geom['lattice'] if geom else None
+    coord_lookup = geom['coord_lookup'] if geom else {}
+    global_to_local = geom['global_to_local'] if geom else {}
     hubbard_info = parse_incar_hubbard(incar_f, poscar_f) if incar_f.exists() and poscar_f.exists() else {}
 
     basis_labels, spin_blocks = parse_real_space_hamiltonian(ham_file)
@@ -500,6 +405,7 @@ def run_rsh_workflow(args=None):
 
         alpha, _ = hybridization_mixing_coefficient(t_avg, delta_avg)
         alpha_sq = alpha ** 2
+        t2_over_delta2 = (t_avg ** 2) / max(delta_avg ** 2, 1e-4)
         tau_coh, p_max = calc_quantum_coherence_and_transfer_prob(delta_avg, t_avg)
 
         zsa = "CT-ref" if delta_avg < u_eff else "MH-ref"
@@ -510,8 +416,8 @@ def run_rsh_workflow(args=None):
         e_tm = sum(e_tm_samples) / len(e_tm_samples) if e_tm_samples else 0.0
         e_lig = sum(e_lig_samples) / len(e_lig_samples) if e_lig_samples else 0.0
         redox = "TM-3d Favored" if e_tm >= e_lig else "Ligand-Anionic"
-        gamma = t_avg / delta_avg if delta_avg > 1e-4 else 99.0
-        regime = "Strong Covalent" if gamma >= 1.0 else ("Intermediate" if gamma >= 0.5 else "Localized")
+        regime = ("Strong Covalent" if alpha >= ALPHA_STRONG
+                  else ("Intermediate" if alpha >= ALPHA_INTERMEDIATE else "Localized"))
 
         r_dist = up['r_dist'] if up else (dw['r_dist'] if dw else 2.1)
         local_pair = up['local_pair'] if up else (dw['local_pair'] if dw else p)
@@ -519,6 +425,7 @@ def run_rsh_workflow(args=None):
         comp.append({
             'local_pair': local_pair, 'pair': p, 'r_dist': r_dist,
             't_avg': t_avg, 'delta_avg': delta_avg, 'alpha': alpha, 'alpha_sq': alpha_sq,
+            't2_over_delta2': t2_over_delta2,
             'p_max': p_max, 'delta_delta_ct': dd_ct, 'tau_coh': tau_coh,
             'zsa_state': zsa, 'redox_center': redox, 'regime': regime
         })
@@ -538,12 +445,14 @@ def run_rsh_workflow(args=None):
     print("=" * 90)
 
     print("\n📋 【综合预览】")
-    print(f"{'Local Pair':^13} | {'t_avg':^8} | {'Δ_CT':^8} | {'α':^7} | {'P_max%':^8} | {'ZSA_ref':^10} | {'Regime':^14}")
-    print("-" * 80)
+    print(f"{'Local Pair':^13} | {'t_avg':^8} | {'Δ_CT':^8} | {'α':^7} | {'α²':^8} | {'t²/Δ²':^9} | "
+          f"{'P_max%':^8} | {'ZSA_ref':^10} | {'Regime':^14}")
+    print("-" * 100)
     for r in comp[:8]:
         print(f"{r['local_pair']:^13} | {r['t_avg']:^8.3f} | {r['delta_avg']:^8.3f} | {r['alpha']:^7.3f} | "
+              f"{r['alpha_sq']:^8.3f} | {r.get('t2_over_delta2', 0.0):^9.3f} | "
               f"{r['p_max']*100:^8.1f} | {r['zsa_state']:^10} | {r['regime']:^14}")
-    print("-" * 80 + "\n")
+    print("-" * 100 + "\n")
 
 
 if __name__ == "__main__":
