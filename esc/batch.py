@@ -61,8 +61,11 @@ def _resolve_container(args=None):
     内部还会对每个子目录 os.chdir()，相对路径会在这种来回切换中变味。
     """
     if args:
-        # 允许 `batch <文件夹> --label=Na18_del0`，所以先跳过 -- 开头的选项
-        cand = next((a for a in args if not str(a).startswith("-")), None)
+        # 允许 `batch <文件夹> --label=Na18_del0`，所以先跳过 -- 开头的选项；
+        # 同时跳过 `batch` 这个关键字本身，这样即使调用方把整个 argv 传进来
+        # （而不是 args[1:]），也不会把 "batch" 误当成容器名。
+        cand = next((a for a in args
+                     if not str(a).startswith("-") and str(a).strip().lower() != "batch"), None)
     else:
         cand = None
     if cand is not None:
@@ -79,12 +82,37 @@ def _resolve_container(args=None):
     return cwd
 
 
-def scan_ready_dirs(container: Path, checker, exclude=()):
-    """扫描容器下的一级子目录，返回 (ready, skipped)。
+# 容器里除了"计算子目录"，还会混进本工具自己的归集/输出目录（bader/、bader_vtst/、
+# elf/、dos/ …）以及用户的杂项目录。它们跟本轮计算无关，不该被当成"缺少资产的待算
+# 目录"来报 —— 否则用户看到的是一串莫名其妙的"跳过 dos: 缺少 CHGCAR 文件"。
+CALC_MARKERS = ("OUTCAR", "CONTCAR", "POSCAR", "INCAR", "CHGCAR", "WAVECAR")
+TOOL_OUTPUT_DIRS = {"bader", "bader_vtst", "elf", "chgspin", "dos", "dos_collected",
+                    "cohp", "wf"}
 
-    checker(dir) -> (bool, reason)；skipped 元素为 (dir, reason)。
+
+def _looks_like_calc_dir(d: Path) -> bool:
+    """某个一级子目录是否"像"一个计算目录。
+
+    判据：名字不是本工具自己的归集目录，且至少有 OUTCAR/CONTCAR/POSCAR/INCAR/
+    CHGCAR/WAVECAR 之一。
+
+    只在**就绪判据不通过**时用它来区分"跳过(缺资产)"与"忽略(非计算目录)"，
+    因此不会影响"产物已存在、只差归集"的子目录——那种目录由 checker 直接判为就绪。
     """
-    ready, skipped = [], []
+    if d.name in TOOL_OUTPUT_DIRS:
+        return False
+    return any((d / f).exists() for f in CALC_MARKERS)
+
+
+def scan_ready_dirs(container: Path, checker, exclude=()):
+    """扫描容器下的一级子目录，返回 (ready, skipped, ignored)。
+
+    checker(dir) -> (bool, reason)
+      ready   : [(dir, reason)]  满足就绪判据
+      skipped : [(dir, reason)]  像计算目录，但缺关键资产
+      ignored : [dir]            不是计算目录（本工具输出目录 / 无任何 VASP 标记文件）
+    """
+    ready, skipped, ignored = [], [], []
     for d in sorted(container.iterdir(), key=lambda p: _del_sort_key(p.name)):
         if not d.is_dir() or d.name.startswith('.') or d.name in exclude:
             continue
@@ -92,14 +120,22 @@ def scan_ready_dirs(container: Path, checker, exclude=()):
             ok, reason = checker(d)
         except Exception as e:
             ok, reason = False, f"检查异常 ({e!r})"
-        (ready if ok else skipped).append((d, reason))
-    return ready, skipped
+        if ok:
+            ready.append((d, reason))
+        elif _looks_like_calc_dir(d):
+            skipped.append((d, reason))
+        else:
+            ignored.append(d)
+    return ready, skipped, ignored
 
 
-def _print_scan_summary(container: Path, ready, skipped, required_desc: str):
+def _print_scan_summary(container: Path, ready, skipped, required_desc: str, ignored=()):
     print(f"\n[+] 批量容器: {container.resolve()}")
     print(f"    • 就绪目录 (Ready)  : {len(ready)} 个")
     print(f"    • 跳过目录 (Skipped): {len(skipped)} 个")
+    if ignored:
+        names = ", ".join(d.name for d in ignored)
+        print(f"    • 非计算目录(已忽略): {len(ignored)} 个 -> {names}")
     if ready:
         names = ", ".join(d.name for d, _ in ready)
         print(f"    • 就绪清单: {names}")
@@ -159,24 +195,73 @@ def _archive_and_cleanup(container: Path, collect_name: str, log):
 # ZVAL-CHARGE 汇总大表（bader / bader_vtst）
 # =========================================================================
 
+# 表头里带空格的多词列名：直接 split() 会让表头 token 数多于数据列数，
+# 从而把"按表头定位列号"整体推错位。
+_HEADER_MULTIWORD = (('MIN', 'DIST'), ('ATOMIC', 'VOL'))
+
+
+def _norm_header(parts):
+    """把表头切成与数据列一一对应的 token（合并 `MIN DIST` / `ATOMIC VOL` 之类）"""
+    out, i = [], 0
+    while i < len(parts):
+        if i + 1 < len(parts) and (parts[i].upper(), parts[i + 1].upper()) in _HEADER_MULTIWORD:
+            out.append(f"{parts[i]}_{parts[i + 1]}")
+            i += 2
+        else:
+            out.append(parts[i])
+            i += 1
+    return out
+
+
 def read_bader_out(path: Path):
-    """读取 bader.out，返回 [(element, ZVAL-CHARGE), ...]（数据行第 6 列）"""
+    """读取 bader.out，返回 [(元素, ZVAL-CHARGE), ...]。
+
+    优先按**表头**里 `ZVAL-CHARGE` 所在的列取值；表头缺失、列数对不上时回退第 7 列
+    （0 基为 6）。这样即使某个目录的 bader.out 是历史版本、列序不同，也不会把
+    `ZVAL` 当成 `ZVAL-CHARGE` 读进来（那会让整列数值变成"价电子数"量级）。
+    """
     rows = []
     if not _has_content(path):
         return rows
+    val_idx = 6
     try:
         with open(path, 'r', encoding='utf-8', errors='ignore') as f:
             for line in f:
                 parts = line.split()
-                if len(parts) < 7 or parts[0].upper() == 'ELEMENT':
+                if not parts:
+                    continue
+                if parts[0].upper() == 'ELEMENT':
+                    norm = _norm_header(parts)
+                    if 'ZVAL-CHARGE' in [t.upper() for t in norm]:
+                        val_idx = [t.upper() for t in norm].index('ZVAL-CHARGE')
+                    continue
+                if len(parts) <= val_idx:
                     continue
                 try:
-                    rows.append((parts[0], float(parts[6])))
+                    rows.append((parts[0], float(parts[val_idx])))
                 except ValueError:
                     continue
     except Exception:
         pass
     return rows
+
+
+def _key_rows(rows):
+    """把 [(元素, 值), ...] 变成 {('元素', 该元素内第几个): 值} 与出现顺序。
+
+    按"元素 + 该元素内序号"对齐，而**不是**按绝对行号对齐：缺陷系列每扣掉一个原子，
+    其后面所有原子的行号都会前移一位。若按行号拼列，未参与扣除的元素就会被错位对齐
+    ——NVP 里逐步扣 Na，P 与 V 的行号逐列前移，V 的值于是跑到 P 行上（实测就是如此）。
+    按元素内序号对齐与"扣了几个"完全无关，也不受各目录 POSCAR 元素块顺序不同的影响。
+    """
+    seen, keyed, order = {}, {}, []
+    for el, val in rows:
+        k = seen.get(el, 0) + 1
+        seen[el] = k
+        key = (el, k)
+        keyed[key] = val
+        order.append(key)
+    return keyed, order
 
 
 # 电池/缺陷化学里最常见的可迁移物种，作为判定缺陷元素时的启发式回退
@@ -402,22 +487,54 @@ def write_zval_charge_matrix(collect_dir: Path, sub_entries, ref_path, log, ref_
         log.write("[-] 没有任何可用的 bader.out，跳过 ZVAL-CHARGE 汇总。\n")
         return None
 
-    n_rows = max(len(rows) for _, rows in columns)
-    elem_source = columns[0][1]
+    keyed_cols = []
+    for name, rows in columns:
+        keyed, order = _key_rows(rows)
+        keyed_cols.append((name, keyed, order))
 
-    header = f"{'ELEMENT':<10s}" + "".join(f"{name:>18s}" for name, _ in columns)
-    lines = [header, "-" * len(header)]
-    for i in range(n_rows):
-        el = elem_source[i][0] if i < len(elem_source) else ""
-        cells = "".join((f"{rows[i][1]:>18.6f}" if i < len(rows) else f"{'':>18s}")
-                        for _, rows in columns)
-        lines.append(f"{el:<10s}{cells}")
+    # 行顺序：先按参考列（第一列）的元素内序号排；其余列里多出来的原子（例如掺杂进
+    # 来的新元素）追加在后面，保证任何一列的原子都不会被丢掉。
+    row_keys, seen_keys = [], set()
+    for _n, _k, order in keyed_cols:
+        for key in order:
+            if key not in seen_keys:
+                seen_keys.add(key)
+                row_keys.append(key)
+
+    def render_row(key):
+        cells = "".join((f"{keyed[key]:>18.6f}" if key in keyed else f"{'':>18s}")
+                        for _n, keyed, _o in keyed_cols)
+        return f"{key[0]:<10s}{cells}"
+
+    header = f"{'ELEMENT':<10s}" + "".join(f"{name:>18s}" for name, _r in columns)
+    rule = "-" * len(header)
 
     out_path = collect_dir / "bader_ZVAL_CHARGE.dat"
     with open(out_path, 'w', encoding='utf-8') as f:
-        f.write("\n".join(lines) + "\n")
+        f.write("\n".join([header, rule] + [render_row(k) for k in row_keys]) + "\n")
     log.write(f"[√] ZVAL-CHARGE 汇总大表已导出: {out_path} "
-              f"({n_rows} 行 × {len(columns)} 列计算)\n")
+              f"({len(row_keys)} 行 × {len(columns)} 列计算)\n")
+    log.write("[√] 对齐方式: 行 = (元素, 该元素内序号) —— 扣除某元素不会让其它元素的行错位。\n")
+
+    # 各列相对参考列的原子集合差异（诊断用：一眼看出哪个元素少/多了几个）
+    ref_keyed = keyed_cols[0][1]
+    for name, keyed, _order in keyed_cols[1:]:
+        missing = {}
+        for el, k in ref_keyed:
+            if (el, k) not in keyed:
+                missing[el] = missing.get(el, 0) + 1
+        extra = {}
+        for el, k in keyed:
+            if (el, k) not in ref_keyed:
+                extra[el] = extra.get(el, 0) + 1
+        if missing or extra:
+            bits = []
+            if missing:
+                bits.append("少 " + ", ".join(f"{el}×{n}" for el, n in sorted(missing.items())))
+            if extra:
+                bits.append("多 " + ", ".join(f"{el}×{n}" for el, n in sorted(extra.items())))
+            log.write(f"    · {name} 相对参考列的原子集合差异: {'；'.join(bits)}\n")
+    log.flush()
     return out_path
 
 
@@ -427,38 +544,55 @@ def write_zval_charge_matrix(collect_dir: Path, sub_entries, ref_path, log, ref_
 
 def _daemon_local_loop(container: Path, collect_name: str, plan, worker_kind: str,
                        artifacts, collect_subdir, move: bool, need_zval: bool,
-                       log_file_path: Path, label_override=None):
-    """在后台守护进程内顺序执行每个子目录的本地后处理，然后归集/打包"""
+                       log_file_path: Path, label_override=None, force: bool = False):
+    """在后台守护进程内顺序执行每个子目录的本地后处理，然后归集/打包
+
+    幂等：若某子目录已存在本轮要归集的那个产物（artifacts[0]，例如 bader.out），
+    就跳过重复计算、只做归集与汇总——这样"补算缺的那几个 + 重新整理总表"
+    可以直接再跑一次 batch，不会把算过的重新算一遍。`--force` 可强制重算。
+    """
     origin = Path.cwd()
+    marker_name = Path(artifacts[0]).name
     with open(log_file_path, "a", encoding="utf-8") as log:
         log.write(f"\n{'=' * 85}\n")
         log.write(f"⏱️  [{collect_name.upper()} 批量守护进程已激活] PID: {os.getpid()}\n")
         log.write(f"    待处理目录: {', '.join(name for name, _ in plan)}\n")
+        log.write(f"    复用判据: {marker_name}"
+                  f"{'（--force 已生效，将全部重算）' if force else '（已存在则跳过计算）'}\n")
         log.write(f"{'=' * 85}\n")
         log.flush()
 
         collect_dir = container / collect_name
         collect_dir.mkdir(exist_ok=True)
         collected = []
+        reused = 0
 
         for sub_name, sub_dir in plan:
-            log.write(f"\n[{time.strftime('%Y-%m-%d %H:%M:%S')}] [>>>] 处理 {sub_name} ...\n")
-            log.flush()
-            try:
-                os.chdir(sub_dir)
-                if worker_kind == 'bader':
-                    from .bader import run_bader_workflow
-                    run_bader_workflow([])
-                elif worker_kind == 'chgspin':
-                    from .esc_core import run_chgspin
-                    run_chgspin([])
-            except (Exception, SystemExit) as e:
-                # core.parse_poscar / run_bader_workflow 用 sys.exit 报错，
-                # SystemExit 不属于 Exception，必须一并捕获，否则单个目录失败会杀掉守护进程
-                log.write(f"    [-] {sub_name} 执行失败: {e!r}\n")
-            finally:
-                os.chdir(origin)
-            log.flush()
+            marker = ((sub_dir / collect_subdir / marker_name) if collect_subdir
+                      else (sub_dir / marker_name))
+            if (not force) and _has_content(marker):
+                reused += 1
+                log.write(f"\n[{time.strftime('%Y-%m-%d %H:%M:%S')}] [=>>] {sub_name}: "
+                          f"已检测到 {marker_name}，跳过重复计算，直接归集。\n")
+                log.flush()
+            else:
+                log.write(f"\n[{time.strftime('%Y-%m-%d %H:%M:%S')}] [>>>] 处理 {sub_name} ...\n")
+                log.flush()
+                try:
+                    os.chdir(sub_dir)
+                    if worker_kind == 'bader':
+                        from .bader import run_bader_workflow
+                        run_bader_workflow([])
+                    elif worker_kind == 'chgspin':
+                        from .esc_core import run_chgspin
+                        run_chgspin([])
+                except (Exception, SystemExit) as e:
+                    # core.parse_poscar / run_bader_workflow 用 sys.exit 报错，
+                    # SystemExit 不属于 Exception，必须一并捕获，否则单个目录失败会杀掉守护进程
+                    log.write(f"    [-] {sub_name} 执行失败: {e!r}\n")
+                finally:
+                    os.chdir(origin)
+                log.flush()
 
             calc_dir = (sub_dir / collect_subdir) if collect_subdir else sub_dir
             got = _collect_artifacts(sub_dir, calc_dir, collect_dir, sub_name, artifacts, move, log)
@@ -468,6 +602,9 @@ def _daemon_local_loop(container: Path, collect_name: str, plan, worker_kind: st
             else:
                 log.write(f"    [-] {sub_name}: 未产出可归集文件\n")
             log.flush()
+
+        if reused:
+            log.write(f"\n[√] 其中 {reused}/{len(plan)} 个子目录直接复用了已有 {marker_name}，未重复计算。\n")
 
         if need_zval:
             ref = find_reference_bader_out(container, collect_name)
@@ -489,13 +626,22 @@ def _daemon_local_loop(container: Path, collect_name: str, plan, worker_kind: st
 
 def _daemon_slurm_loop(container: Path, collect_name: str, jobs, artifacts,
                        collect_subdir: str, move: bool, need_zval: bool,
-                       worker_kind: str, log_file_path: Path, label_override=None):
-    """后台守护：轮询 Slurm，全部结束后逐个后处理 + 归集 + 打包"""
+                       worker_kind: str, log_file_path: Path, label_override=None,
+                       pre_done=()):
+    """后台守护：轮询 Slurm，全部结束后逐个后处理 + 归集 + 打包
+
+    pre_done: [(子目录名, 路径)] —— 产物已存在、本次未提交作业的目录。
+    它们跳过后处理与队列等待，直接进入归集与汇总（幂等复算）。
+    """
     origin = Path.cwd()
+    marker_name = Path(artifacts[0]).name
     with open(log_file_path, "a", encoding="utf-8") as log:
         log.write(f"\n{'=' * 85}\n")
         log.write(f"⏱️  [{collect_name.upper()} 批量守护进程已激活] PID: {os.getpid()}\n")
-        log.write(f"    作业清单: {', '.join(f'{n}(Job {j})' for n, _, j in jobs)}\n")
+        log.write(f"    作业清单: {', '.join(f'{n}(Job {j})' for n, _, j in jobs) or '(本次未提交任何作业)'}\n")
+        if pre_done:
+            log.write(f"    直接归集: {', '.join(n for n, _ in pre_done)}"
+                      f"（已存在 {marker_name}，未重复提交）\n")
         log.write(f"{'=' * 85}\n")
         log.flush()
 
@@ -503,18 +649,19 @@ def _daemon_slurm_loop(container: Path, collect_name: str, jobs, artifacts,
         collect_dir.mkdir(exist_ok=True)
         collected = []
 
-        def _handle(sub_name, sub_dir):
-            os.chdir(origin)
-            try:
-                os.chdir(sub_dir)
-                if worker_kind == 'bader_vtst':
-                    from .bader import finalize_vtst_bader
-                    finalize_vtst_bader(sub_dir / collect_subdir, sub_dir)
-            except (Exception, SystemExit) as e:
-                log.write(f"    [-] {sub_name} 后处理失败: {e!r}\n")
-            finally:
+        def _handle(sub_name, sub_dir, post=True):
+            if post:
                 os.chdir(origin)
-            log.flush()
+                try:
+                    os.chdir(sub_dir)
+                    if worker_kind == 'bader_vtst':
+                        from .bader import finalize_vtst_bader
+                        finalize_vtst_bader(sub_dir / collect_subdir, sub_dir)
+                except (Exception, SystemExit) as e:
+                    log.write(f"    [-] {sub_name} 后处理失败: {e!r}\n")
+                finally:
+                    os.chdir(origin)
+                log.flush()
 
             calc_dir = sub_dir / collect_subdir
             got = _collect_artifacts(sub_dir, calc_dir, collect_dir, sub_name, artifacts, move, log)
@@ -523,6 +670,15 @@ def _daemon_slurm_loop(container: Path, collect_name: str, jobs, artifacts,
                 log.write(f"    [√] {sub_name}: 已归集 {', '.join(got)}\n")
             else:
                 log.write(f"    [-] {sub_name}: 未产出可归集文件\n")
+            log.flush()
+
+        # 产物已存在的子目录：跳过提交与后处理，直接归集
+        for sub_name, sub_dir in pre_done:
+            log.write(f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] [=>>] {sub_name}: "
+                      f"已存在 {marker_name}，跳过提交与后处理，直接归集。\n")
+            _handle(sub_name, sub_dir, post=False)
+        if pre_done:
+            log.write(f"[√] 其中 {len(pre_done)} 个子目录复用了已有 {marker_name}，未提交作业。\n")
             log.flush()
 
         # 没有作业的任务（例如 AECCAR 已存在）立即收尾
@@ -577,13 +733,53 @@ def _check_has_restart_asset(d):
     return False, "缺少 WAVECAR/CHGCAR 文件"
 
 
+def _ready_checker(base_checker, artifacts, collect_subdir):
+    """就绪判据：基础资产齐全，**或者**本轮要归集的产物已经存在。
+
+    后者是"已经算完、这次只需归集/汇总"的情形——此时不该因为缺 CHGCAR 之类的
+    输入资产就把这个子目录整个漏掉（那样总表会少一列，而它其实是有结果的）。
+    """
+    marker_name = Path(artifacts[0]).name
+
+    def _check(d):
+        ok, reason = base_checker(d)
+        if ok:
+            return True, ""
+        m = (d / collect_subdir / marker_name) if collect_subdir else (d / marker_name)
+        if _has_content(m):
+            return True, ""
+        return False, reason
+
+    return _check
+
+
+def _force_flag(args):
+    """`batch ... --force`：即使已有产物也重新计算"""
+    return any(str(a).strip().lower() in ('--force', '-f') for a in (args or []))
+
+
 def _start_local_batch(container, collect_name, checker, worker_kind, artifacts,
-                       collect_subdir, move, need_zval, required_desc, label_override=None):
-    ready, skipped = scan_ready_dirs(container, checker, exclude=(collect_name,))
-    _print_scan_summary(container, ready, skipped, required_desc)
+                       collect_subdir, move, need_zval, required_desc,
+                       label_override=None, force=False):
+    checker = _ready_checker(checker, artifacts, collect_subdir)
+    marker_name = Path(artifacts[0]).name
+    required_desc = f"{required_desc}（或已存在的 {marker_name}）"
+    ready, skipped, ignored = scan_ready_dirs(container, checker, exclude=(collect_name,))
+    _print_scan_summary(container, ready, skipped, required_desc, ignored=ignored)
     if not ready:
         return
     plan = [(d.name, d) for d, _ in ready]
+
+    done = [n for n, d in plan
+            if _has_content((d / collect_subdir / marker_name) if collect_subdir
+                            else (d / marker_name))]
+    if done and not force:
+        head = ", ".join(done[:6]) + (" 等" if len(done) > 6 else "")
+        print(f"  [=] 其中 {len(done)}/{len(plan)} 个已存在 {marker_name}，"
+              f"将直接复用、不再重复计算: {head}")
+    elif done and force:
+        print(f"  [!] --force 生效: {len(done)} 个子目录虽已有 {marker_name}，仍将重新计算。")
+
     log_file = container / f"{collect_name}_daemon.log"
     if need_zval:
         _lbl = full_state_label(container, override=label_override)
@@ -591,34 +787,63 @@ def _start_local_batch(container, collect_name, checker, worker_kind, artifacts,
     print(f"  [*] 归集目录: ./{collect_name}/<子目录名>/ | 日志: ./{log_file.name}")
     TaskSubmitter.daemonize(_daemon_local_loop, container, collect_name, plan, worker_kind,
                             artifacts, collect_subdir, move, need_zval, log_file=log_file,
-                            label_override=label_override)
+                            label_override=label_override, force=force)
 
 
 def _start_slurm_batch(container, collect_name, checker, worker_kind, artifacts,
                        collect_subdir, move, need_zval, required_desc, deployer,
-                       label_override=None):
-    ready, skipped = scan_ready_dirs(container, checker, exclude=(collect_name,))
-    _print_scan_summary(container, ready, skipped, required_desc)
+                       label_override=None, force=False):
+    checker = _ready_checker(checker, artifacts, collect_subdir)
+    marker_name = Path(artifacts[0]).name
+    required_desc = f"{required_desc}（或已存在的 {marker_name}）"
+    ready, skipped, ignored = scan_ready_dirs(container, checker, exclude=(collect_name,))
+    _print_scan_summary(container, ready, skipped, required_desc, ignored=ignored)
     if not ready:
         return
 
+    # 产物已存在的子目录：**不再提交作业**，但仍要归集与汇总。
+    # 一次误判会静默少算一个目录，所以判据只看"本轮要归集的最终产物是否已在"，
+    # 且控制台与日志都会明确列出复用名单；--force 可强制全部重新提交。
+    already = []            # 产物已存在的目录名（仅用于提示，不受 --force 影响）
+    pre_done, todo = [], []
+    for d, _ in ready:
+        m = (d / collect_subdir / marker_name) if collect_subdir else (d / marker_name)
+        has = _has_content(m)
+        if has:
+            already.append(d.name)
+        if has and not force:
+            pre_done.append((d.name, d))
+        else:
+            todo.append((d.name, d))
+
+    if already:
+        head = ", ".join(already[:6]) + (" 等" if len(already) > 6 else "")
+        if force:
+            print(f"  [!] --force 生效: {len(already)} 个子目录虽已有 {marker_name}，仍将重新提交: {head}")
+        else:
+            print(f"  [=] 其中 {len(already)}/{len(ready)} 个已存在 {marker_name}，"
+                  f"不再提交作业、直接归集: {head}")
+
     origin = Path.cwd()
     jobs = []
-    print(f"\n[*] 正在并发部署并提交 {len(ready)} 个子目录的作业...")
-    for d, _ in ready:
-        jid = None
-        try:
-            os.chdir(d)
-            jid = deployer()
-        except (Exception, SystemExit) as e:
-            print(f"    [-] {d.name} 部署失败: {e!r}")
-        finally:
-            os.chdir(origin)
-        if jid:
-            print(f"    [+] {d.name}: 作业已提交 (Job {jid})")
-        else:
-            print(f"    [-] {d.name}: 未产生待等待作业（资产已存在或提交未成功）")
-        jobs.append((d.name, d, jid))
+    if todo:
+        print(f"\n[*] 正在并发部署并提交 {len(todo)} 个子目录的作业...")
+        for d_name, d in todo:
+            jid = None
+            try:
+                os.chdir(d)
+                jid = deployer()
+            except (Exception, SystemExit) as e:
+                print(f"    [-] {d_name} 部署失败: {e!r}")
+            finally:
+                os.chdir(origin)
+            if jid:
+                print(f"    [+] {d_name}: 作业已提交 (Job {jid})")
+            else:
+                print(f"    [-] {d_name}: 未产生待等待作业（资产已存在或提交未成功）")
+            jobs.append((d_name, d, jid))
+    else:
+        print(f"\n[*] 全部 {len(ready)} 个子目录均已完成，本次只做归集与汇总，不提交任何作业。")
 
     log_file = container / f"{collect_name}_daemon.log"
     if need_zval:
@@ -627,21 +852,32 @@ def _start_slurm_batch(container, collect_name, checker, worker_kind, artifacts,
     print(f"  [*] 归集目录: ./{collect_name}/<子目录名>/ | 日志: ./{log_file.name}")
     TaskSubmitter.daemonize(_daemon_slurm_loop, container, collect_name, jobs, artifacts,
                             collect_subdir, move, need_zval, worker_kind, log_file=log_file,
-                            label_override=label_override)
+                            label_override=label_override, pre_done=pre_done)
 
 
 def run_bader_batch(args=None):
-    """python vaspflow.py bader batch —— 本地顺序跑 bader 引擎"""
+    """python vaspflow.py bader batch [容器] [--label=列名] [--force]
+
+    幂等：已存在 `<子目录>/bader/bader.out` 的子目录直接复用、不重算
+    （`--force` 可强制重算），所以"补算缺的几个 + 重新整理总表"直接再跑一次即可。
+    归集用**复制**：各子目录内的 `bader/bader.out`、`bader/ACF.dat` 原样保留，
+    既是"已算完"的判据，也便于逐个回看（与 dos/elf/chgspin 的约定一致）。
+    """
     container = _resolve_container(args)
     if container is None:
         return
     _start_local_batch(container, "bader", _check_has_chgcar, 'bader',
-                       ["bader.out", "ACF.dat"], "bader", True, True,
-                       "CHGCAR", _label_override(args))
+                       ["bader.out", "ACF.dat"], "bader", False, True,
+                       "CHGCAR", _label_override(args), force=_force_flag(args))
 
 
 def run_bader_vtst_batch(args=None):
-    """python vaspflow.py bader_vtst batch —— 提交 LAECHG 自洽后 chgsum + bader"""
+    """python vaspflow.py bader_vtst batch [容器] [--label=列名] [--force]
+
+    幂等：已存在 `<子目录>/bader_vtst/bader.out` 的子目录不再提交作业（也不重做后处理），
+    只做归集与汇总；`--force` 可强制全部重新提交。
+    归集用**复制**：各子目录内的 `bader_vtst/bader.out`、`bader_vtst/ACF.dat` 保留。
+    """
     container = _resolve_container(args)
     if container is None:
         return
@@ -651,12 +887,15 @@ def run_bader_vtst_batch(args=None):
         return run_bader_vtst_workflow([], deploy_only=True)
 
     _start_slurm_batch(container, "bader_vtst", _check_has_chgcar, 'bader_vtst',
-                       ["bader.out", "ACF.dat"], "bader_vtst", True, True,
-                       "CHGCAR", _deploy, _label_override(args))
+                       ["bader.out", "ACF.dat"], "bader_vtst", False, True,
+                       "CHGCAR", _deploy, _label_override(args), force=_force_flag(args))
 
 
 def run_elf_batch(args=None):
-    """python vaspflow.py elf batch —— 提交 LELF 静态计算，归集 ELFCAR"""
+    """python vaspflow.py elf batch [容器] [--force]
+
+    幂等：已存在 elf/ELFCAR 的子目录不再提交作业，只做归集；--force 可强制重新提交。
+    """
     container = _resolve_container(args)
     if container is None:
         return
@@ -667,14 +906,18 @@ def run_elf_batch(args=None):
 
     _start_slurm_batch(container, "elf", _check_has_restart_asset, 'elf',
                        ["ELFCAR"], "elf", False, False,
-                       "WAVECAR 或 CHGCAR", _deploy, _label_override(args))
+                       "WAVECAR 或 CHGCAR", _deploy, _label_override(args),
+                       force=_force_flag(args))
 
 
 def run_chgspin_batch(args=None):
-    """python vaspflow.py chgspin batch —— 纯本地提取自旋密度"""
+    """python vaspflow.py chgspin batch [容器] [--force]
+
+    幂等：已存在 CHGCARspin 的子目录直接复用、不重算。
+    """
     container = _resolve_container(args)
     if container is None:
         return
     _start_local_batch(container, "chgspin", _check_has_chgcar, 'chgspin',
                        ["CHGCARspin"], None, False, False,
-                       "CHGCAR", _label_override(args))
+                       "CHGCAR", _label_override(args), force=_force_flag(args))

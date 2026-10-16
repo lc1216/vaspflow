@@ -8,6 +8,7 @@ import subprocess
 from pathlib import Path
 from core import get_fft_grid_from_outcar, smart_modify_incar, parse_poscar
 from ui import TaskSubmitter, job_is_running
+from .batch import is_batch_args
 
 # =========================================================================
 # 常量定义与公共工具函数
@@ -292,38 +293,55 @@ def _execute_single_dos(source_dir: Path, target_folder_name='dos'):
     # 5. 提交统一收归至 TaskSubmitter
     return TaskSubmitter.submit_job(tp, "vasp_slurm.sh", desc=f"DOS for {source_dir.name}")
 
-def run_dos_workflow(args):
-    """🚀 标准常规 DOS 态密度工作流 (单任务或高通量批量派发 + defect/dos 资产归集与打包)"""
-    base_dir = Path(".")
-    target_dir_name = args[0] if len(args) > 0 else 'dos'
+def _resolve_dos_container(args=None):
+    """确定 `dos batch` 的批量容器目录。
 
-    # -------------------------------------------------------------
-    # 模式 A: 当前目录本身就是已收敛的单点计算目录
-    # -------------------------------------------------------------
-    is_finished_current, _ = _is_calc_finished(base_dir)
-    if is_finished_current:
-        print(f"=== [VASPFLOW MODE: DOS] 当前目录自洽已完成: 建立态密度计算子目录 ./{target_dir_name} ===")
-        print("  [*] 正在调用 vaspkit 生成高密 DOS K 网格...")
-        jid = _execute_single_dos(base_dir, target_dir_name)
-        if jid:
-            log_file = base_dir / "dos_daemon.log"
-            # 收纳目录必须与作业工作目录(dos/)分离：否则归档后的 rmtree 会把刚算完的
-            # dos/（含原始 DOSCAR/OUTCAR/CHGCAR/WAVECAR）一并删除。
-            collect_name = f"{target_dir_name}_collected"
-            print(f"  [*] 归档收纳目录: ./{collect_name}/ （作业工作目录 ./{target_dir_name}/ 及原始 DOSCAR 将完整保留）")
-            TaskSubmitter.daemonize(_daemon_dos_listener, base_dir, target_dir_name, [(base_dir, jid)],
-                                    log_file=log_file, collect_dir_name=collect_name)
-        return
+    约定与 bader / bader_vtst / elf / chgspin 的 batch 完全一致：
+      * 显式目录名 `dos batch <目录名>` 优先；
+      * 不给目录名时默认 ./defect/（存在的话）；
+      * ./defect/ 不存在则退回当前目录 —— 这样 `cd defect && python vaspflow.py dos batch`
+        照样能跑。
+    一律返回绝对路径：守护进程 fork 之后 cwd 不再保证与调用点一致。
+    """
+    cand = next((a for a in (args or []) if not str(a).startswith("-")), None)
+    if cand is not None:
+        p = Path(cand)
+        if p.is_dir():
+            return p.resolve()
+        print(f"[-] 指定的批量容器目录不存在: {p}")
+        return None
+    cwd = Path(".").resolve()
+    defect = cwd / "defect"
+    if defect.is_dir():
+        print("[*] 未指定目录名，按约定使用 ./defect/ 作为批量容器。")
+        return defect
+    return cwd
 
-    # -------------------------------------------------------------
-    # 模式 B: 当前为母容器目录 (如 defect/)
-    # -------------------------------------------------------------
-    print(f"=== [VASPFLOW MODE: DOS] 未检测到当前目录完整自洽资产，启动高通量完成态巡检 ===")
-    all_sub_dirs = [d for d in base_dir.iterdir() if d.is_dir() and not d.name.startswith(".") and d.name != target_dir_name]
+
+def _run_dos_batch(container: Path, target_dir_name='dos', explicit=False):
+    """在 <container> 下扫描已收敛子目录，逐个提交 DOS，算完后归集并打包清理。
+
+    explicit=True 来自 `dos batch [目录名]`（容器已解析好、打印容器路径）；
+    explicit=False 为历史就地模式（当前目录当容器）。
+    归集目录用 <容器>/<target_dir_name>/，与各子目录内的作业工作目录分开，
+    归档后的 rmtree 不会碰到刚算完的产物。
+    """
+    collect_name = target_dir_name
+    cname = container.resolve().name or str(container.resolve())
+
+    if explicit:
+        print(f"=== [VASPFLOW MODE: DOS BATCH] 批量容器: {container.resolve()} ===")
+    else:
+        print("=== [VASPFLOW MODE: DOS] 未检测到当前目录完整自洽资产，启动高通量完成态巡检 ===")
+
+    all_sub_dirs = [d for d in container.iterdir()
+                    if d.is_dir() and not d.name.startswith(".")
+                    and d.name not in (target_dir_name, collect_name,
+                                       f"{collect_name}_collected")]
 
     if not all_sub_dirs:
-        print("[-] 错误: 当前目录下未发现任何可检查的子计算目录！")
-        sys.exit(1)
+        print(f"[-] 错误: 容器 [{cname}] 下未发现任何可检查的子计算目录！")
+        return
 
     all_sub_dirs.sort(key=lambda d: (_extract_del_count(d.name), d.name))
 
@@ -352,7 +370,9 @@ def run_dos_workflow(args):
         print(f"  [{idx:2d}] {d.name:<22s} ({del_tag})")
 
     print("-" * 80)
-    confirm = input(f"[?] 确认按序逐一创建子目录内的 ./{target_dir_name}，提交并在算完后汇总至 defect/dos/ 并打包清理 defect/dos? [Y/n]: ").strip().lower()
+    confirm = input(f"[?] 确认按序在上述 {len(ready_dirs)} 个子目录内创建 ./{target_dir_name}，"
+                    f"提交并在算完后汇总至 {cname}/{collect_name}/ 并打包清理该目录? [Y/n]: "
+                    ).strip().lower()
     if confirm in ['n', 'no']:
         print("[-] 操作已取消。")
         return
@@ -370,14 +390,57 @@ def run_dos_workflow(args):
         print("[-] 提示: 没有任务被成功提交。")
         return
 
-    log_file_path = base_dir / "dos_batch_daemon.log"
+    log_file_path = container / "dos_batch_daemon.log"
     with open(log_file_path, "w", encoding="utf-8") as log:
         log.write(f"=== DOS 批量监听初始化 ({time.strftime('%Y-%m-%d %H:%M:%S')}) ===\n")
         for c_dir, jid in job_records:
             log.write(f"已提交: {c_dir.name:<24s} -> Job ID: {jid}\n")
 
-    # 守护进程统一交由 TaskSubmitter 注入
-    TaskSubmitter.daemonize(_daemon_dos_listener, base_dir, target_dir_name, job_records, log_file=log_file_path)
+    # 守护进程统一交由 TaskSubmitter 注入（显式给出归集目录名，避免落到与作业工作目录同名的默认值）
+    TaskSubmitter.daemonize(_daemon_dos_listener, container, target_dir_name, job_records,
+                            log_file=log_file_path, collect_dir_name=collect_name)
+
+
+def run_dos_workflow(args):
+    """🚀 标准常规 DOS 态密度工作流 (单任务或高通量批量派发 + 资产归集与打包)
+
+    批量子模式: `python vaspflow.py dos batch [目录名]`
+      —— 目录名缺省为 defect（不存在则退回当前目录）。在容器下扫描已收敛子目录，
+         逐个创建 ./dos/ 并提交，算完后归集到 <容器>/dos/、打包并清理该目录。
+    """
+    args = list(args or [])
+
+    if is_batch_args(args):
+        container = _resolve_dos_container(args[1:])
+        if container is None:
+            return
+        return _run_dos_batch(container, target_dir_name='dos', explicit=True)
+
+    base_dir = Path(".")
+    target_dir_name = args[0] if len(args) > 0 else 'dos'
+
+    # -------------------------------------------------------------
+    # 模式 A: 当前目录本身就是已收敛的单点计算目录
+    # -------------------------------------------------------------
+    is_finished_current, _ = _is_calc_finished(base_dir)
+    if is_finished_current:
+        print(f"=== [VASPFLOW MODE: DOS] 当前目录自洽已完成: 建立态密度计算子目录 ./{target_dir_name} ===")
+        print("  [*] 正在调用 vaspkit 生成高密 DOS K 网格...")
+        jid = _execute_single_dos(base_dir, target_dir_name)
+        if jid:
+            log_file = base_dir / "dos_daemon.log"
+            # 收纳目录必须与作业工作目录(dos/)分离：否则归档后的 rmtree 会把刚算完的
+            # dos/（含原始 DOSCAR/OUTCAR/CHGCAR/WAVECAR）一并删除。
+            collect_name = f"{target_dir_name}_collected"
+            print(f"  [*] 归档收纳目录: ./{collect_name}/ （作业工作目录 ./{target_dir_name}/ 及原始 DOSCAR 将完整保留）")
+            TaskSubmitter.daemonize(_daemon_dos_listener, base_dir, target_dir_name, [(base_dir, jid)],
+                                    log_file=log_file, collect_dir_name=collect_name)
+        return
+
+    # -------------------------------------------------------------
+    # 模式 B: 当前为母容器目录（历史行为：当前目录即容器）
+    # -------------------------------------------------------------
+    _run_dos_batch(base_dir, target_dir_name, explicit=False)
 
 # =========================================================================
 # 2. DOS_90 专属工具函数 (仅供 dos_90 使用)

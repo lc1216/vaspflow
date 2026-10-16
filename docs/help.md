@@ -48,17 +48,18 @@
 ---
 ## 🔬 ESC 模块
 * `bader [目录名]`      : 在带 `CHGCAR` 的算完目录执行；默认子目录 `bader/`
-* `bader batch`         : 在 `defect/` 内、其同级（自动进入 `defect/`）、或 `bader batch <文件夹名> [--label=列名]`
+* `bader batch`         : 在 `defect/` 内、其同级（自动进入 `defect/`）、或 `bader batch <文件夹名> [--label=列名] [--force]`；已算完的子目录自动跳过、不重算
 * `bader_vtst [目录名]` : 在带 `CHGCAR` 的算完目录执行；默认子目录 `bader_vtst/`
-* `bader_vtst batch`    : 同 `bader batch` 的三种执行位置
+* `bader_vtst batch`    : 同 `bader batch`（已算完的不再提交作业）
 * `elf [目录名]`        : 在算完目录执行；默认子目录 `elf/`
-* `elf batch`           : 同 `bader batch` 的三种执行位置
+* `elf batch`           : 同 `bader batch`（已算完的不再提交作业）
 * `dos [目录名]`        : 单目录执行；或在母容器目录执行以批量处理其下各子目录
+* `dos batch [目录名]`  : 批量分析容器（目录名缺省 defect）下各已收敛子目录
 * `dos_90 [目录名]`     : 计算目录执行，交互配置能窗与轨道（别名 `dos90` / `wannier_dos`）
 * `cohp [目录名]`       : 计算目录执行；默认子目录 `cohp/`
 * `wf [目录名]`         : 计算目录执行；默认输出 `wf/`（别名 `workfunction`）
 * `chgspin`             : 在带 `CHGCAR` 的目录执行，无参数、纯本地
-* `chgspin batch`       : 同 `bader batch` 的三种执行位置
+* `chgspin batch`       : 同 `bader batch`（已算完的不再重算）
 * `mag [目录名]`        : 计算目录执行
 * `parchg`              : 在含 `EIGENVAL` 的目录执行，交互选通道与 vbm/cbm
 * `parchg batch`        : `python vaspflow.py parchg batch`，容器为当前目录
@@ -75,4 +76,3 @@
 ---
 ## ❓ 帮助系统
 * `help` / `-h` / `--help` : `python vaspflow.py help`，或直接不带参数执行
-* 详解手册              : 见 `docs/commands.md`（写作用、交互与产出）

@@ -217,17 +217,21 @@ python ~/vasp/vaspflow/vaspflow.py <指令> [参数] [--no-submit]
 **执行**：三种位置均可——
 1. 在 `defect/` **内部**执行；
 2. 在 `defect/` 的**同级**执行（自动进入 `./defect/`，避免把同级的 `bader/`、`elf/` 等满钠结果目录误当成待处理子目录）；
-3. 显式指定容器：`python vaspflow.py bader batch <文件夹名> [--label=列名]`（该文件夹下的子目录名**不必**是 `Na15_del1` 形式，执行逻辑完全一致）。
+3. 显式指定容器：`python vaspflow.py bader batch <文件夹名> [--label=列名] [--force]`（该文件夹下的子目录名**不必**是 `Na15_del1` 形式，执行逻辑完全一致）。
 
 **作用**：批量 Bader。逐子目录校验 `CHGCAR`，**缺失即跳过并报"缺少 CHGCAR 文件"**；随后在后台守护进程内**本地顺序**执行 bader 引擎。
-**归集**：结果**移动**到 `<容器>/bader/<子目录名>/`（`bader.out` + `ACF.dat`；必须分子目录，因为各目录产物同名）。
+**目录筛选**：容器里跟本轮计算无关的目录不会被当成"缺资产的待算目录"来报 —— 本工具自己的输出目录（`bader/`、`bader_vtst/`、`elf/`、`dos/` …）以及不含任何 VASP 标记文件（`OUTCAR`/`CONTCAR`/`POSCAR`/`INCAR`/`CHGCAR`/`WAVECAR`）的目录，会被单独列为 `• 非计算目录(已忽略)`，不计入 Skipped。
+**幂等（不重复计算）**：某子目录若已存在 `<子目录>/bader/bader.out`（判据就是本轮要归集的那个产物；`ACF.dat` 只是它的来源），则**跳过计算、只做归集与汇总**——所以"补算缺的那几个 + 重新整理总表"直接再跑一次 `bader batch` 即可。此时即使该子目录的 `CHGCAR` 已被清理，它仍会被算作就绪（因为它有结果、只差归集）。加 `--force` 可强制全部重算。
+**归集**：结果**复制**到 `<容器>/bader/<子目录名>/`（`bader.out` + `ACF.dat`；必须分子目录，因为各目录产物同名）。**各子目录内的 `bader/bader.out`、`bader/ACF.dat` 原样保留**——它们既是上面那条幂等判据，也方便逐个回看；这也与 `dos`/`elf`/`chgspin` 保留中间目录的约定一致。
 **汇总**：额外生成 ZVAL-CHARGE 大表 `<容器>/bader/bader_ZVAL_CHARGE.dat`：
   - 第一行 = 列名，第一列 = 元素符号，其后每行一个原子；
   - 第二列 = **满钠参考态**（取自容器同级的 `bader/bader.out`）；
   - 其后的列按扣除数升序（`del1`、`del2`…；`del_1`/`del-1` 也识别）；
   - 满钠列名**优先从子目录命名反推**（`Na15_del1` → `Na16_del0`，即名字中的计数 + 扣除数，使满钠列与各缺陷列处于同一数字体系；命名互相矛盾时取最大值并告警）；反推不出时退回"元素依据实际内容判定（子目录命名 → 结构比对 → 碱金属，**而非第一个元素**）+ 原子数取容器同级的 `CONTCAR`/`POSCAR`"；
-  - 原子数较少的列在行尾以空白补齐；可用 `--label=<列名>` 强制指定满钠列名。
-**收尾**：打包 `<容器>/bader_results.tar.gz` → 删除临时归集目录 `<容器>/bader/`（各子目录内的中间目录按 `dos` 的先例保留）。
+  - **行按 `(元素, 该元素内序号)` 对齐**，不按绝对行号：缺陷系列每扣掉一个原子，其后所有原子的行号都会前移，按行号拼列会让未参与扣除的元素错位（逐步扣 Na 时，P 与 V 的值会被摆到 P 行上）。按元素内序号对齐与"扣了几个"无关，也不受各目录 `POSCAR` 元素块顺序不同的影响；
+  - 某一列缺该原子（如 `Na17_del1` 没有第 18 个 Na）时，该格留空白；某列多出的新元素会追加成新行，不会丢原子；可用 `--label=<列名>` 强制指定满钠列名。
+**原子集合差异**：日志会逐列给出它相对满钠参考列的原子增减（如 `Na17_del1 相对参考列的原子集合差异: 少 Na×1`），便于一眼核对扣的是不是预期元素。
+**收尾**：打包 `<容器>/bader_results.tar.gz` → 删除临时归集目录 `<容器>/bader/`（各子目录内的 `bader/`、`dos/` 等中间目录及其产物全部保留）。
 **日志**：`<容器>/bader_daemon.log`。
 
 ### `bader_vtst [目录名]`
@@ -236,8 +240,10 @@ python ~/vasp/vaspflow/vaspflow.py <指令> [参数] [--no-submit]
 **产出**：`bader_vtst/CHGCAR_sum` 与 9 列精细报告 `bader_vtst/bader.out`。
 
 ### `bader_vtst batch`
-**执行**：与 `bader batch` 相同的三种位置与 `--label=` 参数。
+**执行**：与 `bader batch` 相同的三种位置、`--label=` 与 `--force` 参数。
 **作用**：逻辑与 `bader batch` 一致，但先**并发提交**各子目录的 LAECHG 自洽作业，守护等待**全部**收敛后再逐个执行 `chgsum.pl` + `bader -ref` 并归集。
+**幂等（不重复提交）**：某子目录若已存在 `<子目录>/bader_vtst/bader.out`，则**不再提交作业、也不再重做后处理**，只做归集与汇总——省下的是实打实的队列时间。加 `--force` 可强制全部重新提交。控制台与日志都会列出复用名单（`[=] 其中 N/M 个已存在 bader.out…`），不会静默少算。
+**归集**：**复制**到 `<容器>/bader_vtst/<子目录名>/`，各子目录内的 `bader_vtst/bader.out`、`bader_vtst/ACF.dat` 原样保留。
 **产出**：`<容器>/bader_vtst/<子目录>/`、ZVAL-CHARGE 汇总大表与 `bader_vtst_results.tar.gz`。
 
 ### `elf [目录名]`
@@ -246,15 +252,23 @@ python ~/vasp/vaspflow/vaspflow.py <指令> [参数] [--no-submit]
 **产出**：`elf/` 下的 VASP 输入与提交脚本；计算完成后得到 `ELFCAR`。
 
 ### `elf batch`
+**执行**：与 `bader batch` 相同的三种位置与 `--force` 参数。
+**幂等（不重复提交）**：某子目录若已存在 `elf/ELFCAR`，则**不再提交作业**，只做归集——省下队列时间。加 `--force` 可强制全部重新提交。
+**产出**：`<容器>/elf/<子目录>/ELFCAR` 与 `elf_results.tar.gz`。
+
+### `elf batch`
 **执行**：与 `bader batch` 相同的三种位置。
 **作用**：批量 ELF。逐子目录校验重启资产（`WAVECAR` **或** `CHGCAR`，缺失即跳过）→ **并发提交** `LELF` 静态作业 → 守护等待。
 **归集**：`ELFCAR` **复制**到 `<容器>/elf/<子目录名>/`。
 **收尾**：打包 `<容器>/elf_results.tar.gz` → 删除临时归集目录（**不生成汇总大表**）。
 
-### `dos [目录名]`
-**执行**：既可在**已算完的单目录**执行，也可在**母容器目录**执行以批量处理其下各子目录（母容器模式下会创建 `dos/` 归集区）。
+### `dos [目录名]` · 批量子模式 `dos batch [目录名]`
+**执行**：
+- **批量（推荐）**：`python vaspflow.py dos batch [目录名]` —— 目录名缺省为 `defect`（`./defect/` 不存在时退回当前目录）。可直接在 `defect/` 的**同级**执行，不必先 `cd defect`。容器解析规则与 `bader` / `bader_vtst` / `elf` / `chgspin` 的 batch **完全一致**。
+- **单目录**：在已算完的单目录内执行 `python vaspflow.py dos [目录名]`（`[目录名]` 是**作业工作子目录名**，缺省 `dos`）。
+- 不带 `batch` 而在母容器目录执行时，仍按历史行为把当前目录当容器（向后兼容）。
 **作用**：态密度高密网格分析执行环境（`LORBIT=11` 高阶投影、`NEDOS` 采样对齐、KPATH 自动重构；支持高通量自动后处理 PDOS 矩阵融合与 `pigz` 并行压缩打包）。
-**产出**：单目录模式归档到 `<目录>_collected/` → `<目录>_collected_results.tar.gz`，**原始 `dos/`（含 `DOSCAR` 等）完整保留**。
+**产出**：批量模式归集到 `<容器>/dos/` → 打包为 `<容器>/dos_all_results.tar.gz` 并清理归集目录（各子目录内的 `dos/` 与原始产物完好保留）；单目录模式归档到 `<目录>_collected/` → `<目录>_collected_results.tar.gz`，**原始 `dos/`（含 `DOSCAR` 等）完整保留**。
 
 ### `dos_90 [目录名]` · 别名 `dos90` / `wannier_dos`
 **执行**：计算目录执行，**交互式**（配置能窗与轨道投影）。
@@ -275,8 +289,9 @@ python ~/vasp/vaspflow/vaspflow.py <指令> [参数] [--no-submit]
 **产出**：纯自旋密度文件 `CHGCARspin`。
 
 ### `chgspin batch`
-**执行**：与 `bader batch` 相同的三种位置。
-**作用**：批量自旋密度提取。逐子目录校验 `CHGCAR`（缺失即跳过并报"缺少 CHGCAR 文件"）→ 在后台守护内本地顺序解析。
+**执行**：与 `bader batch` 相同的三种位置与 `--force` 参数。
+**作用**：批量自旋密度提取。逐子目录校验 `CHGCAR`（缺失即跳过并报"缺少 CHGCAR 文件"）；容器里跟本轮计算无关的目录会单独列为 `• 非计算目录(已忽略)`，不计入 Skipped → 在后台守护内本地顺序解析。
+**幂等（不重复计算）**：某子目录若已存在 `CHGCARspin`，则跳过解析、只做归集；`--force` 可强制全部重算。
 **归集**：`CHGCARspin` **复制**到 `<容器>/chgspin/<子目录名>/`。
 **收尾**：打包 `<容器>/chgspin_results.tar.gz` → 删除临时归集目录（**不生成汇总大表、不提交任何作业**）。
 
