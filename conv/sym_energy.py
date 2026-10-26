@@ -29,6 +29,7 @@ import contextlib
 import io
 import re
 import shutil
+import subprocess
 from pathlib import Path
 
 from core import parse_poscar
@@ -191,9 +192,9 @@ def collect_contcars(subdirs, dest: Path):
     """把各子目录的 CONTCAR **复制**到 dest/<子目录名>_CONTCAR（原始文件不动）。
 
     内容完全相同时不重写（保持幂等，重复执行也不会改动文件时间戳）。
-    返回 (copied, updated, missing)。
+    返回 (新增, 更新, 未变, 缺失) 四个名字列表。
     """
-    copied, updated, missing = [], [], []
+    copied, updated, unchanged, missing = [], [], [], []
     for d in subdirs:
         src = d / "CONTCAR"
         if not _has_content(src):
@@ -204,14 +205,14 @@ def collect_contcars(subdirs, dest: Path):
         try:
             if dst.exists() and dst.stat().st_size == src.stat().st_size \
                     and dst.read_bytes() == src.read_bytes():
-                copied.append(d.name)
+                unchanged.append(d.name)
                 continue
             new = not dst.exists()
             shutil.copy2(src, dst)
             (copied if new else updated).append(d.name)
         except Exception:
             missing.append(d.name)
-    return copied, updated, missing
+    return copied, updated, unchanged, missing
 
 
 def _tb_header(widths, names):
@@ -220,6 +221,33 @@ def _tb_header(widths, names):
 
 def _tb_rule(widths):
     return "-+-".join("-" * w for w in widths)
+
+
+def archive_and_cleanup(base: Path, dest: Path):
+    """把收集目录打成 `<base>/<目录名>_results.tar.gz`，成功后删除该目录。
+
+    与 `esc/batch.py` 的归档语义保持一致：
+    * 有 `pigz` 就用并行压缩；
+    * **tar 失败/异常则保留目录**并如实说明，绝不谎报"已删除"；
+    * rmtree 后若目录仍在（只读文件等），也如实提示。
+    返回 (tar_path, 是否删除成功, 说明文字)。
+    """
+    tar_name = f"{dest.name}_results.tar.gz"
+    tar_path = base / tar_name
+    has_pigz = shutil.which("pigz") is not None
+    cmd = (["tar", "-I", "pigz", "-cf", tar_name, dest.name] if has_pigz
+           else ["tar", "-czf", tar_name, dest.name])
+    try:
+        res = subprocess.run(cmd, cwd=base, capture_output=True, text=True)
+    except Exception as e:                                   # noqa: BLE001
+        return tar_path, False, f"归档异常 ({e!r})，保留 {dest.name}/"
+    if res.returncode != 0:
+        err = (res.stderr or '').strip().splitlines()
+        return tar_path, False, (f"打包失败: {err[-1] if err else '未知错误'}，保留 {dest.name}/")
+    shutil.rmtree(dest, ignore_errors=True)
+    if dest.exists():
+        return tar_path, True, f"打包成功，但 {dest.name}/ 未能完全删除（可能含只读文件），请手动清理"
+    return tar_path, True, f"打包成功，已删除临时目录 {dest.name}/"
 
 
 def write_reports(base: Path, ranked, skipped, contcar_info):
@@ -358,16 +386,17 @@ def run_sym_energy_workflow(args=None):
 
     # ---------- CONTCAR 收集 ----------
     dest = base / CONTCAR_DIR
-    copied, updated, missing = collect_contcars(subdirs, dest)
+    copied, updated, unchanged, missing = collect_contcars(subdirs, dest)
+    total = len(copied) + len(updated) + len(unchanged)
     print("\n" + "=" * 96)
     print(f" [*] CONTCAR 收集 -> {dest.resolve()}")
-    print(f"     新增 {len(copied)} 个 / 更新 {len(updated)} 个"
-          + (f" / 缺 CONTCAR {len(missing)} 个" if missing else ""))
+    print(f"     新增 {len(copied)} / 更新 {len(updated)} / 未变 {len(unchanged)}"
+          f" / 缺 {len(missing)}    共 {total} 个")
     if missing:
         print(f"     • 缺 CONTCAR: {', '.join(missing[:8])}"
               + (" 等" if len(missing) > 8 else "") + "（未算完或尚未写出）")
 
-    txt, dat = write_reports(base, ranked, skipped, (dest, len(copied) + len(updated)))
+    txt, dat = write_reports(base, ranked, skipped, (dest, total))
     print(f" [√] 报告已导出: {txt}")
     print(f" [√] 机读数据:   {dat}   （列: name composition toten_eV esigma0_eV n_steps status）")
     print("=" * 96 + "\n")
