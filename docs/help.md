@@ -45,7 +45,7 @@
 * `neb_energy [n]`      : 在 NEB 根目录执行；`n` 为滑动采样步长，默认 15（别名 `energy`）
 * `neb_force [f_tol]`   : 在 NEB 根目录执行；可选给出力收敛阈值（别名 `force`）
 * `neb_traj`            : 在 NEB 根目录执行，无参数（别名 `traj`）
-* `sym_energy [目录名]` : 在 `sym/` 这类母容器执行，汇总各掺杂/缺陷子目录自由能、指出能量最低构型，并把各 CONTCAR 收集到 `CONTCARs/`（别名 `symen` / `defect_energy`）
+* `sym_energy [目录名]` : 在 `sym/` 这类母容器执行，汇总各掺杂/缺陷子目录自由能、指出能量最低构型；CONTCAR 与报告一起打包成 `CONTCARs_results.tar.gz`（别名 `symen` / `defect_energy`）
 ---
 ## 🔬 ESC 模块
 * `bader [目录名]`      : 在带 `CHGCAR` 的算完目录执行；默认子目录 `bader/`

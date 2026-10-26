@@ -250,10 +250,13 @@ def archive_and_cleanup(base: Path, dest: Path):
     return tar_path, True, f"打包成功，已删除临时目录 {dest.name}/"
 
 
-def write_reports(base: Path, ranked, skipped, contcar_info):
-    """写人类可读的 .txt 与机器可读的 .dat"""
-    txt = base / REPORT_TXT
-    dat = base / REPORT_DAT
+def write_reports(scan_dir: Path, out_dir: Path, ranked, skipped, contcar_info):
+    """把报告写进 out_dir（收集目录，随后与 CONTCAR 副本一起打包）
+
+    写人类可读的 .txt 与机器可读的 .dat；返回 (txt, dat)。
+    """
+    txt = out_dir / REPORT_TXT
+    dat = out_dir / REPORT_DAT
     widths = [6, 28, 26, 18, 8, 16]
     header = _tb_header(widths, ["Rank", "子目录", "组分", "TOTEN (eV)", "离子步", "状态"])
     rule = _tb_rule(widths)
@@ -262,10 +265,12 @@ def write_reports(base: Path, ranked, skipped, contcar_info):
     lines.append("=" * 118)
     lines.append("        sym/ 掺杂·缺陷构型相对能量对比报告（FREE ENERGIE / TOTEN）")
     lines.append("=" * 118)
-    lines.append(f" 扫描目录     : {base.resolve()}")
+    lines.append(f" 扫描目录     : {scan_dir.resolve()}")
     lines.append(f" 参与排名结构 : {len(ranked)} 个    未参与 : {len(skipped)} 个")
     contcar_out, contcar_n = contcar_info
-    lines.append(f" CONTCAR 收集 : {contcar_out.resolve()}  （{contcar_n} 个）")
+    lines.append(f" CONTCAR 收集 : {contcar_out.name}/  （{contcar_n} 个）")
+    lines.append(f" 打包归档     : 本报告与 CONTCAR 副本一起收进 "
+                 f"{contcar_out.name}_results.tar.gz（{contcar_out.name}/ 打包后即删除）")
     lines.append("-" * 118)
     lines.append(" ⚠ 比较口径: 总能量不含化学势基准；不同组分 / 不同 ENCUT 的能量严格来说不可直接相减，")
     lines.append("    组分与 ENCUT 仅作提示列。只有正常收尾的结果才参与排名。")
@@ -389,14 +394,25 @@ def run_sym_energy_workflow(args=None):
     copied, updated, unchanged, missing = collect_contcars(subdirs, dest)
     total = len(copied) + len(updated) + len(unchanged)
     print("\n" + "=" * 96)
-    print(f" [*] CONTCAR 收集 -> {dest.resolve()}")
+    print(f" [*] CONTCAR 收集 -> {dest.name}/")
     print(f"     新增 {len(copied)} / 更新 {len(updated)} / 未变 {len(unchanged)}"
           f" / 缺 {len(missing)}    共 {total} 个")
     if missing:
         print(f"     • 缺 CONTCAR: {', '.join(missing[:8])}"
               + (" 等" if len(missing) > 8 else "") + "（未算完或尚未写出）")
 
-    txt, dat = write_reports(base, ranked, skipped, (dest, total))
-    print(f" [√] 报告已导出: {txt}")
-    print(f" [√] 机读数据:   {dat}   （列: name composition toten_eV esigma0_eV n_steps status）")
+    # 报告也写进收集目录：打包后与 CONTCAR 副本放在一起，目录本身随即删除
+    dest.mkdir(parents=True, exist_ok=True)
+    txt, dat = write_reports(base, dest, ranked, skipped, (dest, total))
+
+    tar_path, removed, note = archive_and_cleanup(base, dest)
+    size_mb = tar_path.stat().st_size / 1024 / 1024 if tar_path.exists() else 0.0
+    print(f" [√] 归档: {tar_path.name}  ({size_mb:.2f} MB)")
+    print(f"     {note}")
+    if removed:
+        print(f"     包内含: {dest.name}/{'<子目录名>_CONTCAR'} ×{total}"
+              f" + {REPORT_TXT} + {REPORT_DAT}")
+        print(f"     查看报告: tar -xzOf {tar_path.name} {dest.name}/{REPORT_TXT} | less")
+    else:
+        print(f"     报告仍在: {base.name}/{dest.name}/{REPORT_TXT}")
     print("=" * 96 + "\n")

@@ -238,12 +238,12 @@ python ~/vasp/vaspflow/vaspflow.py <指令> [参数] [--no-submit]
 **执行**：在 `sym/` 这类**母容器目录**执行（每个一级子目录 = 一种掺杂/缺陷构型），无参数；也可给出目录名。**纯分析，不提交作业、不改任何输入文件**。
 **作用**：逐个读取子目录 `OUTCAR` **最后一段** `FREE ENERGIE OF THE ION-ELECTRON SYSTEM (eV)`，取 `free energy TOTEN` 与 `energy(sigma->0)`，汇总成**一张总表**（与子目录名一一对应，**不分组**），并指出**能量最低**的构型。缺 `OUTCAR` 时回退 `vasp.log` / `vasp_*.out`。
 **表格**：`Rank | 子目录 | 组分 | TOTEN (eV) | 离子步 | 状态`（按 TOTEN 升序；不设 ΔE 列，需要时用首行减该行即可）。
-**收集 CONTCAR**：把各子目录的 `CONTCAR` **复制**到 `<目录>/CONTCARs/<子目录名>_CONTCAR`（与各子目录同级，供 VESTA 逐个打开对比；原始文件不动；内容未变则不重写）。
+**收集 CONTCAR 并归档**：把各子目录的 `CONTCAR` **复制**到 `<目录>/CONTCARs/<子目录名>_CONTCAR`（与各子目录同级，供 VESTA 逐个打开对比；原始文件不动；内容未变则不重写）。两份报告也写进 `CONTCARs/`，随后整目录打成 `<目录>/CONTCARs_results.tar.gz`（有 `pigz` 则并行压缩）并**删除 `CONTCARs/`**；**打包失败则保留目录并如实提示**，不谎报已删除。查看报告：`tar -xzOf CONTCARs_results.tar.gz CONTCARs/SYM_ENERGY_REPORT.txt | less`。
 **比较口径（重要）**：
   - 只有正常收尾（OUTCAR 含 `General timing and accounting`）的结果参与排名；被杀的作业最后一次 SCF 能量是半成品，会单独列出，**不会**被误当成"能量很低"而当选。
   - 状态列区分 `完成` / `未正常收尾` / `达步数上限未收敛`（离子步数由 `free energy TOTEN` 出现次数统计，静态单点计算本来就没有 `reached required accuracy`）。
   - 组分与 `ENCUT` 只作**提示列**：总能量不含化学势基准，不同组分或不同截断能的能量严格来说不可直接相减；检出多种组分或不同 `ENCUT` 时会告警。
-**产出**：`<目录>/SYM_ENERGY_REPORT.txt`（人读总表 + 能量最低构型 + 口径说明）、`<目录>/SYM_ENERGY_REPORT.dat`（机读，列：`name composition toten_eV esigma0_eV n_steps status`）、`<目录>/CONTCARs/`。
+**产出**：`<目录>/CONTCARs_results.tar.gz` —— 内含 `CONTCARs/<子目录名>_CONTCAR`（各构型结构）＋ `CONTCARs/SYM_ENERGY_REPORT.txt`（人读总表 + 能量最低构型 + 口径说明）＋ `CONTCARs/SYM_ENERGY_REPORT.dat`（机读，列：`name composition toten_eV esigma0_eV n_steps status`）。解包后目录即 `CONTCARs/`；扫描时该目录不会被当成构型。
 
 ---
 
