@@ -121,6 +121,9 @@ def main():
     elif cmd in ['neb_force', 'force']:
         conv.run_neb_force_workflow(args)
 
+    elif cmd in ['sym_energy', 'symen', 'defect_energy']:
+        conv.run_sym_energy_workflow(args)
+
     elif cmd == 'bader':
         esc.run_bader_workflow(args)
 

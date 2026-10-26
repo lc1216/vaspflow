@@ -7,7 +7,7 @@ import subprocess
 import numpy as np
 from pathlib import Path
 from core import parse_poscar, setup_magmom_and_u, get_fft_grid_from_outcar, get_kspacing_from_kpoints, smart_modify_incar
-from .pdos_common import read_poscar_geometry
+from .pdos_common import read_poscar_geometry, check_hubbard_species_consistency
 from ui import TaskSubmitter
 from .batch import is_batch_args
 
@@ -300,9 +300,8 @@ def run_post_workflow(task, args):
         "ALGO": inherited_algo,
         "ICHARG": "11",
         "LELF": ".TRUE.",
-        # VASP 明确要求设置 LELF 时必须同时给出 NPAR=1，
-        # 否则多 rank 运行时无法产出 ELFCAR（本流程的唯一目的）。
-        "NPAR": "1"
+        # 不再写 NPAR=1。实测（同一结构、同一其余设置）写着 NPAR=1 的那次作业
+        # 起不来，注释掉后正常产出 ELFCAR；母版里若残留 NPAR，用 to_disable 打掉。
     }
 
     if grid:
@@ -312,8 +311,23 @@ def run_post_workflow(task, args):
     if not incar_target.exists():
         print("  [-] 提示: 未找到 INCAR，已创建空白 INCAR 供后续写入显式参数。")
         incar_target.touch()
-    smart_modify_incar(incar_target, targets, ["NSW", "ISIF", "IBRION", "EDIFFG"])
+    smart_modify_incar(incar_target, targets,
+                       ["NSW", "ISIF", "IBRION", "EDIFFG", "NPAR"])
     print(f"[√] {task.upper()} 静态计算环境配置就绪（已同步继承母版 ALGO = {inherited_algo}）。")
+
+    # 提交前拦掉"INCAR 的 DFT+U 数组与结构元素数不一致"这一类硬错误：
+    # 这类错误要等集群上跑起来才暴露，报错信息还离根因很远（LDAU 读入失败甚至
+    # 运行期正交化失败），非常浪费机时。
+    errors, warnings = check_hubbard_species_consistency(tp / "POSCAR", incar_target)
+    for w in warnings:
+        print(f"  [!] {w}")
+    if errors:
+        print("  [-] 错误: INCAR 的 DFT+U 数组与结构不一致，已中止提交（否则 VASP 读输入即失败）：")
+        for msg in errors:
+            print(f"        • {msg}")
+        print("        修法: 让 LDAUL/LDAUU/LDAUJ 的项数等于元素数，顺序与 POTCAR 一致；"
+              "不加 U 的元素写 -1。")
+        return None
 
     # 统一使用 TaskSubmitter 派发任务（返回 Job ID 供批量部署阶段收集）
     return TaskSubmitter.submit_job(tp, "vasp_slurm.sh", desc=f"ESC {task.upper()}")

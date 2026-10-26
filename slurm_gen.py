@@ -7,12 +7,42 @@ import subprocess
 from pathlib import Path
 
 
+def _slurm_safe_mem_gb(real_mem_mb):
+    """把 scontrol 的 ``RealMemory``(MB) 换算成**一定不会超**的 ``--mem``(GiB)。
+
+    Slurm 的 ``--mem`` 按 GiB 解释（1G = 1024M），而 ``RealMemory`` 以 MB 计。
+    这里必须**向下取整并留余量**：旧实现用 ``round(mb/1024)``，一向上取整就多要
+    1 GiB，sbatch 立刻报
+    ``Memory specification can not be satisfied / Requested node configuration is not available``。
+    留 5% 余量还能容纳 Slurm 自身的记账开销与节点上已有分配。
+    """
+    try:
+        real_mem_mb = int(real_mem_mb)
+    except (TypeError, ValueError):
+        return None
+    if real_mem_mb <= 0:
+        return None
+    return max(1, int(real_mem_mb * 0.95) // 1024)
+
+
+def _sbatch_mem_line(mem):
+    """生成 ``#SBATCH --mem`` 那一行；``mem`` 为空时**不设内存限制**。
+
+    探测不到节点的 Slurm ``RealMemory`` 时，宁可让 Slurm 分配整节点内存，
+    也不要写死一个（如 350G）可能超过节点的数——那正是提交被拒的另一个来源。
+    """
+    if not mem:
+        return "#SBATCH --mem 未设置：未探测到节点 RealMemory，交由 Slurm 分配整节点内存"
+    return f"#SBATCH --mem={mem}              # 内存限制（节点 RealMemory 的 95% 向下取整）"
+
+
 def _parse_scontrol_node(node_name):
     """通过 scontrol show node 精确读取 Slurm 登记的节点硬件与分配状态"""
     info = {
         'total_cpus': 0,
         'alloc_cpus': 0,
         'real_mem': 'N/A',
+        'real_mem_mb': 0,
         'total_gpus': 0,
         'alloc_gpus': 0,
         'gpu_type': 'None',
@@ -33,7 +63,9 @@ def _parse_scontrol_node(node_name):
             m_mem = re.search(r'RealMemory=(\d+)', text)
             if m_mem:
                 mem_mb = int(m_mem.group(1))
-                info['real_mem'] = f"{round(mem_mb / 1024)}G"
+                info['real_mem_mb'] = mem_mb
+                # 展示用：向下取整，避免把节点内存显示得比实际大
+                info['real_mem'] = f"{mem_mb // 1024}G"
 
             m_part = re.search(r'Partitions=([^\s]+)', text)
             if m_part: info['partition'] = m_part.group(1).split(',')[0].replace('*', '')
@@ -177,6 +209,9 @@ def get_cluster_hardware_summary():
         gpu_name = slurm_info['gpu_type'] if slurm_info['gpu_type'] != 'None' else native_hw['gpu_model']
         
         mem_str = slurm_info['real_mem'] if slurm_info['real_mem'] != 'N/A' else native_hw['mem_total']
+        # 给 Slurm 的 --mem 用"保证能放下"的值；探测不到就留 None（不设限制）
+        mem_request_gb = _slurm_safe_mem_gb(slurm_info.get('real_mem_mb', 0))
+        mem_request = f"{mem_request_gb}G" if mem_request_gb else None
 
         nodes[n] = {
             'partition': slurm_info['partition'],
@@ -190,20 +225,22 @@ def get_cluster_hardware_summary():
             'alloc_gpus': alloc_gpu,
             'idle_gpus': idle_gpu,
             'gpu_model': gpu_name,
-            'mem': mem_str
+            'mem': mem_str,
+            'mem_request': mem_request
         }
 
     return nodes
 
 
 def _render_cpu_template(partition, account, node_name, cpus, mem, walltime, job_name):
+    mem_line = _sbatch_mem_line(mem)
     return f"""#!/bin/bash
 #SBATCH -p {partition}                # 分区（队列）
 #SBATCH -A {account}               # 账户/项目名
 #SBATCH -N 1                    # 节点数
 #SBATCH -w {node_name}                 # 指定运行节点
 #SBATCH --ntasks-per-node={cpus}   # 物理核心数并行（超线程最佳优化）
-#SBATCH --mem={mem}              # 内存限制
+{mem_line}
 #SBATCH -t {walltime}             # 最大运行时间
 #SBATCH -J {job_name}     # 作业名称
 #SBATCH -o vasp_%j.out          # 标准输出
@@ -261,13 +298,14 @@ echo "VASP Job finished at: $(date)"
 
 
 def _render_sol_template(partition, account, node_name, cpus, mem, walltime, job_name):
+    mem_line = _sbatch_mem_line(mem)
     return f"""#!/bin/bash
 #SBATCH -p {partition}                # 分区（队列）
 #SBATCH -A {account}               # 账户/项目名
 #SBATCH -N 1                    # 节点数
 #SBATCH -w {node_name}                 # 指定运行节点
 #SBATCH --ntasks-per-node={cpus}   # 物理核心数并行
-#SBATCH --mem={mem}              # 内存限制
+{mem_line}
 #SBATCH -t {walltime}             # 最大运行时间
 #SBATCH -J {job_name}         # 作业名称
 #SBATCH -o vasp_%j.out          # 标准输出
@@ -332,6 +370,7 @@ echo "VASP+VASPsol Job finished at: $(date)"
 
 
 def _render_gpu_template(partition, account, node_name, gpus, cpus_per_gpu, mem, walltime, job_name):
+    mem_line = _sbatch_mem_line(mem)
     return f"""#!/bin/bash
 #SBATCH -p {partition}                # 分区
 #SBATCH -A {account}               # 账户名
@@ -340,7 +379,7 @@ def _render_gpu_template(partition, account, node_name, gpus, cpus_per_gpu, mem,
 #SBATCH --ntasks-per-node={gpus}     # 1 块显卡绑定 1 个 MPI 进程
 #SBATCH --cpus-per-task={cpus_per_gpu}      # 每卡配备 CPU 核心，通过 OpenMP 并行喂饱 GPU
 #SBATCH --gres=gpu:{gpus}            # 请求 GPU 卡数
-#SBATCH --mem={mem}              # 内存限制
+{mem_line}
 #SBATCH -t {walltime}             # 最大运行时间
 #SBATCH -J {job_name}        # 作业名称
 #SBATCH -o vasp_%j.out          # 标准输出
@@ -402,13 +441,14 @@ echo "VASP GPU Job finished at: $(date)"
 
 
 def _render_vtst_template(partition, account, node_name, cpus, mem, walltime, job_name):
+    mem_line = _sbatch_mem_line(mem)
     return f"""#!/bin/bash
 #SBATCH -p {partition}                # 分区（队列）
 #SBATCH -A {account}               # 账户/项目名
 #SBATCH -N 1                    # 节点数
 #SBATCH -w {node_name}                 # 指定运行节点
 #SBATCH --ntasks-per-node={cpus}   # 核数必须能被 IMAGES 整除
-#SBATCH --mem={mem}              # 内存限制
+{mem_line}
 #SBATCH -t {walltime}             # 最大运行时间
 #SBATCH -J {job_name}             # 作业名称
 #SBATCH -o neb_%j.out           # 标准输出
@@ -481,13 +521,14 @@ echo "VASP+VTST Job finished at: $(date)"
 
 
 def _render_w90_template(partition, account, node_name, cpus, mem, walltime, job_name):
+    mem_line = _sbatch_mem_line(mem)
     return f"""#!/bin/bash
 #SBATCH -p {partition}                # 分区（队列）
 #SBATCH -A {account}               # 账户/项目名
 #SBATCH -N 1                    # 节点数
 #SBATCH -w {node_name}                 # 指定运行节点
 #SBATCH --ntasks-per-node={cpus}   # 每节点进程数
-#SBATCH --mem={mem}              # 内存限制
+{mem_line}
 #SBATCH -t {walltime}             # 最大运行时间
 #SBATCH -J {job_name}             # 作业名称
 #SBATCH -o vasp_%j.out          # 标准输出
@@ -627,7 +668,7 @@ def generate_slurm_script(script_type="cpu"):
             node_name=selected_node,
             gpus=req_gpus,
             cpus_per_gpu=req_cpus_per_gpu,
-            mem=sel_info['mem'] if sel_info['mem'] != 'N/A' else '350G',
+            mem=sel_info.get('mem_request'),
             walltime="72:00:00",
             job_name="vasp_gpu_calc"
         )
@@ -643,7 +684,7 @@ def generate_slurm_script(script_type="cpu"):
                 account=selected_node,
                 node_name=selected_node,
                 cpus=req_cpus,
-                mem=sel_info['mem'] if sel_info['mem'] != 'N/A' else '350G',
+                mem=sel_info.get('mem_request'),
                 walltime="72:00:00",
                 job_name="vaspsol_calc"
             )
@@ -653,7 +694,7 @@ def generate_slurm_script(script_type="cpu"):
                 account=selected_node,
                 node_name=selected_node,
                 cpus=req_cpus,
-                mem=sel_info['mem'] if sel_info['mem'] != 'N/A' else '350G',
+                mem=sel_info.get('mem_request'),
                 walltime="72:00:00",
                 job_name="vasp_neb"
             )
@@ -663,7 +704,7 @@ def generate_slurm_script(script_type="cpu"):
                 account=selected_node,
                 node_name=selected_node,
                 cpus=req_cpus,
-                mem=sel_info['mem'] if sel_info['mem'] != 'N/A' else '350G',
+                mem=sel_info.get('mem_request'),
                 walltime="72:00:00",
                 job_name="vasp_w90"
             )
@@ -673,7 +714,7 @@ def generate_slurm_script(script_type="cpu"):
                 account=selected_node,
                 node_name=selected_node,
                 cpus=req_cpus,
-                mem=sel_info['mem'] if sel_info['mem'] != 'N/A' else '350G',
+                mem=sel_info.get('mem_request'),
                 walltime="72:00:00",
                 job_name="vasp_calculation"
             )

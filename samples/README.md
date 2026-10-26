@@ -13,9 +13,17 @@ python samples/make_samples.py          # 生成到 samples/cases/（约 1.8 MB�
 python samples/run_samples.py           # 跑全部命令并逐项比对期望值
 python samples/run_samples.py dbc pbc   # 只跑指定命令
 python samples/make_samples.py --list   # 只打印各 case 的期望值，不落盘
+python samples/run_dos_batch_samples.py # dos batch 的幂等 / PDOS 融合 / 归集回归（不需要 numpy）
+python samples/run_sym_cluster_samples.py # sym 的不等价原子团筛选与共掺杂枚举（纯 Python，不需要 numpy/spglib/ase）
 ```
 
 依赖只有 numpy（vaspflow 本身就需要）。**不需要** vaspkit、LOBSTER、sbatch、tar。
+
+`run_dos_batch_samples.py` 单独一个入口：它只碰 `esc/dos.py` 这条链路（不依赖 numpy），
+自己造 `母容器 + 子计算 + dos/` 的临时样例，覆盖三件事——UP/DW 融合成单个
+`PDOS_TOTAL_MERGED.dat`、已算完且有 PDOS 的子目录**不再提交作业**、元素级
+`PDOS_<元素>_UP/DW.dat` 归集到 `<容器>/dos_all_results/<子目录>/`。临时样例写在
+`samples/cases/_dos_batch_case/`（同样被 `.gitignore` 覆盖）。
 
 `samples/cases/` 是生成物，已在 `.gitignore` 里；随时 `--clean` 重建。
 

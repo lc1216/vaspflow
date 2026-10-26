@@ -3,8 +3,130 @@ import os
 import sys
 import re
 import time
+import shutil
 import subprocess
 from pathlib import Path
+
+
+# =========================================================================
+# 提交前内存护栏
+#
+# 背景（真实踩坑）：Slurm 的 --mem 按 GiB 解释，而 scontrol 的 RealMemory 以 MB 计。
+# 生成脚本时若四舍五入向上取整、或探测失败退回一个写死的大值（如 350G），
+# sbatch 就会直接拒绝：
+#     sbatch: error: Memory specification can not be satisfied
+#     sbatch: error: Batch job submission failed: Requested node configuration is not available
+# 这里的护栏对**已经存在的旧脚本**同样生效：
+#   1) 预检：脚本里的 --mem 明显超过节点 RealMemory 时，用命令行覆盖成安全值；
+#   2) 兜底：真被 Slurm 拒绝时，自动改用 --mem=0（整节点内存）重试一次。
+# =========================================================================
+_MEM_DIRECTIVE = re.compile(r'^\s*#\s*SBATCH\s+--mem(?:=|\s+)(\d+(?:\.\d+)?)\s*([KMGTP]?)',
+                            re.IGNORECASE | re.MULTILINE)
+_NODE_DIRECTIVE = re.compile(r'^\s*#\s*SBATCH\s+(?:-w|--nodelist)(?:=|\s+)(\S+)',
+                             re.IGNORECASE | re.MULTILINE)
+_MEM_ERROR_HINTS = ("memory specification can not be satisfied",
+                    "requested node configuration is not available")
+
+
+def _mem_token_to_gb(value, unit):
+    """把 --mem 的「数值 + 单位」换算成 GiB（Slurm 的 --mem 无单位时按 MB 计）"""
+    scale = {'K': 1 / 1024 ** 2, 'M': 1 / 1024, 'G': 1.0, 'T': 1024.0, 'P': 1024 ** 2}
+    return float(value) * scale.get((unit or '').upper(), 1 / 1024)
+
+
+def node_real_mem_gb(node_name):
+    """查 scontrol 里该节点的 RealMemory（GiB）；查不到返回 None"""
+    try:
+        res = subprocess.run(["scontrol", "show", "node", node_name],
+                             capture_output=True, text=True)
+        if res.returncode != 0:
+            return None
+        m = re.search(r'RealMemory=(\d+)', res.stdout or '')
+        return int(m.group(1)) / 1024 if m else None
+    except Exception:
+        return None
+
+
+def mem_override_for_script(script_path):
+    """脚本里的 --mem 明显超过节点 RealMemory 时，返回 (sbatch 覆盖参数, 说明)。
+
+    留 5% 余量：Slurm 自己也要记账，且节点上可能已有其它作业占着内存。
+    无需覆盖时返回 ``([], None)``。
+    """
+    try:
+        text = Path(script_path).read_text(encoding='utf-8', errors='ignore')
+    except OSError:
+        return [], None
+    m_mem = _MEM_DIRECTIVE.search(text)
+    m_node = _NODE_DIRECTIVE.search(text)
+    if not m_mem or not m_node:
+        return [], None
+
+    requested = _mem_token_to_gb(m_mem.group(1), m_mem.group(2))
+    node = m_node.group(1).split(',')[0]
+    real = node_real_mem_gb(node)
+    if real is None or requested <= real * 0.95:
+        return [], None
+
+    safe = max(1, int(real * 0.95))
+    return ([f"--mem={safe}G"],
+            f"--mem={requested:.0f}G 超过节点 {node} 的 RealMemory ({real:.0f}G)，"
+            f"已自动改用 --mem={safe}G 提交（只覆盖本次提交，不改你的脚本）")
+
+
+def _looks_like_mem_error(text):
+    low = (text or "").lower()
+    return any(h in low for h in _MEM_ERROR_HINTS)
+
+
+def _run_sbatch(cmd_base, work_dir, script_name, script_path, verbose=True, sbatch_bin="sbatch"):
+    """执行 sbatch；命中内存类报错时自动用 --mem=0（整节点）重试一次。
+
+    一律使用 ``sbatch`` 的绝对路径与绝对工作目录：脚本名是相对于 cwd 解析的，
+    一旦 cwd 与调用点不一致，就会得到容易被误读的
+    ``[Errno 2] No such file or directory: 'vasp_slurm.sh'``。
+
+    返回 ``(returncode, stdout, stderr)``。
+    """
+    try:
+        work_dir = Path(work_dir).resolve()
+    except OSError:
+        work_dir = Path(work_dir)
+    extra, note = mem_override_for_script(work_dir / script_name)
+    if extra and verbose:
+        print(f"      [!] {note}")
+
+    res = subprocess.run([sbatch_bin] + cmd_base + extra + [script_name], cwd=str(work_dir),
+                         capture_output=True, text=True)
+    if res.returncode != 0 and _looks_like_mem_error(res.stderr):
+        retry = subprocess.run([sbatch_bin] + cmd_base + ["--mem=0", script_name],
+                               cwd=str(work_dir), capture_output=True, text=True)
+        if retry.returncode == 0:
+            if verbose:
+                print("      [!] 检测到内存申请被拒，已改用 --mem=0（整节点内存）重试并提交成功。")
+                print("          👉 建议把脚本里的 #SBATCH --mem 改成节点 RealMemory 的 ~95%，或直接删掉该行。")
+            return retry.returncode, retry.stdout, retry.stderr
+        # 重试也失败：把更完整的原因带回去
+        return retry.returncode, retry.stdout, (retry.stderr or "") + (res.stderr or "")
+    return res.returncode, res.stdout, res.stderr
+
+
+def _print_submit_context(work_dir, script_name, sbatch_bin):
+    """提交异常时打印自诊断信息，避免再出现"文件明明在却报找不到"的困惑"""
+    wd = Path(work_dir)
+    try:
+        resolved = wd.resolve()
+    except OSError:
+        resolved = wd
+    script = resolved / script_name
+    print(f"          工作目录: {resolved}")
+    print(f"          脚本路径: {script} (存在={script.exists()})")
+    print(f"          sbatch  : {sbatch_bin or '未在 PATH 中找到'}")
+    try:
+        names = sorted(p.name for p in resolved.iterdir())
+        print(f"          目录内容: {names[:20]}{' ...' if len(names) > 20 else ''}")
+    except OSError as e:
+        print(f"          目录内容: 无法列出 ({e})")
 
 
 def job_is_running(job_id, retries=3, retry_interval=5):
@@ -105,10 +227,19 @@ class TaskSubmitter:
                 print(f"      [~] [--no-submit] 环境已成功组装就绪，跳过作业提交: {work_dir.name}/{script_name}{desc_tag}")
             return None
 
+        # sbatch 必须在 PATH 里；找不到时给出明确原因，而不是抛一个古怪的 OSError
+        sbatch_bin = shutil.which("sbatch")
+        if sbatch_bin is None:
+            if verbose:
+                print("      [-] 调度不可用: PATH 中找不到 sbatch（当前是否在 Slurm 登录节点？）")
+                _print_submit_context(work_dir, script_name, None)
+            return None
+
         try:
-            res = subprocess.run(["sbatch", script_name], cwd=work_dir, capture_output=True, text=True)
-            if res.returncode == 0:
-                jid = cls.extract_job_id(res.stdout)
+            rc, stdout, stderr = _run_sbatch([], work_dir, script_name, script_path,
+                                             verbose=verbose, sbatch_bin=sbatch_bin)
+            if rc == 0:
+                jid = cls.extract_job_id(stdout)
                 cls._log_submission(jid, work_dir, script_name, desc)
                 if verbose:
                     desc_tag = f" ({desc})" if desc else ""
@@ -116,11 +247,12 @@ class TaskSubmitter:
                 return jid
             else:
                 if verbose:
-                    print(f"      [-] 调度失败 [{work_dir.name}]: {res.stderr.strip()}")
+                    print(f"      [-] 调度失败 [{work_dir.name}]: {(stderr or '').strip()}")
                 return None
         except Exception as e:
             if verbose:
-                print(f"      [-] 执行异常: {e}")
+                print(f"      [-] 执行异常: {e!r}")
+                _print_submit_context(work_dir, script_name, sbatch_bin)
             return None
 
     @classmethod
@@ -136,15 +268,22 @@ class TaskSubmitter:
             print(f"      [~] [--no-submit] 跳过级联依赖作业提交: {work_dir.name}/{script_name}")
             return None
 
+        sbatch_bin = shutil.which("sbatch")
+        if sbatch_bin is None:
+            print("      [-] 级联调度不可用: PATH 中找不到 sbatch")
+            _print_submit_context(work_dir, script_name, None)
+            return None
+
         try:
-            cmd = ["sbatch", f"--dependency=afterok:{parent_job_id}", script_name]
-            res = subprocess.run(cmd, cwd=work_dir, capture_output=True, text=True)
-            if res.returncode == 0:
-                jid = cls.extract_job_id(res.stdout)
+            rc, stdout, stderr = _run_sbatch([f"--dependency=afterok:{parent_job_id}"],
+                                             work_dir, script_name, script_path,
+                                             sbatch_bin=sbatch_bin)
+            if rc == 0:
+                jid = cls.extract_job_id(stdout)
                 cls._log_submission(jid, work_dir, script_name, f"Depends on Job {parent_job_id} | {desc}")
                 return jid
             else:
-                print(f"      [-] 级联提交失败 [{work_dir.name}]: {res.stderr.strip()}")
+                print(f"      [-] 级联提交失败 [{work_dir.name}]: {(stderr or '').strip()}")
                 return None
         except Exception as e:
             print(f"      [-] 级联执行异常: {e}")

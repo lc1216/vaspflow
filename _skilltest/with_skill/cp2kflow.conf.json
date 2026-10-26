@@ -1,0 +1,58 @@
+{
+  "_readme": "cp2kflow 唯一的集群配置来源。二进制路径 / module load / 分区名只在这里定义一处；换机器只改本文件，或把 CP2KFLOW_CONFIG 指向另一份 JSON。领域层与 ui 层都不得出现这些路径。",
+  "cluster": {
+    "root": "/opt/cp2k",
+    "root_env": "CP2K_ROOT",
+    "executables": {
+      "ssmp": "bin/cp2k.ssmp",
+      "psmp": "bin/cp2k.psmp",
+      "popt": "bin/cp2k.popt",
+      "gpu": "bin/cp2k.psmp"
+    },
+    "modules": [
+      "module load cp2k/2024.1"
+    ],
+    "omp_threads": {
+      "ssmp": 1,
+      "psmp": 1,
+      "popt": 1,
+      "gpu": 8
+    },
+    "launchers": {
+      "ssmp": "",
+      "psmp": "srun --mpi=pmi2",
+      "popt": "mpirun -np {cpus}",
+      "gpu": "srun --mpi=pmi2"
+    },
+    "data_dir": "/opt/cp2k/data",
+    "default_profile": "cpu",
+    "profiles": {
+      "cpu": {
+        "partition": "cpu",
+        "account": "",
+        "script_type": "ssmp",
+        "cpus": 32,
+        "mem": "64G",
+        "walltime": "24:00:00"
+      },
+      "mpi": {
+        "partition": "cpu",
+        "account": "",
+        "script_type": "psmp",
+        "cpus": 64,
+        "mem": "128G",
+        "walltime": "48:00:00"
+      },
+      "gpu": {
+        "partition": "gpu",
+        "account": "",
+        "script_type": "gpu",
+        "cpus": 16,
+        "mem": "128G",
+        "walltime": "48:00:00",
+        "gpus": 1,
+        "cpus_per_gpu": 8
+      }
+    }
+  }
+}

@@ -547,6 +547,64 @@ def read_efermi(outcar_path="OUTCAR"):
     return None
 
 
+def check_hubbard_species_consistency(poscar_path="POSCAR", incar_path="INCAR"):
+    """校验 INCAR 里的 DFT+U 数组是否与 POSCAR 的元素（物种）数一致。
+
+    `LDAUL / LDAUU / LDAUJ` 是**按物种顺序逐个对应**的（顺序与 POTCAR 一致）。
+    项数多于物种数时，VASP 会在**读输入阶段**报错退出；项数少于物种数时，多出来的
+    物种拿不到 U、或 U 被加到错误的元素上。两种情况都会让整个静态作业白跑，而且
+    报错信息离根因很远（"LDAUL/LDAUU ... not correct"，甚至运行期的正交化失败），
+    所以放在提交前拦掉。
+
+    返回 (errors, warnings)；errors 为空表示一致（或未启用 DFT+U）。
+    """
+    elements, _ = read_poscar_elements(poscar_path)
+    p = Path(incar_path)
+    if not elements or not has_content(p):
+        return [], []
+
+    arrays = {}
+    ldau_active = False
+    try:
+        with open(p, 'r', encoding='utf-8', errors='ignore') as f:
+            for line in f:
+                clean = line.split('#')[0].split('!')[0].split(';')[0].strip()
+                if '=' not in clean:
+                    continue
+                tag, val = clean.split('=', 1)
+                tag = tag.strip().upper()
+                if tag == 'LDAU':
+                    if any(v in val.strip().upper()
+                           for v in ('.TRUE.', 'TRUE', '.T.', 'T', '1')):
+                        ldau_active = True
+                elif tag == 'LDAUL':
+                    arrays['LDAUL'] = re.findall(r'[-+]?\b\d+\b', val)
+                elif tag in ('LDAUU', 'LDAUJ'):
+                    arrays[tag] = re.findall(
+                        r'[-+]?(?:\d*\.\d+|\d+)(?:[eE][-+]?\d+)?', val)
+    except Exception:
+        return [], []
+
+    if not ldau_active:
+        return [], []
+
+    n = len(elements)
+    errors, warnings = [], []
+    for tag in ('LDAUL', 'LDAUU', 'LDAUJ'):
+        vals = arrays.get(tag)
+        if vals is None:
+            continue
+        if len(vals) != n:
+            errors.append(f"{tag} 有 {len(vals)} 项，但 POSCAR 只有 {n} 个物种"
+                          f"（{' '.join(elements)}）—— LDAUL/LDAUU/LDAUJ 是按物种逐个对应的")
+
+    if not errors:
+        uu = [float(x) for x in arrays.get('LDAUU', []) if x]
+        if uu and max(uu) <= 0.0:
+            warnings.append("LDAU=.TRUE. 但 LDAUU 全为 0 —— 实际等于没加 U（检查模板残留）")
+    return errors, warnings
+
+
 def read_nelect(outcar_path="OUTCAR"):
     """从 OUTCAR 读 NELECT（价电子总数）；读不到返回 None"""
     p = Path(outcar_path)

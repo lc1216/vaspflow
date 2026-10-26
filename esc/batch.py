@@ -87,7 +87,7 @@ def _resolve_container(args=None):
 # 目录"来报 —— 否则用户看到的是一串莫名其妙的"跳过 dos: 缺少 CHGCAR 文件"。
 CALC_MARKERS = ("OUTCAR", "CONTCAR", "POSCAR", "INCAR", "CHGCAR", "WAVECAR")
 TOOL_OUTPUT_DIRS = {"bader", "bader_vtst", "elf", "chgspin", "dos", "dos_collected",
-                    "cohp", "wf"}
+                    "dos_all_results", "cohp", "wf"}
 
 
 def _looks_like_calc_dir(d: Path) -> bool:
