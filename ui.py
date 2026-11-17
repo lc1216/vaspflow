@@ -9,6 +9,35 @@ from pathlib import Path
 
 
 # =========================================================================
+# 提交前脚本后处理钩子（由入口层注入，保持 ui 与具体领域解耦）
+#
+# 背景：cell / defect_opt / dos / bader / neb / aimd 等流程是**复制母版的
+# vasp_slurm.sh**，母版可能来自另一台机器 —— 直接拷到新机器会指向不存在的
+# VASP 二进制、用错 MPI 启动方式（如 Intel MPI 的 srun --mpi=pmi2）。
+# 钩子让入口层把「当前机器配置」叠加到脚本上，而 ui.py 本身不认识 VASP。
+#
+# 未注入钩子时（默认）行为完全不变；钩子抛异常也绝不阻断提交。
+# =========================================================================
+_script_postprocessor = None
+
+
+def set_script_postprocessor(fn):
+    """注册提交前脚本修正钩子：fn(work_dir: Path, script_name: str) -> Any"""
+    global _script_postprocessor
+    _script_postprocessor = fn
+
+
+def _apply_script_postprocessor(work_dir, script_name):
+    """调用钩子；未注册或抛异常时静默跳过"""
+    if _script_postprocessor is None:
+        return
+    try:
+        _script_postprocessor(Path(work_dir), script_name)
+    except Exception:
+        pass
+
+
+# =========================================================================
 # 提交前内存护栏
 #
 # 背景（真实踩坑）：Slurm 的 --mem 按 GiB 解释，而 scontrol 的 RealMemory 以 MB 计。
@@ -220,6 +249,9 @@ class TaskSubmitter:
                 print(f"      [-] 调度错误: {work_dir.name}/ 目录下未找到执行脚本 '{script_name}'！")
             return None
 
+        # 提交前就地修正脚本（钩子由入口层注入；未注入 = 不改动任何东西）
+        _apply_script_postprocessor(work_dir, script_name)
+
         # 核心拦截：检测是否为 --no-submit 模式
         if not cls.SUBMIT_ENABLED:
             if verbose:
@@ -297,6 +329,8 @@ class TaskSubmitter:
             print("  ⚠️  [UI 统一调度中心 - DRY RUN]: 已激活 --no-submit，以下生成的子环境均不执行 sbatch:")
             print("-" * 90)
             for name, c_dir, tag in job_queue:
+                # 即使不提交，也把脚本按当前机器配置修正好（用户随后手工 sbatch 也正确）
+                _apply_script_postprocessor(Path(c_dir), script_name)
                 print(f"      [~] 目录装配就绪: 【{name:<22s}】 | 标签: {tag} (未提交)")
             print("-" * 90)
             return []

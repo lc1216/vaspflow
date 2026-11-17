@@ -94,6 +94,65 @@ python ~/vasp/vaspflow/vaspflow.py <指令> [参数] [--no-submit]
 **执行**：`python vaspflow.py script cpu|sol|gpu|vtst|w90`。
 **作用**：上面五个指令的显式写法，`<类型>` 即 `cpu` / `sol` / `gpu` / `vtst` / `w90`。
 
+### 机器配置（换服务器必读，代码不用改）
+
+上面五个脚本里所有**机器相关**的东西（VASP 二进制路径、`srun`/`mpirun` 启动方式、账户、是否钉节点、墙钟、环境注入）都集中在 `slurm_gen.py` 的 `DEFAULT_CONFIG`，并可用一个 `vaspflow.conf.json` 覆盖。
+
+**加载顺序（前者优先）**：
+1. 环境变量 `VASPFLOW_CONFIG` 指向的文件
+2. 当前工作目录的 `./vaspflow.conf.json`（按项目覆盖，例如临时切到 `vasp_gam`）
+3. `~/.config/vaspflow/vaspflow.conf.json`（按机器覆盖）
+4. 内置 `DEFAULT_CONFIG`（**旧集群原行为**）
+
+**默认 = 旧集群**：不提供任何配置文件时，生成的 `vasp_slurm.sh` 与历史版本**逐字节一致**，老机器不受影响。
+
+**字段**：
+
+| 键 | 默认 | 说明 |
+|---|---|---|
+| `vasp_exe.{cpu,sol,gpu,vtst,w90}` | `null` | 各类型的可执行文件路径；`null` 表示沿用模板里写死的旧路径。被注释掉的备用行（通常是 `vasp_gam`）会一起指到同目录 |
+| `vasp_bin_dir` | `null` | **只换目录、保留文件名**（`vasp_std`/`vasp_gam`/`vasp_ncl`）。用于继承来的脚本——不知道它属于哪种类型，但知道二进制在哪 |
+| `launcher` | `"srun"` | `srun` 或 `mpirun`。**OpenMPI 编译的 VASP 必须用 `mpirun`**（`srun --mpi=pmi2` 是 Intel MPI 的协议） |
+| `srun_mpi` | `"pmi2"` | `launcher=srun` 时 `--mpi=` 的取值；OpenMPI 环境用 `pmix` |
+| `account` | `null` | `-A` 的值；`null` 时看下一条 |
+| `account_from_node` | `true` | `true` = 旧行为（`-A <节点名>`）；`false` = 不写 `-A` |
+| `pin_node` | `true` | 是否用 `-w <节点>` 钉住具体节点 |
+| `walltime` | `"72:00:00"` | `-t` |
+| `prelude` | `[]` | 追加在 `ulimit -s unlimited` 之后的环境行。**写具体行 → 作业脚本自包含**；也可以只写 `"source $HOME/env-vasp.sh"`。支持按类型区分：`{"cpu": [...], "gpu": [...]}`（列表形式则对所有类型生效）。模板里已有的行（`ulimit`/`OMP_NUM_THREADS`/`MKL_NUM_THREADS`）会自动跳过，不会重复 |
+| `env_block` | `null` | **整体替换**脚本里"2. 环境配置"那一整段。同样支持列表或 `{"gpu": [...]}` 形式。模板里的 NVHPC/CUDA/OneAPI 版本路径是写死的，换机器必须整段换掉——典型症状是 `OPAL_PREFIX` 指向不存在的目录，OpenMPI 直接崩 |
+
+**示例**（新服务器，OpenMPI + gfortran 编译的 VASP，见 `conf/vaspflow.conf.new-server.json`）：
+
+```json
+{
+  "vasp_exe": {"cpu": "/home/zyn/dft_software/vasp.6.5.0/bin/vasp_std"},
+  "vasp_bin_dir": "/home/zyn/dft_software/vasp.6.5.0/bin",
+  "launcher": "mpirun",
+  "account": null,
+  "account_from_node": false,
+  "prelude": [
+    "export PATH=$HOME/dft_software/vasp.6.5.0/bin:/usr/local/bin:/usr/bin:/bin",
+    "export OPENBLAS_NUM_THREADS=1",
+    "unset OMPI_FC OMPI_CC OMPI_CXX",
+    "export LD_LIBRARY_PATH="
+  ]
+}
+```
+
+`prelude` 里的 `PATH` 把 `/usr/bin` 钉在 conda/CP2K 环境之前 —— 否则作业里的 `mpirun` 可能被 conda 的 MPICH 抢走，OpenMPI 编的 VASP 会直接报 MPI 版本冲突。
+
+启用方式：`cp ~/vasp/vaspflow-ui/conf/vaspflow.conf.new-server.json ~/.config/vaspflow/vaspflow.conf.json`。配置坏了不会崩——解析失败只会打印一行警告并回落到默认。
+
+**继承母版脚本的流程也会自动修正**
+
+`cell` / `geo_opt` / `defect_opt` / `dos` / `bader` / `bader_vtst` / `chgspin` / `neb` / `aimd` / `freq` / `wf` / `parchg` 等流程是**复制母版的 `vasp_slurm.sh`**（不重新生成）。母版若来自另一台机器，直接拷过来会指向不存在的二进制、用错 MPI 启动方式。
+
+这类脚本在 `TaskSubmitter.submit_job` 这**一个收口处**被就地修正（钩子由入口层 `vaspflow.py` 注入，`ui.py` 本身不认识 VASP）：
+
+- 只改机器相关的几行：`VASP_EXE` 的目录、`srun`/`mpirun`、`-A`、`-w`、`-t`、`prelude`；脚本正文（如 NEB 的 `IMAGES` 整除校验、用户手改的计划）**原样保留**；
+- `--no-submit` 演练模式下**同样生效**，所以你随后手工 `sbatch` 也是对的；
+- 默认配置下不改动任何字节；重复调用**幂等**（`prelude` 不会重复插入）；钩子抛异常**不会阻断**提交。
+
 ---
 
 ## ⚙️ OPT 模块 — 结构优化与拓扑缺陷工程

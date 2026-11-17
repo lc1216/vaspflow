@@ -13,10 +13,17 @@ try:
     import freq
     import slurm_gen
     from ui import TaskSubmitter   # 引入统一调度器
+    import ui as ui_module
 except ImportError as e:
     print(f"[-] VASPFLOW 核心初始化失败: 缺失必要的子模块变体 ({e})")
     print("    👉 请检查 ~/vasp/vaspflow/ 路径下的脚本是否完整。")
     sys.exit(1)
+
+
+# 让"复制母版得到的作业脚本"在提交前也按当前机器配置自动修正：
+# cell / defect_opt / dos / bader / neb / aimd 等流程都走 TaskSubmitter.submit_job，
+# 所以在这一个收口处接钩子即可，不必逐个改复制点。未配置机器时不动任何字节。
+ui_module.set_script_postprocessor(slurm_gen.patch_job_script)
 
 
 def main():

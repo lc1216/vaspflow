@@ -1,10 +1,227 @@
 # -*- coding: utf-8 -*-
+import json
 import os
+import posixpath
 import sys
 import re
 import shutil
 import subprocess
 from pathlib import Path
+
+
+# ============================================================================
+# 机器配置（二进制路径、分区、账户、启动方式等机器相关项的**唯一出口**）
+#
+# 默认值 = 旧集群的行为，因此在没有配置文件时，生成的脚本与历史版本**逐字节一致**。
+# 换机器时**不要改代码**，而是放一个 vaspflow.conf.json：
+#
+#   加载顺序（前者优先）：
+#     1. 环境变量 VASPFLOW_CONFIG 指向的文件
+#     2. 当前工作目录的 ./vaspflow.conf.json        （按项目覆盖）
+#     3. ~/.config/vaspflow/vaspflow.conf.json      （按机器覆盖）
+#     4. 下面的 DEFAULT_CONFIG                      （旧集群）
+#
+#   示例（新服务器 / OpenMPI + gfortran 编译的 VASP）：
+#     {
+#       "vasp_exe": {"cpu": "/home/zyn/dft_software/vasp.6.5.0/bin/vasp_std",
+#                    "vtst": "/home/zyn/dft_software/vasp.6.5.0/bin/vasp_std"},
+#       "launcher": "mpirun",
+#       "account": null,
+#       "account_from_node": false,
+#       "pin_node": true,
+#       "prelude": ["source $HOME/env-vasp.sh"]
+#     }
+# ============================================================================
+DEFAULT_CONFIG = {
+    # 各脚本类型的 VASP 可执行文件（None 表示沿用模板里写死的旧路径）
+    "vasp_exe": {
+        "cpu": None,
+        "sol": None,
+        "gpu": None,
+        "vtst": None,
+        "w90": None,
+    },
+    # 只覆盖"目录"、保留原文件名（vasp_std / vasp_gam / vasp_ncl）。
+    # 用于**继承自母版**的作业脚本：不知道它属于哪种类型，但能确定二进制在哪个目录。
+    "vasp_bin_dir": None,
+    # 启动方式：srun（Slurm 原生，配合 --mpi=）或 mpirun（OpenMPI/MPICH 直接启动）
+    "launcher": "srun",
+    # srun 的 --mpi 参数：Intel MPI 用 pmi2，OpenMPI 用 pmix（或不设）
+    "srun_mpi": "pmi2",
+    # 账户：None 表示沿用"用节点名当账户"的旧行为（见 account_from_node）
+    "account": None,
+    # True = 旧行为（-A <节点名>）；False = 不写 -A
+    "account_from_node": True,
+    # 是否用 -w 把作业钉到具体节点（单节点机器建议 True）
+    "pin_node": True,
+    # 墙钟
+    "walltime": "72:00:00",
+    # 环境行：追加在 ulimit 之后（可选）
+    "prelude": [],
+    # 整体替换"2. 环境配置"整段（可选）。
+    #   null            -> 用模板内置的环境块（旧集群行为）
+    #   ["行", ...]     -> 所有脚本类型都用这段
+    #   {"gpu": [...], "default": [...]} -> 按脚本类型分别指定
+    # 用途：模板里的 NVHPC/CUDA/OneAPI 版本路径是写死的，换机器后必须整段换掉
+    # （典型症状：OPAL_PREFIX 指向不存在的目录 -> OpenMPI 直接崩）。
+    "env_block": None,
+    # 控制台标题里的"目标架构"文字（机器相关，默认沿用旧集群的写法）
+    #   {"cpu": "CPU 标准计算 (VASP 6.5.0)", "gpu": "GPU 加速计算 (VASP 6.5.0 + CUDA 13.0)"}
+    "type_labels": {},
+}
+
+# 匹配模板里的"2. 环境配置"整段：从 `# 2. 环境配置` 到 `# 3. ` 之前（含分隔线）
+_ENV_BLOCK_RE = re.compile(r'(?ms)^# 2\. 环境配置.*?\n(?=# 3\. )')
+
+CONFIG = dict(DEFAULT_CONFIG)
+
+
+def _config_paths():
+    env = os.environ.get("VASPFLOW_CONFIG")
+    if env:
+        yield Path(env)
+    yield Path("vaspflow.conf.json")
+    yield Path.home() / ".config" / "vaspflow" / "vaspflow.conf.json"
+
+
+def _deep_merge(base, extra):
+    out = dict(base or {})
+    for k, v in (extra or {}).items():
+        if isinstance(v, dict) and isinstance(out.get(k), dict):
+            out[k] = _deep_merge(out[k], v)
+        else:
+            out[k] = v
+    return out
+
+
+def _load_config(verbose=True):
+    """按优先级加载机器配置；找不到就用内置默认（旧集群行为）"""
+    global CONFIG
+    cfg = _deep_merge(DEFAULT_CONFIG, {})
+    src = "内置默认（旧集群）"
+    for p in _config_paths():
+        if not p.is_file():
+            continue
+        try:
+            cfg = _deep_merge(cfg, json.loads(p.read_text(encoding='utf-8')))
+            src = str(p.resolve())
+            break
+        except Exception as e:                       # noqa: BLE001
+            print(f"[!] 配置解析失败，已忽略 {p}: {e!r}")
+    CONFIG = cfg
+    if verbose:
+        print(f"[*] 机器配置: {src}")
+    return cfg
+
+
+def _apply_machine_profile(text, script_type="cpu"):
+    """把 CONFIG 叠加到渲染好的脚本文本上。
+
+    默认配置下所有替换条件都不成立，因此返回值与入参**完全一致**——
+    这是"旧机器行为不变"的保证。
+    """
+    cfg = CONFIG or DEFAULT_CONFIG
+
+    # 0) 只改目录、保留文件名（针对继承来的脚本，不依赖脚本类型）
+    bin_dir = cfg.get('vasp_bin_dir')
+    if bin_dir:
+        def _retarget(m):
+            return f'{m.group(1)}{posixpath.join(bin_dir, posixpath.basename(m.group(2)))}{m.group(3)}'
+        text = re.sub(r'(?m)^(VASP_EXE=")([^"]*)(")', _retarget, text)
+        text = re.sub(r'(?m)^(#\s*VASP_EXE=")([^"]*)(")', _retarget, text)
+
+    # 1) VASP 可执行文件（按脚本类型精确指定，仅生成器路径有效）
+    exe = (cfg.get('vasp_exe') or {}).get(script_type)
+    if exe:
+        text = re.sub(r'(?m)^VASP_EXE="[^"]*"', f'VASP_EXE="{exe}"', text)
+        # 同时把被注释掉的备用行（通常是 vasp_gam）指到同一目录，避免留下旧机器路径
+        # 注意：作业脚本里的路径永远是 POSIX 风格，这里必须用 posixpath，
+        # 不能用 Path（在 Windows 上会把 /home/... 拼成 \home\...）。
+        for m in list(re.finditer(r'(?m)^(#\s*VASP_EXE=")([^"]*)(")', text)):
+            new_path = posixpath.join(posixpath.dirname(exe),
+                                      posixpath.basename(m.group(2)))
+            text = text.replace(m.group(0), f'{m.group(1)}{new_path}{m.group(3)}')
+
+    # 2) 启动方式
+    launcher = (cfg.get('launcher') or '').lower()
+    if launcher == 'mpirun':
+        text = re.sub(r'(?m)^srun --mpi=\S+\s+\$VASP_EXE',
+                      'mpirun -np $SLURM_NTASKS $VASP_EXE', text)
+    elif launcher == 'srun' and cfg.get('srun_mpi'):
+        text = re.sub(r'(?m)^srun --mpi=\S+\s+\$VASP_EXE',
+                      f'srun --mpi={cfg["srun_mpi"]} $VASP_EXE', text)
+
+    # 3) 账户（-A）
+    acct = cfg.get('account')
+    if acct:
+        text = re.sub(r'(?m)^#SBATCH -A \S+', f'#SBATCH -A {acct}', text)
+    elif acct is not None or not cfg.get('account_from_node', True):
+        text = re.sub(r'(?m)^#SBATCH -A \S+.*$',
+                      '# 未设置账户（account=null 且 account_from_node=false）', text)
+
+    # 4) 是否钉节点（-w）
+    if cfg.get('pin_node', True) is False:
+        text = re.sub(r'(?m)^#SBATCH -w \S+.*$', '# 未固定节点（pin_node=false）', text)
+
+    # 5) 墙钟
+    if cfg.get('walltime'):
+        text = re.sub(r'(?m)^#SBATCH -t \S+.*$',
+                      f'#SBATCH -t {cfg["walltime"]}             # 最大运行时间', text)
+
+    # 5.5) 整体替换"2. 环境配置"整段（模板里的 NVHPC/CUDA/OneAPI 路径是写死的）
+    eb = cfg.get('env_block')
+    if isinstance(eb, dict):
+        eb = eb.get(script_type) or eb.get('default')
+    if eb and _ENV_BLOCK_RE.search(text):
+        block = ("# 2. 环境配置（由 vaspflow 机器配置覆盖）\n"
+                 "# ==========================================\n"
+                 + ''.join(f'{ln}\n' for ln in eb)
+                 + "# ==========================================\n")
+        text = _ENV_BLOCK_RE.sub(lambda _m: block, text, count=1)
+
+    # 6) 追加环境行（例如 source $HOME/env-vasp.sh）；已存在的行不重复添加
+    #    支持按类型区分：{"cpu": [...], "gpu": [...]}；列表形式则对所有类型生效
+    prelude = cfg.get('prelude') or []
+    if isinstance(prelude, dict):
+        prelude = prelude.get(script_type) or []
+    if prelude:
+        marker = 'ulimit -s unlimited\n'
+        missing = [ln for ln in prelude if ln not in text]
+        if marker in text and missing:
+            block = ''.join(f'{ln}\n' for ln in missing)
+            text = text.replace(marker, marker + block, 1)
+
+    return text
+
+
+def patch_job_script(work_dir, script_name="vasp_slurm.sh"):
+    """对**已存在**的作业脚本就地应用当前机器配置。
+
+    用于所有"复制母版脚本"的流程（cell / geo_opt / defect_opt / dos / bader / neb /
+    aimd / freq / wf ...）：母版脚本是在旧机器上生成的，直接拷到新机器会指向不存在的
+    二进制、用错 MPI 启动方式。这里只改机器相关的那几行（VASP 路径、启动方式、
+    账户、钉节点、墙钟、环境注入），其余内容原样保留。
+
+    默认配置（旧集群）下不改动任何字节；重复调用是幂等的。
+    返回 True 表示文件被改动。
+    """
+    p = Path(work_dir) / script_name
+    if not p.is_file() or p.stat().st_size == 0:
+        return False
+    _load_config(verbose=False)
+    try:
+        old = p.read_text(encoding='utf-8', errors='ignore')
+    except Exception:
+        return False
+    # script_type=None：不走 vasp_exe[类型]，只走 vasp_bin_dir 等通用项
+    new = _apply_machine_profile(old, None)
+    if new == old:
+        return False
+    try:
+        p.write_text(new, encoding='utf-8')
+        return True
+    except Exception:
+        return False
 
 
 def _slurm_safe_mem_gb(real_mem_mb):
@@ -596,6 +813,9 @@ echo "=========================================="
 
 def generate_slurm_script(script_type="cpu"):
     """智能透视集群各节点并交互生成定制 Slurm 脚本"""
+    # 先加载机器配置：标题里的"目标架构"文字也来自配置，顺序不能颠倒
+    _load_config()
+
     type_map = {
         'cpu': 'CPU 标准计算 (VASP 6.5.1)',
         'sol': 'VASPsol 溶剂化计算 (VASP 6.3.2)',
@@ -604,7 +824,8 @@ def generate_slurm_script(script_type="cpu"):
         'w90': 'Wannier90 能带插值计算 (VASP 6.6.0)'
     }
     
-    label = type_map.get(script_type.lower(), 'CPU 标准计算')
+    label = (CONFIG.get('type_labels') or {}).get(
+        script_type.lower(), type_map.get(script_type.lower(), 'CPU 标准计算'))
     
     print("\n" + "=" * 105)
     print(f" 🖥️ VASPFLOW SLURM SCRIPT GENERATOR ➡️ [ 目标架构: {label} ]")
@@ -685,7 +906,7 @@ def generate_slurm_script(script_type="cpu"):
                 node_name=selected_node,
                 cpus=req_cpus,
                 mem=sel_info.get('mem_request'),
-                walltime="72:00:00",
+                walltime=CONFIG.get('walltime') or "72:00:00",
                 job_name="vaspsol_calc"
             )
         elif script_type.lower() == 'vtst':
@@ -695,7 +916,7 @@ def generate_slurm_script(script_type="cpu"):
                 node_name=selected_node,
                 cpus=req_cpus,
                 mem=sel_info.get('mem_request'),
-                walltime="72:00:00",
+                walltime=CONFIG.get('walltime') or "72:00:00",
                 job_name="vasp_neb"
             )
         elif script_type.lower() == 'w90':
@@ -705,7 +926,7 @@ def generate_slurm_script(script_type="cpu"):
                 node_name=selected_node,
                 cpus=req_cpus,
                 mem=sel_info.get('mem_request'),
-                walltime="72:00:00",
+                walltime=CONFIG.get('walltime') or "72:00:00",
                 job_name="vasp_w90"
             )
         else:
@@ -715,11 +936,12 @@ def generate_slurm_script(script_type="cpu"):
                 node_name=selected_node,
                 cpus=req_cpus,
                 mem=sel_info.get('mem_request'),
-                walltime="72:00:00",
+                walltime=CONFIG.get('walltime') or "72:00:00",
                 job_name="vasp_calculation"
             )
 
     out_file = Path("vasp_slurm.sh")
+    content = _apply_machine_profile(content, script_type.lower())
     with open(out_file, 'w', encoding='utf-8') as f:
         f.write(content)
 

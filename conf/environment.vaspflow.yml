@@ -1,0 +1,30 @@
+# vaspflow-ui 的 conda 环境
+#
+# 用法：
+#   conda env create -f conf/environment.vaspflow.yml
+#   conda activate vasp
+#
+# 说明（按实测的导入方式分类，2026-11 版代码）：
+#   * numpy   —— **硬依赖**：esc/pbc.py、opt/defect_opt.py 等是模块级 `import numpy as np`，
+#                缺了 `python vaspflow.py help` 直接崩。
+#   * ase     —— 软依赖（core.py 里 try/except + ASE_AVAILABLE）。缺了 POSCAR 读写、
+#                neb/aimd 等大量功能不可用，实际必须装。
+#   * spglib  —— 软依赖（opt/sym.py、opt/defect_opt.py 里 SPGLIB_AVAILABLE）。
+#                `sym` / `defect_opt` 造掺杂缺陷结构全靠它，缺了会拒绝运行。
+#   * scipy   —— 软依赖（voltage.py 里 SCIPY_AVAILABLE），只影响凸包分析。
+#
+# 注意：
+#   1. 不要在这个环境里装 conda 的 mpi/openmpi —— VASP 用的是系统 OpenMPI，
+#      混进来会让作业里的 mpirun 变成 MPICH（这正是上次踩的坑）。
+#   2. Slurm 作业脚本里不要 `conda activate vasp`；生成的脚本已把 /usr/bin 钉在
+#      PATH 前面，只要不做多余的激活就不会被污染。
+name: vasp
+channels:
+  - conda-forge
+dependencies:
+  - python=3.11
+  - numpy>=1.23
+  - scipy>=1.9
+  - ase>=3.22
+  - spglib>=2.0
+  - pip

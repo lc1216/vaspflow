@@ -1,0 +1,22 @@
+{
+  "_comment": "旧集群的原始行为（等价于不提供任何配置文件）。留作对照与回滚用。",
+
+  "vasp_exe": {
+    "cpu":  "/home/user/conda3/vasp.6.5.1/bin_cpu/vasp_std",
+    "sol":  "/home/user/conda3/vasp.6.3.2/bin/vasp_std",
+    "gpu":  "/home/user/conda3/vasp6.6.0/vasp.6.6.0/bin/vasp_std",
+    "vtst": "/home/user/conda3/vasp.6.4.3/bin/vasp_std",
+    "w90":  "/home/user/conda3/vasp6.6.0/vasp.6.6.0/bin/vasp_std"
+  },
+
+  "launcher": "srun",
+  "srun_mpi": "pmi2",
+
+  "account": null,
+  "account_from_node": true,
+  "pin_node": true,
+
+  "walltime": "72:00:00",
+
+  "prelude": []
+}
