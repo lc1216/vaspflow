@@ -14,7 +14,12 @@ def apply_vaspkit_kpoints(target_dir, kspace_val):
 
 
 def read_incar_value(incar_path, key):
-    """读 INCAR 里某个键的生效值（只看未注释的行，取最后一次出现），找不到返回 None。"""
+    """读 INCAR 里某个键的生效值（只看未注释的行，取最后一次出现），找不到返回 None。
+
+    会去掉行尾的 `(...)` 说明文字：VASP 不把括号当注释，但我们的模板里普遍用
+    `LREAL = .FALSE.  (Projection operators: automatic)` 这种写法，取值时不该
+    把说明文字也算进去。
+    """
     p = Path(incar_path)
     if not p.exists():
         return None
@@ -25,7 +30,9 @@ def read_incar_value(incar_path, key):
             for line in f:
                 m = pattern.match(line)
                 if m:
-                    val = m.group(1).strip()
+                    raw = m.group(1)
+                    raw = raw.split('(')[0]          # 去掉行内括号说明（可能重复出现）
+                    val = raw.strip()
     except OSError:
         return None
     return val

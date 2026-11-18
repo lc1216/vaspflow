@@ -17,20 +17,37 @@ from ui import TaskSubmitter
 MIN_SLAB_VACUUM = 8.0
 
 
-def find_ancestor_file(base_dir, name, max_up=2):
-    """从 base_dir 起向上查找母版文件（先 ./name，再 ../name、../../name）。
+def find_ancestor_file(base_dir, name, max_up=2, prefer_parent=True):
+    """查找母版文件。
+
+    `prefer_parent=True`（默认）时**从上级开始**向下找：../name、../../name，最后才 ./name。
+    原因：原位模式下当前目录里往往已经有一份**上次运行生成的** INCAR /
+    vasp_slurm.sh，若"当前目录优先"，就会把那份产物当成母版继续继承下去
+    （典型症状：ALGO / NELM 明明母版是 Normal / 200，结果继承了上一轮的
+    Fast / 90）。母版在本级、上级没有该文件时仍会回退到 ./name。
 
     典型布局：Mo/{INCAR,POSCAR,...} 是体相母版，Mo/001/ 里放表面模型。
-    在 001/ 里跑 surf 时，需要继承的是 ../INCAR 而不是 001/INCAR。
     """
-    p = Path(base_dir).resolve()
-    for _ in range(max_up + 1):
-        cand = p / name
+    base = Path(base_dir).resolve()
+    candidates = []
+    if prefer_parent:
+        p = base.parent
+        for _ in range(max_up):
+            candidates.append(p / name)
+            if p.parent == p:
+                break
+            p = p.parent
+        candidates.append(base / name)
+    else:
+        p = base
+        for _ in range(max_up + 1):
+            candidates.append(p / name)
+            if p.parent == p:
+                break
+            p = p.parent
+    for cand in candidates:
         if cand.exists() and cand.stat().st_size > 0:
             return cand
-        if p.parent == p:
-            break
-        p = p.parent
     return None
 
 
