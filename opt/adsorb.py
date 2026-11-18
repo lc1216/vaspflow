@@ -416,6 +416,13 @@ def run_adsorb_workflow(args=None):
         if _metal_sigma is not None:
             overrides["ISMEAR"] = 1
             overrides["SIGMA"] = f"{_metal_sigma:g}"
+            # 金属 slab 的混合与算法：默认 ALGO=Fast + AMIX=0.4 + Kerker(BMIX=1)
+            # 会让 SCF 电荷剧烈震荡（能量来回摆几百 eV）。改用 Normal + 硬混合，
+            # 并关掉 Kerker（它假设均匀电子气，对 slab/界面不适用）。
+            overrides.setdefault("ALGO", "Normal")
+            overrides["ALGO"] = "Normal"
+            overrides["AMIX"] = 0.2
+            overrides["BMIX"] = 0.0001
 
         # 全固定保护：没有任何可动原子时，弛豫毫无意义（力判据永远不满足，
         # 会白跑几百个离子步）。自动降级为静态单点计算。
