@@ -450,7 +450,7 @@ def run_surf_opt_workflow(args=None):
             pass
 
     # 离子弛豫算法（表面平板：自由度多、只弛豫原子 -> 默认 CG，可改准牛顿）
-    _surf_n_free = int(total_atoms - sum(slab_mask))
+    _surf_n_free = int(total_atoms - fixed_count)
     _surf_ibrion = ask_ibrion(default=suggest_ibrion(2, _surf_n_free), isif=2,
                               n_free=_surf_n_free,
                               note=f"本次自由原子 {_surf_n_free} 个")
