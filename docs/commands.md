@@ -111,7 +111,7 @@ python ~/vasp/vaspflow/vaspflow.py <指令> [参数] [--no-submit]
 | 键 | 默认 | 说明 |
 |---|---|---|
 | `vasp_exe.{cpu,sol,gpu,vtst,w90}` | `null` | 各类型的可执行文件路径；`null` 表示沿用模板里写死的旧路径。被注释掉的备用行（通常是 `vasp_gam`）会一起指到同目录 |
-| `vasp_bin_dir` | `null` | **只换目录、保留文件名**（`vasp_std`/`vasp_gam`/`vasp_ncl`）。用于继承来的脚本——不知道它属于哪种类型，但知道二进制在哪 |
+| `vasp_bin_dir` | `null` | **只换目录、保留文件名**（`vasp_std`/`vasp_gam`/`vasp_ncl`）。⚠️ 仅当**所有**二进制（CPU/GPU/各补丁版）都在**同一个目录**时才用；若 CPU 与 GPU 分目录，必须设为 `null`，否则继承来的 GPU 脚本会被改写成 CPU 路径 |
 | `launcher` | `"srun"` | `srun` 或 `mpirun`。**OpenMPI 编译的 VASP 必须用 `mpirun`**（`srun --mpi=pmi2` 是 Intel MPI 的协议） |
 | `srun_mpi` | `"pmi2"` | `launcher=srun` 时 `--mpi=` 的取值；OpenMPI 环境用 `pmix` |
 | `account` | `null` | `-A` 的值；`null` 时看下一条 |

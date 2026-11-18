@@ -9,7 +9,8 @@
     "gpu":  "/home/zyn/dft_software/vasp.6.5.0-gpu/bin/vasp_std"
   },
 
-  "vasp_bin_dir": "/home/zyn/dft_software/vasp.6.5.0/bin",
+  "_vasp_bin_dir_note": "必须为 null！本机 CPU 版与 GPU 版分在两个目录（vasp.6.5.0/bin / vasp.6.5.0-gpu/bin），而 vasp_bin_dir 只有一个全局值，会把继承来的 GPU 脚本改成 CPU 路径。各类型的精确路径由上面的 vasp_exe 提供；继承脚本则保持母版里的原路径不改。",
+  "vasp_bin_dir": null,
 
   "launcher": "mpirun",
   "srun_mpi": "pmi2",

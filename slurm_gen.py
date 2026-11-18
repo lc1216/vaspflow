@@ -122,25 +122,41 @@ def _apply_machine_profile(text, script_type="cpu"):
     """
     cfg = CONFIG or DEFAULT_CONFIG
 
-    # 0) 只改目录、保留文件名（针对继承来的脚本，不依赖脚本类型）
+    # ------------------ VASP 可执行文件 ------------------
+    # 分两种情况，规则不同：
+    #
+    # ① 生成器路径（script_type 明确，如 vaspflow.py gpu）：按 vasp_exe[类型]
+    #    **无条件**替换 —— 那是用户在配置里显式指定的，属于权威设置。
+    #
+    # ② 继承来的脚本（script_type=None，只知道 vasp_bin_dir）：**必须带存在性守卫**
+    #    原路径在本机存在就绝不动它。因为 CPU 版与 GPU 版都叫 vasp_std，只是目录
+    #    不同（vasp.6.5.0/bin 与 vasp.6.5.0-gpu/bin），而 vasp_bin_dir 只有一个
+    #    全局值 —— 无脑改目录会把正确的 GPU 脚本改成 CPU 脚本，作业就跑在 CPU 上、
+    #    GPU 全程 0%。多版本共存（6.3.2 / 6.4.3 / 6.5.0）时同理。
+    exe_by_type = (cfg.get('vasp_exe') or {}).get(script_type)
     bin_dir = cfg.get('vasp_bin_dir')
-    if bin_dir:
-        def _retarget(m):
-            return f'{m.group(1)}{posixpath.join(bin_dir, posixpath.basename(m.group(2)))}{m.group(3)}'
-        text = re.sub(r'(?m)^(VASP_EXE=")([^"]*)(")', _retarget, text)
-        text = re.sub(r'(?m)^(#\s*VASP_EXE=")([^"]*)(")', _retarget, text)
+    _EXE_RE = r'(?m)^(VASP_EXE=")([^"]*)(")'
+    _EXE_COMMENTED_RE = r'(?m)^(#\s*VASP_EXE=")([^"]*)(")'
 
-    # 1) VASP 可执行文件（按脚本类型精确指定，仅生成器路径有效）
-    exe = (cfg.get('vasp_exe') or {}).get(script_type)
-    if exe:
-        text = re.sub(r'(?m)^VASP_EXE="[^"]*"', f'VASP_EXE="{exe}"', text)
-        # 同时把被注释掉的备用行（通常是 vasp_gam）指到同一目录，避免留下旧机器路径
-        # 注意：作业脚本里的路径永远是 POSIX 风格，这里必须用 posixpath，
-        # 不能用 Path（在 Windows 上会把 /home/... 拼成 \home\...）。
-        for m in list(re.finditer(r'(?m)^(#\s*VASP_EXE=")([^"]*)(")', text)):
-            new_path = posixpath.join(posixpath.dirname(exe),
+    if exe_by_type:
+        def _retarget_typed(m):
+            new_path = posixpath.join(posixpath.dirname(exe_by_type),
                                       posixpath.basename(m.group(2)))
-            text = text.replace(m.group(0), f'{m.group(1)}{new_path}{m.group(3)}')
+            return f'{m.group(1)}{new_path}{m.group(3)}'
+        text = re.sub(_EXE_RE, _retarget_typed, text)
+        text = re.sub(_EXE_COMMENTED_RE, _retarget_typed, text)
+
+    elif bin_dir:
+        def _retarget_guarded(m):
+            old = m.group(2)
+            if Path(old).is_file():          # 原路径在本机有效 -> 保持不动
+                return m.group(0)
+            cand = posixpath.join(bin_dir, posixpath.basename(old))
+            if Path(cand).is_file():         # 新路径有效 -> 才替换
+                return f'{m.group(1)}{cand}{m.group(3)}'
+            return m.group(0)                # 新路径也不存在 -> 保守不动
+        text = re.sub(_EXE_RE, _retarget_guarded, text)
+        text = re.sub(_EXE_COMMENTED_RE, _retarget_guarded, text)
 
     # 2) 启动方式
     launcher = (cfg.get('launcher') or '').lower()
