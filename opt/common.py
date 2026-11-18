@@ -13,6 +13,47 @@ def apply_vaspkit_kpoints(target_dir, kspace_val):
         subprocess.run(['vaspkit'], cwd=target_dir, input=f"102\n2\n{kspace_val}\n", text=True, capture_output=True)
 
 
+def read_incar_value(incar_path, key):
+    """读 INCAR 里某个键的生效值（只看未注释的行，取最后一次出现），找不到返回 None。"""
+    p = Path(incar_path)
+    if not p.exists():
+        return None
+    pattern = re.compile(rf"^\s*{re.escape(key)}\s*=\s*([^#!\n]+)", re.IGNORECASE)
+    val = None
+    try:
+        with open(p, 'r', encoding='utf-8', errors='ignore') as f:
+            for line in f:
+                m = pattern.match(line)
+                if m:
+                    val = m.group(1).strip()
+    except OSError:
+        return None
+    return val
+
+
+def potcar_recommended_encut(potcar_path):
+    """读 POTCAR 里所有 ENMAX，返回推荐的 ENCUT = int(1.3 × max(ENMAX))。
+
+    1.3 倍是 VASP 社区的通行走法：足够覆盖 POTCAR 自带截断能之上的收敛需求，
+    又不会像 1.5 倍那样白白增加机时。读不到 POTCAR 或没有 ENMAX 时返回 None，
+    调用方应据此保留 INCAR 里的原值。
+    """
+    p = Path(potcar_path)
+    if not p.exists():
+        return None
+    enmax_vals = []
+    try:
+        with open(p, 'r', encoding='utf-8', errors='ignore') as f:
+            for line in f:
+                if "ENMAX" in line:
+                    m = re.search(r"ENMAX\s*=\s*([\d\.]+)", line)
+                    if m:
+                        enmax_vals.append(float(m.group(1)))
+    except OSError:
+        return None
+    return int(max(enmax_vals) * 1.3) if enmax_vals else None
+
+
 def resolve_metal_smearing(elements, only_metals, user_inputs, what="体系"):
     """纯金属体系用金属展宽：ISMEAR 固定为 1，SIGMA 交互输入（默认 0.2）。
 
@@ -99,17 +140,9 @@ def deploy_single_cell_calc(target_dir, base_dir, spin_choice, user_inputs, pare
 
     # POTCAR ENMAX 动态修正（若未显式指定 ENCUT）
     if 'encut' not in user_inputs:
-        potcar_path = target_dir / "POTCAR"
-        if potcar_path.exists():
-            enmax_vals = []
-            with open(potcar_path, 'r', encoding='utf-8', errors='ignore') as f:
-                for line in f:
-                    if "ENMAX" in line:
-                        match = re.search(r"ENMAX\s*=\s*([\d\.]+)", line)
-                        if match:
-                            enmax_vals.append(float(match.group(1)))
-            if enmax_vals:
-                overrides['ENCUT'] = int(max(enmax_vals) * 1.3)
+        _enc = potcar_recommended_encut(target_dir / "POTCAR")
+        if _enc:
+            overrides['ENCUT'] = _enc
 
     # 5.5) 纯金属体系：自动切到金属展宽（ISMEAR=1），SIGMA 交互确认（默认 0.2）
     #      放在自旋分支之前 —— 纯金属无论开不开自旋都按金属展宽处理。

@@ -8,7 +8,7 @@ import numpy as np
 from pathlib import Path
 
 from core import parse_poscar, setup_magmom_and_u, smart_modify_incar, TM_DATA, TRANSITION_METALS, NON_METALS
-from .common import apply_vaspkit_kpoints, resolve_metal_smearing
+from .common import apply_vaspkit_kpoints, resolve_metal_smearing, potcar_recommended_encut, read_incar_value
 from ui import TaskSubmitter
 
 
@@ -327,6 +327,35 @@ def run_surf_opt_workflow(args=None):
         except Exception:
             pass
 
+    # 5.5) LREAL 与 ENCUT：表面模型也可控。
+    #      LREAL 默认沿用母版 INCAR（没有则 Auto）；ENCUT 默认沿用母版，
+    #      母版没有则提示 POTCAR 推荐的 1.3 × max(ENMAX)，回车表示不覆写。
+    _parent_lreal = read_incar_value(base_dir / "INCAR", "LREAL") or "Auto"
+    print("\n" + "-" * 70)
+    lreal_raw = input(f"  [?] 输入真实空间投影算符 LREAL (Auto/.FALSE./.TRUE., 回车沿用母版 {_parent_lreal}): ").strip()
+    _surf_lreal = lreal_raw or _parent_lreal
+
+    _enc_suggest = potcar_recommended_encut(target_dir / "POTCAR")
+    _parent_encut = read_incar_value(base_dir / "INCAR", "ENCUT")
+    if _parent_encut:
+        _enc_default_txt = f"沿用母版 {_parent_encut}"
+    else:
+        _enc_default_txt = "不覆写（用 POTCAR 默认 ENMAX）"
+    _enc_hint = f"POTCAR 推荐 {_enc_suggest}" if _enc_suggest else "未能从 POTCAR 读到 ENMAX"
+    encut_raw = input(f"  [?] 输入截断能 ENCUT (eV, 回车{_enc_default_txt}；{_enc_hint}): ").strip()
+    _surf_encut = None
+    if encut_raw:
+        try:
+            _surf_encut = int(float(encut_raw))
+            if _surf_encut <= 0:
+                raise ValueError
+        except ValueError:
+            print(f"  [!] 无法解析 '{encut_raw}'，本次不覆写 ENCUT")
+            _surf_encut = None
+    print(f"      [√] LREAL = {_surf_lreal}"
+          + (f"，ENCUT = {_surf_encut} eV" if _surf_encut else "，ENCUT 沿用母版"))
+    print("-" * 70)
+
     # 6. INCAR 继承与调整
     parent_incar = base_dir / "INCAR"
     dest_incar = target_dir / "INCAR"
@@ -361,9 +390,12 @@ def run_surf_opt_workflow(args=None):
         'EDIFF': "1E-05",
         'EDIFFG': "-3E-02",
         'ISYM': 0,
+        'LREAL': _surf_lreal,
         'LDIPOL': ".TRUE.",
         'IDIPOL': vac_axis_idx + 1
     }
+    if _surf_encut:
+        surf_overrides['ENCUT'] = _surf_encut
 
     to_disable = ['SPRING', 'IMAGES', 'LCLIMB', 'ICHAIN', 'IOPT', 'POTIM']
 
