@@ -391,6 +391,12 @@ def run_adsorb_workflow(args=None):
 
     submit_raw = input("\n  [?] 生成后是否立即批量提交？(y/n, 回车默认 y): ").strip().lower() or "y"
 
+    # 6.35) 母版 CHGCAR：干净的 slab 收敛密度是最好的初始猜测，
+    #       复制进去并设 ICHARG=1 可以消除开局那段电荷震荡（几十步 -> 十几步）
+    _seed_chgcar = find_ancestor_file(base_dir, "CHGCAR", prefer_parent=True)
+    if _seed_chgcar is not None:
+        print(f"  [*] 找到母版电荷密度 {_seed_chgcar}，将作为 ICHARG=1 的初始猜测")
+
     # 6.4) 从母版作业脚本读 rank 数，算出安全的 NCORE（必须整除 rank 数）
     _ncore = guess_ncore_from_slurm(slurm_src)
     if _ncore:
@@ -429,6 +435,13 @@ def run_adsorb_workflow(args=None):
             if srcdir is not None and Path(srcdir).resolve() != (sub / name).resolve():
                 shutil.copy2(srcdir, sub / name)
 
+        # 用母版 CHGCAR 热启动（每个距离目录都复制一份，互不影响）
+        if _seed_chgcar is not None:
+            try:
+                shutil.copy2(_seed_chgcar, sub / "CHGCAR")
+            except OSError as exc:
+                print(f"  [!] 复制 CHGCAR 失败: {exc}")
+
         # INCAR：继承母版后覆盖表面相关项
         incar_dst = sub / "INCAR"
         if inherited_incar is not None:
@@ -453,6 +466,8 @@ def run_adsorb_workflow(args=None):
             overrides["IVDW"] = ivdw
         if _ncore:
             overrides["NCORE"] = _ncore
+        if _seed_chgcar is not None:
+            overrides["ICHARG"] = 1
         if _metal_sigma is not None:
             overrides["ISMEAR"] = 1
             overrides["SIGMA"] = f"{_metal_sigma:g}"
