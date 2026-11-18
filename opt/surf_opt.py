@@ -141,13 +141,18 @@ def detect_layer_groups(axis_coords, tol=0.5):
 
 
 def run_surf_opt_workflow(args=None):
-    """🚀 VASPFLOW: 表面模型自适应真空层检测、厚度选择性固定与结构弛豫部署"""
+    """🚀 VASPFLOW: 表面模型自适应真空层检测、选择性固定与结构弛豫部署。
+
+    与 `cell` 一致：**不带目录名时原位生成**（直接写当前目录），带目录名才隔离输出。
+    """
     base_dir = Path(".")
-    target_folder = args[0] if (args and len(args) > 0) else "surf"
-    target_dir = base_dir / target_folder
+    target_folder = args[0] if (args and len(args) > 0) else None
+    in_place = target_folder is None
+    target_dir = base_dir if in_place else base_dir / target_folder
 
     print("\n" + "=" * 90)
-    print(f" 🧭 VASPFLOW SURF: 表面平板模型定向固定与结构弛豫 ➡️ [ 目标执行区: ./{target_folder}/ ]")
+    where = "当前目录（原位生成，不建子目录）" if in_place else f"./{target_folder}/"
+    print(f" 🧭 VASPFLOW SURF: 表面平板模型定向固定与结构弛豫 ➡️ [ 目标执行区: {where} ]")
     print("=" * 90)
 
     # 1. 结构文件：优先 POSCAR_surf；没有则回退到 POSCAR（稍后用真空层厚度校验）
@@ -281,11 +286,18 @@ def run_surf_opt_workflow(args=None):
     relaxed_count = total_atoms - fixed_count
     print(f"\n  [√] 原子约束设定成功: 共锁定固定 【{fixed_count}】 个原子 (F F F)，剩余 【{relaxed_count}】 个原子自由弛豫 (T T T)。")
 
-    # 4. 创建目标工作目录
+    # 4. 确定输出位置与 POSCAR 落点
     target_dir.mkdir(parents=True, exist_ok=True)
     dest_poscar = target_dir / "POSCAR"
 
-    if fallback_from_poscar:
+    if in_place:
+        # 原位模式：目标就是当前目录
+        if src_structure.name == "POSCAR_surf":
+            shutil.move(str(src_structure), str(dest_poscar))
+            print("  [+] 已将 【POSCAR_surf】 重命名为 ./POSCAR（原位生成）")
+        else:
+            print("  [+] 原位模式：直接在当前目录就地重写 POSCAR（注入 Selective dynamics）")
+    elif fallback_from_poscar:
         # 回退场景：母版 POSCAR 还要留给 cell/geo 等流程，复制而不是移动
         shutil.copy2(src_structure, dest_poscar)
         print(f"  [+] 已从 【POSCAR】 复制表面结构至: ./{target_folder}/POSCAR（原 POSCAR 保留）")
@@ -305,7 +317,7 @@ def run_surf_opt_workflow(args=None):
     print(f"  [√] 成功注入 Selective dynamics 动力学约束标签！")
 
     # 5. POTCAR 与 KPOINTS 自动生成
-    print(f"\n  [*] 正在 [./{target_folder}] 调用 vaspkit (103) 生成匹配 POTCAR...")
+    print(f"\n  [*] 正在 [{where}] 调用 vaspkit (103) 生成匹配 POTCAR...")
     subprocess.run(['vaspkit'], cwd=target_dir, input="103\n", text=True, capture_output=True)
 
     kspace_input = input("  [?] 请输入表面体系 K-Spacing (单位 2*pi/A, 回车默认 0.04, 输入 0 为单 Gamma): ").strip() or "0.04"
@@ -337,32 +349,41 @@ def run_surf_opt_workflow(args=None):
 
     _enc_suggest = potcar_recommended_encut(target_dir / "POTCAR")
     _parent_encut = read_incar_value(base_dir / "INCAR", "ENCUT")
-    if _parent_encut:
-        _enc_default_txt = f"沿用母版 {_parent_encut}"
+
+    def _to_int(v):
+        try:
+            return int(float(v))
+        except (TypeError, ValueError):
+            return None
+
+    # ENCUT 默认取 POTCAR 推荐值（1.3 × max(ENMAX)）；读不到才退回母版值
+    _enc_default = _enc_suggest if _enc_suggest else _to_int(_parent_encut)
+    if _enc_default:
+        _enc_default_txt = (f"推荐 {_enc_default}" if _enc_suggest
+                            else f"沿用母版 {_enc_default}")
     else:
         _enc_default_txt = "不覆写（用 POTCAR 默认 ENMAX）"
-    _enc_hint = f"POTCAR 推荐 {_enc_suggest}" if _enc_suggest else "未能从 POTCAR 读到 ENMAX"
-    encut_raw = input(f"  [?] 输入截断能 ENCUT (eV, 回车{_enc_default_txt}；{_enc_hint}): ").strip()
-    _surf_encut = None
-    if encut_raw:
-        try:
-            _surf_encut = int(float(encut_raw))
-            if _surf_encut <= 0:
-                raise ValueError
-        except ValueError:
-            print(f"  [!] 无法解析 '{encut_raw}'，本次不覆写 ENCUT")
-            _surf_encut = None
+    encut_raw = input(f"  [?] 输入截断能 ENCUT (eV, 回车{_enc_default_txt}): ").strip()
+    _surf_encut = _to_int(encut_raw) if encut_raw else _enc_default
+    if encut_raw and _surf_encut is None:
+        print(f"  [!] 无法解析 '{encut_raw}'，回落到 {_enc_default}")
+        _surf_encut = _enc_default
+    if _surf_encut is not None and _surf_encut <= 0:
+        print("  [!] ENCUT 必须为正数，本次不覆写")
+        _surf_encut = None
     print(f"      [√] LREAL = {_surf_lreal}"
-          + (f"，ENCUT = {_surf_encut} eV" if _surf_encut else "，ENCUT 沿用母版"))
+          + (f"，ENCUT = {_surf_encut} eV" if _surf_encut else "，ENCUT 沿用 POTCAR 默认"))
     print("-" * 70)
 
     # 6. INCAR 继承与调整
     parent_incar = base_dir / "INCAR"
     dest_incar = target_dir / "INCAR"
-    if parent_incar.exists():
+    if parent_incar.exists() and parent_incar.resolve() != dest_incar.resolve():
+        # 隔离输出：把母版 INCAR 整体复制过去（继承全部参数）
         shutil.copy2(parent_incar, dest_incar)
-    else:
+    elif not dest_incar.exists():
         dest_incar.touch()
+    # 原位模式：parent 与 dest 是同一个文件，原地改写即"继承 + 覆盖"
 
     parent_has_spin = False
     parent_elements = []
@@ -477,8 +498,10 @@ def run_surf_opt_workflow(args=None):
 
     smart_modify_incar(dest_incar, surf_overrides, to_disable=to_disable)
 
-    if (base_dir / "vasp_slurm.sh").exists():
-        shutil.copy2(base_dir / "vasp_slurm.sh", target_dir / "vasp_slurm.sh")
+    _src_sbatch = base_dir / "vasp_slurm.sh"
+    _dst_sbatch = target_dir / "vasp_slurm.sh"
+    if _src_sbatch.exists() and _src_sbatch.resolve() != _dst_sbatch.resolve():
+        shutil.copy2(_src_sbatch, _dst_sbatch)
 
     print("\n" + "=" * 90)
     print(f"[√] 🎉 表面模型弛豫环境构建完毕！执行路径: {target_dir.resolve()}/")
