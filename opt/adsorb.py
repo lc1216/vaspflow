@@ -20,7 +20,8 @@ from pathlib import Path
 import numpy as np
 
 from core import smart_modify_incar, NON_METALS
-from .common import potcar_recommended_encut, read_incar_value, resolve_metal_smearing
+from .common import (potcar_recommended_encut, read_incar_value,
+                     resolve_metal_smearing, ask_ibrion, suggest_ibrion)
 from .surf_opt import (detect_layer_groups, detect_vacuum_axis, find_ancestor_file,
                        write_selective_poscar)
 from ui import TaskSubmitter
@@ -463,6 +464,12 @@ def run_adsorb_workflow(args=None):
     slab_is_metal = all(e not in NON_METALS for e in info["slab_elements"])
     _metal_sigma = resolve_metal_smearing(info["slab_elements"], slab_is_metal, {}, what="基底")
 
+    # 6.45) 离子弛豫算法（吸附模型：自由度很少时建议准牛顿）
+    _n_free_atoms = int(total - int(slab_mask.sum()) - len(fixed_mol_indices))
+    _ads_ibrion = ask_ibrion(default=suggest_ibrion(2, _n_free_atoms), isif=2,
+                             n_free=_n_free_atoms,
+                             note=f"本次自由原子 {max(_n_free_atoms, 0)} 个")
+
     # 7) 生成各距离目录
     made = []
     for target, delta in shifts:
@@ -508,7 +515,7 @@ def run_adsorb_workflow(args=None):
             incar_dst.touch()
 
         overrides = {
-            "IBRION": 2,
+            "IBRION": _ads_ibrion,
             "ISIF": 2,
             "NSW": 500,
             "EDIFF": "1E-05",

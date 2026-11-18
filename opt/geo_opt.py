@@ -2,7 +2,7 @@
 import shutil
 from pathlib import Path
 from core import get_fft_grid_from_outcar, smart_modify_incar, parse_poscar
-from .common import apply_vaspkit_kpoints, resolve_metal_smearing
+from .common import apply_vaspkit_kpoints, resolve_metal_smearing, ask_ibrion
 from ui import TaskSubmitter
 
 
@@ -45,7 +45,7 @@ def run_geo_workflow(args=None):
     grid = get_fft_grid_from_outcar(".")
 
     overrides = {
-        'IBRION': 2,
+        'IBRION': ask_ibrion(default=2, isif=2),
         'ISIF': 2,
         'ALGO': user_algo,
         'NELM': int(user_nelm),

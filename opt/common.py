@@ -61,6 +61,45 @@ def potcar_recommended_encut(potcar_path):
     return int(max(enmax_vals) * 1.3) if enmax_vals else None
 
 
+IBRION_HINTS = {
+    1: "准牛顿（构建 Hessian）。适合：自由度少 + 体系硬 + 要变胞（ISIF=3 的小/中单胞、半导体氧化物）",
+    2: "共轭梯度 CG（不用曲率）。适合：自由度多 + 体系软 + 只弛豫原子（大 slab、超胞、非晶）",
+    3: "阻尼 MD。最稳但慢：CG 与准牛顿都失败时用，POTIM 取 0.1~0.3",
+}
+
+
+def suggest_ibrion(isif=None, n_free=None):
+    """按"自由度少 + 体系硬 + 要变胞 -> 1 / 自由度多 + 体系软 + 只弛豫原子 -> 2"给建议。"""
+    if isif == 3:
+        return 1
+    if isif == 2:
+        return 1 if (n_free is not None and n_free <= 12) else 2
+    return 2
+
+
+def ask_ibrion(default=2, isif=None, n_free=None, note=None):
+    """交互选择 IBRION，并打印适用场景提示。返回 1/2/3。"""
+    sug = suggest_ibrion(isif, n_free)
+    print("\n[*] 离子弛豫算法 IBRION ——")
+    for k in sorted(IBRION_HINTS):
+        mark = "   <-- 建议" if k == sug else ""
+        print(f"      [{k}] {IBRION_HINTS[k]}{mark}")
+    if isif == 3:
+        print("      💡 本次是变胞弛豫 (ISIF=3)：通常选 1（准牛顿），CG 在硬晶胞上容易")
+        print("         出现 'ZBREND: fatal error in bracketing' 或能量平坦但不收敛")
+    elif isif == 2:
+        print("      💡 本次只弛豫原子 (ISIF=2)：大体系/表面用 2；小体系且要精修可用 1")
+    if note:
+        print(f"      💡 {note}")
+    raw = input(f"  [?] 选择 IBRION (1/2/3, 回车默认 {default}): ").strip() or str(default)
+    if raw not in ("1", "2", "3"):
+        print(f"  [!] 无法识别 '{raw}'，回落到默认 {default}")
+        raw = str(default)
+    val = int(raw)
+    print(f"      [√] IBRION = {val}（{IBRION_HINTS[val].split('。')[0]}）")
+    return val
+
+
 def resolve_metal_smearing(elements, only_metals, user_inputs, what="体系"):
     """纯金属体系用金属展宽：ISMEAR 固定为 1，SIGMA 交互输入（默认 0.2）。
 
@@ -122,7 +161,7 @@ def deploy_single_cell_calc(target_dir, base_dir, spin_choice, user_inputs, pare
 
     # 5. 组装动力学覆盖参数
     overrides = {
-        'IBRION': int(user_inputs.get('ibrion', 2)),
+        'IBRION': _ibrion_val,
         'ISIF': int(user_inputs.get('isif', 3)),
         'ALGO': user_inputs.get('algo', 'Fast'),
         'NELM': int(user_inputs.get('nelm', 400)),
@@ -142,6 +181,15 @@ def deploy_single_cell_calc(target_dir, base_dir, spin_choice, user_inputs, pare
         for k in extra_keys:
             if k in user_inputs:
                 overrides[k.upper()] = user_inputs[k]
+
+    # 离子弛豫算法：问一次并缓存到 user_inputs['ibrion']，
+    # defect_opt 那种循环调用 deploy_single_cell_calc 的流程只问一次
+    if 'ibrion' not in user_inputs:
+        user_inputs['ibrion'] = ask_ibrion(
+            default=suggest_ibrion(user_inputs.get('isif')),
+            isif=user_inputs.get('isif'),
+        )
+    _ibrion_val = int(user_inputs['ibrion'])
 
     to_disable = []
 
