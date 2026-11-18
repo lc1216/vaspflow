@@ -104,6 +104,37 @@ def write_selective_poscar(output_path, cell, elements, counts, coords_cart, fix
             f.write(f"  {coord[0]:21.16f} {coord[1]:21.16f} {coord[2]:21.16f}   {flag}\n")
 
 
+def detect_layer_groups(axis_coords, tol=0.5):
+    """沿真空轴把原子聚成"原子层"。
+
+    判据：按坐标升序扫描，若当前原子与**本层第一个原子**的坐标差 > tol 就开新层。
+    （与"和前一个原子比"相比，这种判据不会被层内 buckling 逐步累积而把相邻层合并。）
+
+    返回 [(z_min, z_max, [原子索引...]), ...]，按 z_min 升序，索引与输入数组同序。
+    """
+    coords = np.asarray(axis_coords, dtype=float)
+    order = np.argsort(coords)
+    groups = []
+    cur = []
+    for i in order:
+        if not cur:
+            cur = [int(i)]
+            continue
+        if float(coords[i]) - float(coords[cur[0]]) > tol:
+            groups.append(cur)
+            cur = [int(i)]
+        else:
+            cur.append(int(i))
+    if cur:
+        groups.append(cur)
+
+    out = []
+    for idxs in groups:
+        zs = coords[idxs]
+        out.append((float(np.min(zs)), float(np.max(zs)), idxs))
+    return out
+
+
 def run_surf_opt_workflow(args=None):
     """🚀 VASPFLOW: 表面模型自适应真空层检测、厚度选择性固定与结构弛豫部署"""
     base_dir = Path(".")
@@ -165,35 +196,64 @@ def run_surf_opt_workflow(args=None):
     slab_span = max_coord - min_coord
     print(f"    • 原子层在 {vac_axis_name.upper()} 轴物理分布: {min_coord:.3f} Å 至 {max_coord:.3f} Å (总跨度: {slab_span:.3f} Å)")
 
-    # 3. 交互式选择固定厚度区间
+    # 3. 交互式选择固定方式：按厚度区间（原逻辑）或按原子层数（新增）
     print("\n" + "-" * 70)
-    print(f" 🕹️  原子固定范围设置 (相对于底层最小坐标 {min_coord:.3f} Å)")
-    print("     💡 例如输入 '0 5' 代表固定从最底部算起 0 到 5 Å 厚度范围内的所有基底原子。")
-    print("     💡 若部分原子坐标稍小于 0 Å (如 -0.05 Å)，系统将自动兼容并将其固定。")
+    print(" 🕹️  基底原子固定方式")
+    print("     [1] 按厚度区间（Å）—— 输入上下限，固定该厚度范围内的所有原子（原有逻辑）")
+    print("     [2] 按原子层数     —— 从最靠近底部的一侧开始，固定第 1 层、第 1~2 层 …")
     print("-" * 70)
+    mode_raw = input("  [?] 请选择固定方式 (1/2, 回车默认 1): ").strip() or "1"
 
-    while True:
-        range_raw = input(f"  [?] 请输入固定的厚度距离范围 [下限, 上限] (单位 Å, 如 '0 5', 回车默认 '0 5'): ").strip() or "0 5"
-        nums = [float(x) for x in re.findall(r'[-\d\.]+', range_raw)]
-        if len(nums) >= 2:
-            d_low, d_high = min(nums[0], nums[1]), max(nums[0], nums[1])
-            break
-        elif len(nums) == 1:
-            d_low, d_high = 0.0, nums[0]
-            break
-        print("[-] 格式错误，请重新输入范围 (如 0 5)。")
+    fixed_mask = [False] * total_atoms
 
-    cutoff_min = min_coord + d_low - 0.5
-    cutoff_max = min_coord + d_high
+    if mode_raw.strip() == "2":
+        # ---- 按原子层数固定 ----
+        layer_tol = 0.5
+        groups = detect_layer_groups(axis_coords, tol=layer_tol)
+        print(f"\n  [*] 沿 {vac_axis_name.upper()} 轴检出 【{len(groups)}】 个原子层"
+              f"（层内判据: 与本层首原子坐标差 ≤ {layer_tol} Å）：")
+        for li, (lo, hi, idxs) in enumerate(groups, 1):
+            span = f"{lo:.3f} Å" if abs(hi - lo) < 1e-6 else f"{lo:.3f} ~ {hi:.3f} Å"
+            print(f"       第 {li:>2d} 层: {span:<24s} 原子数 {len(idxs):>3d}")
 
-    fixed_mask = []
-    fixed_count = 0
-    for val in axis_coords:
-        if cutoff_min <= val <= cutoff_max:
-            fixed_mask.append(True)
-            fixed_count += 1
-        else:
-            fixed_mask.append(False)
+        while True:
+            n_raw = input(f"  [?] 固定最靠近底部的层数 N (1-{len(groups)}, 回车默认 1): ").strip() or "1"
+            if n_raw.isdigit() and 1 <= int(n_raw) <= len(groups):
+                n_fix = int(n_raw)
+                break
+            print(f"[-] 请输入 1 到 {len(groups)} 之间的整数。")
+
+        for _lo, _hi, idxs in groups[:n_fix]:
+            for i in idxs:
+                fixed_mask[i] = True
+        fixed_count = sum(fixed_mask)
+        print(f"\n  [√] 已选定固定底部 {n_fix} 层"
+              f"（{groups[0][0]:.3f} ~ {groups[n_fix-1][1]:.3f} Å 范围）。")
+    else:
+        # ---- 按厚度区间固定（原有逻辑，行为保持不变）----
+        print(f"\n 🕹️  原子固定范围设置 (相对于底层最小坐标 {min_coord:.3f} Å)")
+        print("     💡 例如输入 '0 5' 代表固定从最底部算起 0 到 5 Å 厚度范围内的所有基底原子。")
+        print("     💡 若部分原子坐标稍小于 0 Å (如 -0.05 Å)，系统将自动兼容并将其固定。")
+        print("-" * 70)
+
+        while True:
+            range_raw = input(f"  [?] 请输入固定的厚度距离范围 [下限, 上限] (单位 Å, 如 '0 5', 回车默认 '0 5'): ").strip() or "0 5"
+            nums = [float(x) for x in re.findall(r'[-\d\.]+', range_raw)]
+            if len(nums) >= 2:
+                d_low, d_high = min(nums[0], nums[1]), max(nums[0], nums[1])
+                break
+            elif len(nums) == 1:
+                d_low, d_high = 0.0, nums[0]
+                break
+            print("[-] 格式错误，请重新输入范围 (如 0 5)。")
+
+        cutoff_min = min_coord + d_low - 0.5
+        cutoff_max = min_coord + d_high
+
+        for ai, val in enumerate(axis_coords):
+            if cutoff_min <= val <= cutoff_max:
+                fixed_mask[ai] = True
+        fixed_count = sum(fixed_mask)
 
     relaxed_count = total_atoms - fixed_count
     print(f"\n  [√] 原子约束设定成功: 共锁定固定 【{fixed_count}】 个原子 (F F F)，剩余 【{relaxed_count}】 个原子自由弛豫 (T T T)。")
