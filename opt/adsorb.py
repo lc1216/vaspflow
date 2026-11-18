@@ -362,9 +362,9 @@ def run_adsorb_workflow(args=None):
     # 7) 生成各距离目录
     made = []
     for target, delta in shifts:
-        sub = out_root if len(shifts) == 1 and not target_folder else out_root / f"d{target:.2f}"
-        if sub.resolve() == base_dir.resolve() and len(shifts) > 1:
-            sub = out_root / f"d{target:.2f}"
+        # 永远建 d<距离>/ 子目录：即使只有 1 个距离也不能写到当前目录，
+        # 否则会覆盖输入的 POSCAR（上一个版本这么做过，很危险）
+        sub = out_root / f"d{target:.2f}"
         sub.mkdir(parents=True, exist_ok=True)
 
         new_cart = shift_molecule(cart, mol_mask, delta, axis_idx)
@@ -412,6 +412,14 @@ def run_adsorb_workflow(args=None):
         if _metal_sigma is not None:
             overrides["ISMEAR"] = 1
             overrides["SIGMA"] = f"{_metal_sigma:g}"
+
+        # 全固定保护：没有任何可动原子时，弛豫毫无意义（力判据永远不满足，
+        # 会白跑几百个离子步）。自动降级为静态单点计算。
+        if sum(fixed_mask) >= total:
+            overrides["IBRION"] = -1
+            overrides["NSW"] = 0
+            print(f"  [!] 所有 {total} 个原子都被固定（零自由度）-> 自动改为单点计算"
+                  f"（IBRION=-1, NSW=0）")
 
         smart_modify_incar(incar_dst, overrides, to_disable=[])
         made.append((target, sub))
