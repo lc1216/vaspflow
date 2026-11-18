@@ -176,7 +176,8 @@ python ~/vasp/vaspflow/vaspflow.py <指令> [参数] [--no-submit]
   - **`[2]` 按原子层数**：沿真空轴自动把原子聚成层（与本层首原子坐标差 ≤ 0.5 Å 归为同层，因此层内 buckling 不会被拆开、相邻层也不会被合并），打印每层的 z 范围与原子数，再由你输入 **N** —— 从最靠近底部的一侧固定第 1 层到第 N 层。回车默认 `1`。
 **基底金属判定**：只看**被固定的那部分原子**（衬底）。若衬底元素全是金属，自动 `ISMEAR = 1`（Methfessel-Paxton）并**交互询问 `SIGMA`**（默认 `0.2`，回车即可）；若衬底含非金属（如 TiO₂ 的 O），保持模板原值不动。判定只看衬底的好处是"分子吸附在金属表面"也能正确识别（吸附分子不会被固定，不会把整体误判为非金属）。
 **K 点**：随后单独询问 K-Spacing（默认 `0.04`，`0` = 单 Gamma），并把真空法向的 k 点自动折为 1。
-**LREAL / ENCUT**：再各问一次，**默认沿用母版 INCAR**（母版没有 `LREAL` 则用 `Auto`；母版没有 `ENCUT` 则回车不覆写，沿用 POTCAR 的默认 `ENMAX`）。`ENCUT` 提示里会给出 `1.3 × max(ENMAX)` 的推荐值（来自本目录 `POTCAR`），输入数字即覆盖。
+**母版来源**：INCAR / vasp_slurm.sh / POSCAR 都按"当前目录 → 上一级 → 上两级"查找（`find_ancestor_file`）。典型布局 `Mo/{INCAR,POSCAR,...}` + `Mo/001/{POSCAR}` 时，在 `001/` 里跑 `surf` 会继承 **`Mo/INCAR`**，并打印实际来源路径。
+**LREAL / ENCUT**：再各问一次，`LREAL` 默认沿用母版（母版没有则 `Auto`）；`ENCUT` 默认取本目录 `POTCAR` 的 `1.3 × max(ENMAX)`（读不到才退回母版值），输入数字即覆盖。
 **产出**：`surf/POSCAR`（带 `Selective dynamics`，底层 `F F F`、其余 `T T T`）、`INCAR`（`ISIF=2`、`ISYM=0`、`LDIPOL/IDIPOL` 自动指向真空轴）、`KPOINTS`（真空法向 k 点折为 1）、`vasp_slurm.sh`。
 
 ### `cont [目录名]` · 别名 `restart`

@@ -17,6 +17,23 @@ from ui import TaskSubmitter
 MIN_SLAB_VACUUM = 8.0
 
 
+def find_ancestor_file(base_dir, name, max_up=2):
+    """从 base_dir 起向上查找母版文件（先 ./name，再 ../name、../../name）。
+
+    典型布局：Mo/{INCAR,POSCAR,...} 是体相母版，Mo/001/ 里放表面模型。
+    在 001/ 里跑 surf 时，需要继承的是 ../INCAR 而不是 001/INCAR。
+    """
+    p = Path(base_dir).resolve()
+    for _ in range(max_up + 1):
+        cand = p / name
+        if cand.exists() and cand.stat().st_size > 0:
+            return cand
+        if p.parent == p:
+            break
+        p = p.parent
+    return None
+
+
 def detect_vacuum_axis(cell, coords_cart):
     """自动扫描 x, y, z 轴，识别最大连续无原子空隙所在的真空层指向轴"""
     axis_names = ['x', 'y', 'z']
@@ -342,13 +359,15 @@ def run_surf_opt_workflow(args=None):
     # 5.5) LREAL 与 ENCUT：表面模型也可控。
     #      LREAL 默认沿用母版 INCAR（没有则 Auto）；ENCUT 默认沿用母版，
     #      母版没有则提示 POTCAR 推荐的 1.3 × max(ENMAX)，回车表示不覆写。
-    _parent_lreal = read_incar_value(base_dir / "INCAR", "LREAL") or "Auto"
+    _inherited_incar = find_ancestor_file(base_dir, "INCAR")
+    _parent_lreal = (read_incar_value(_inherited_incar, "LREAL")
+                     if _inherited_incar else None) or "Auto"
     print("\n" + "-" * 70)
     lreal_raw = input(f"  [?] 输入真实空间投影算符 LREAL (Auto/.FALSE./.TRUE., 回车沿用母版 {_parent_lreal}): ").strip()
     _surf_lreal = lreal_raw or _parent_lreal
 
     _enc_suggest = potcar_recommended_encut(target_dir / "POTCAR")
-    _parent_encut = read_incar_value(base_dir / "INCAR", "ENCUT")
+    _parent_encut = read_incar_value(_inherited_incar, "ENCUT") if _inherited_incar else None
 
     def _to_int(v):
         try:
@@ -376,20 +395,28 @@ def run_surf_opt_workflow(args=None):
     print("-" * 70)
 
     # 6. INCAR 继承与调整
-    parent_incar = base_dir / "INCAR"
+    # 母版 INCAR：优先当前目录，其次向上（典型是 ../INCAR —— 表面模型放在
+    # Mo/001/ 里，体相母版在 Mo/）。这样在 001/ 里跑 surf 也能继承到母版参数。
+    parent_incar = find_ancestor_file(base_dir, "INCAR") or (base_dir / "INCAR")
     dest_incar = target_dir / "INCAR"
     if parent_incar.exists() and parent_incar.resolve() != dest_incar.resolve():
-        # 隔离输出：把母版 INCAR 整体复制过去（继承全部参数）
+        # 隔离输出 / 母版在上级：把母版 INCAR 整体复制过去（继承全部参数）
         shutil.copy2(parent_incar, dest_incar)
     elif not dest_incar.exists():
         dest_incar.touch()
+    if parent_incar.exists() and parent_incar.resolve() != (base_dir / "INCAR").resolve():
+        print(f"  [+] 继承母版参数来源: {parent_incar}")
     # 原位模式：parent 与 dest 是同一个文件，原地改写即"继承 + 覆盖"
 
     parent_has_spin = False
     parent_elements = []
-    if (base_dir / "POSCAR").exists():
-        p_elems, _, _, _, _ = parse_poscar(base_dir / "POSCAR")
-        parent_elements = p_elems
+    _parent_poscar = find_ancestor_file(base_dir, "POSCAR")
+    if _parent_poscar is not None:
+        try:
+            p_elems, _, _, _, _ = parse_poscar(_parent_poscar)
+            parent_elements = p_elems
+        except SystemExit:
+            pass
 
     if parent_incar.exists():
         try:
@@ -498,7 +525,7 @@ def run_surf_opt_workflow(args=None):
 
     smart_modify_incar(dest_incar, surf_overrides, to_disable=to_disable)
 
-    _src_sbatch = base_dir / "vasp_slurm.sh"
+    _src_sbatch = find_ancestor_file(base_dir, "vasp_slurm.sh") or (base_dir / "vasp_slurm.sh")
     _dst_sbatch = target_dir / "vasp_slurm.sh"
     if _src_sbatch.exists() and _src_sbatch.resolve() != _dst_sbatch.resolve():
         shutil.copy2(_src_sbatch, _dst_sbatch)
