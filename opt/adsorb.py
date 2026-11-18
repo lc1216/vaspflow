@@ -27,6 +27,12 @@ from .surf_opt import (detect_layer_groups, detect_vacuum_axis, find_ancestor_fi
                        write_selective_poscar)
 from ui import TaskSubmitter
 
+# 重复执行时需要清空的 VASP 输出（输入文件 POSCAR/INCAR/KPOINTS/POTCAR/脚本不在其列）
+VASP_OUTPUTS = (
+    "OUTCAR", "OSZICAR", "vasp.log", "CONTCAR", "CHGCAR", "CHG", "DOSCAR",
+    "EIGENVAL", "IBZKPT", "PCDAT", "REPORT", "XDATCAR", "vasprun.xml", "WAVECAR",
+)
+
 # 色散校正选项（VASP 的 IVDW）
 VDW_OPTIONS = {
     "0": (None, "不开启"),
@@ -475,6 +481,37 @@ def run_adsorb_workflow(args=None):
                              n_free=_n_free_atoms,
                              note=f"本次自由原子 {max(_n_free_atoms, 0)} 个")
 
+    # 6.9) 重复执行时：检测上一次的产物，询问是否清空后重新生成
+    #      （默认清空 —— 否则残留的 WAVECAR/CHGCAR 会被新作业读取，或旧 OUTCAR
+    #        让人误以为新作业已经跑完）
+    _planned = [out_root / f"d{t:.2f}" for t, _d in shifts]
+    _stale = [d for d in _planned
+              if d.exists() and (any((d / n).exists() for n in VASP_OUTPUTS)
+                                 or any(d.glob("vasp_*.out")) or any(d.glob("vasp_*.err")))]
+    _overwrite = False
+    if _stale:
+        print(f"\n  [!] 有 {len(_stale)} 个目标目录已存在上一次运行的输出：")
+        for d in _stale[:6]:
+            print(f"      · {d.name}/")
+        if len(_stale) > 6:
+            print(f"      · ...（共 {len(_stale)} 个）")
+        ans = input("  [?] 清空这些目录里的 VASP 输出后重新生成？(y/n, 回车默认 y): ").strip().lower() or "y"
+        _overwrite = (ans == "y")
+        if _overwrite:
+            print("      [√] 将删除 OUTCAR/OSZICAR/WAVECAR/CHGCAR 等输出（输入文件会被重新生成）")
+            print("      ⚠️ 如果这些目录里的作业还在跑，请先 scancel 再执行本命令")
+        else:
+            print("      [√] 保留原有输出，仅覆盖输入文件")
+    # 提示：新距离列表里没有的旧 d*/ 目录不会自动删除
+    _planned_names = {d.name for d in _planned}
+    _extra = []
+    if out_root.exists():
+        _extra = [d.name for d in out_root.iterdir()
+                  if d.is_dir() and re.fullmatch(r"d\d+\.\d+", d.name) and d.name not in _planned_names]
+    if _extra:
+        print(f"\n  [i] 另有 {len(_extra)} 个目录不在本次距离列表里，未作处理：{', '.join(sorted(_extra)[:8])}")
+        print("      如需删除：rm -rf " + " ".join(sorted(_extra)[:8]))
+
     # 7) 生成各距离目录
     made = []
     for target, delta in shifts:
@@ -482,6 +519,20 @@ def run_adsorb_workflow(args=None):
         # 否则会覆盖输入的 POSCAR（上一个版本这么做过，很危险）
         sub = out_root / f"d{target:.2f}"
         sub.mkdir(parents=True, exist_ok=True)
+        if _overwrite and sub.exists():
+            for _n in VASP_OUTPUTS:
+                _p = sub / _n
+                if _p.exists():
+                    try:
+                        _p.unlink()
+                    except OSError as exc:
+                        print(f"  [!] 删除 {_p} 失败: {exc}")
+            for _pat in ("vasp_*.out", "vasp_*.err"):
+                for _p in sub.glob(_pat):
+                    try:
+                        _p.unlink()
+                    except OSError:
+                        pass
 
         new_cart = shift_molecule(cart, mol_mask, delta, axis_idx, _dx, _dy)
         fixed_mask = build_fixed_mask(slab_mask, fixed_mol_indices, total)
