@@ -225,9 +225,22 @@ def smart_modify_incar(filepath, overrides, to_disable=None):
                 else:
                     intermediate_lines.append(line)
             else:
-                # 同一键的"非最佳出现"（重复键的旧行、被注释掉的参考行）原样保留。
-                # 旧实现在这里不追加任何内容，会静默删除这些行。
-                intermediate_lines.append(line)
+                # 同一键的"非最佳出现"。
+                # 关键修复：如果是**生效的重复行**，而该键本次被改写或被禁用，
+                # 就必须把它注释掉 —— 否则 INCAR 里会同时出现两个取值的同一标签。
+                # 实测后果：模板头部 `ISPIN = 2` 与 VASPFLOW 写入的 `ISPIN = 1`
+                # 并存，用户看到"关了自旋却没生效"；VASP 对重复标签的取舍依赖
+                # 实现细节，不能指望它一定取后者。
+                key_dup = match.group(1).upper()
+                is_dup_active = not line.strip().startswith('#')
+                if (is_dup_active and key_dup in best_occ
+                        and (key_dup in to_disable or key_dup in local_overrides)):
+                    val_str = match.group(2).strip() if match.group(2) else ""
+                    desc_dup = (match.group(3) or "").strip()
+                    intermediate_lines.append(
+                        f"#{key_dup:10} = {val_str:<15} {desc_dup} # Duplicate disabled by VASPFLOW\n")
+                else:
+                    intermediate_lines.append(line)
         else:
             intermediate_lines.append(line)
             
