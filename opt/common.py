@@ -13,11 +13,13 @@ def apply_vaspkit_kpoints(target_dir, kspace_val):
         subprocess.run(['vaspkit'], cwd=target_dir, input=f"102\n2\n{kspace_val}\n", text=True, capture_output=True)
 
 
-def resolve_metal_smearing(elements, only_metals, user_inputs):
+def resolve_metal_smearing(elements, only_metals, user_inputs, what="体系"):
     """纯金属体系用金属展宽：ISMEAR 固定为 1，SIGMA 交互输入（默认 0.2）。
 
-    只在"所有元素都是金属"（`parse_poscar` 的 only_metals）时启用，非金属体系返回
-    None，让 INCAR 保持模板原值，不改变现有行为。
+    只在"所有元素都是金属"（`parse_poscar` 的 only_metals，或调用方自行判定的
+    "基底全金属"）时启用，否则返回 None，保持 INCAR 模板原值。
+
+    `what` 只影响提示文字（cell/geo 用"体系"，surf 用"基底"）。
 
     交互结果会写回 `user_inputs['sigma']`，因此：
     * `cell` 只问一次；
@@ -27,7 +29,7 @@ def resolve_metal_smearing(elements, only_metals, user_inputs):
         return None
     sig = user_inputs.get('sigma')
     if sig is None:
-        print(f"\n[*] 检测到体系仅含金属元素（{' '.join(elements)}），按金属处理：")
+        print(f"\n[*] 检测到{what}仅含金属元素（{' '.join(elements)}），按金属处理：")
         print("    ISMEAR 将自动设为 1（Methfessel-Paxton），SIGMA 请你确认。")
         raw = input("  [?] 输入 SIGMA（eV，回车默认 0.2）: ").strip() or "0.2"
         try:

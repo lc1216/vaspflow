@@ -7,8 +7,8 @@ import subprocess
 import numpy as np
 from pathlib import Path
 
-from core import parse_poscar, setup_magmom_and_u, smart_modify_incar, TM_DATA, TRANSITION_METALS
-from .common import apply_vaspkit_kpoints
+from core import parse_poscar, setup_magmom_and_u, smart_modify_incar, TM_DATA, TRANSITION_METALS, NON_METALS
+from .common import apply_vaspkit_kpoints, resolve_metal_smearing
 from ui import TaskSubmitter
 
 
@@ -338,6 +338,23 @@ def run_surf_opt_workflow(args=None):
     }
 
     to_disable = ['SPRING', 'IMAGES', 'LCLIMB', 'ICHAIN', 'IOPT', 'POTIM']
+
+    # 基底金属判定：只看**被固定的那部分原子**（衬底）。
+    # 这样既能覆盖纯金属 slab，也能覆盖"分子吸附在金属表面"——吸附分子不会被固定，
+    # 因此不会把整体判定成非金属。判为金属则自动 ISMEAR=1 并交互确认 SIGMA。
+    _per_atom_elements = []
+    for _el, _cnt in zip(surf_elements, surf_counts):
+        _per_atom_elements.extend([_el] * int(_cnt))
+    _substrate_elements = sorted({_per_atom_elements[i]
+                                  for i, _f in enumerate(fixed_mask) if _f})
+    _substrate_is_metal = bool(_substrate_elements) and all(
+        _el not in NON_METALS for _el in _substrate_elements)
+
+    _metal_sigma = resolve_metal_smearing(_substrate_elements, _substrate_is_metal,
+                                          {}, what="基底")
+    if _metal_sigma is not None:
+        surf_overrides['ISMEAR'] = 1
+        surf_overrides['SIGMA'] = f"{_metal_sigma:g}"
 
     if parent_has_spin:
         parent_mag_dict, parent_u_dict = parse_parent_magnetic_and_u(parent_incar, parent_elements)

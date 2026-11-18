@@ -18,6 +18,11 @@ except ImportError:
     ase_read = ase_write = find_mic = NEB = None
     ASE_AVAILABLE = False
 
+# 非金属元素（含类金属与惰性气体），用于"纯金属体系"判定。
+# 放在模块级：parse_poscar 与 surf 的"基底金属"判定共用同一份定义。
+NON_METALS = {'H', 'He', 'B', 'C', 'N', 'O', 'F', 'Ne', 'Si', 'P', 'S', 'Cl', 'Ar',
+              'As', 'Se', 'Br', 'Kr', 'Te', 'I', 'Xe', 'At', 'Rn'}
+
 TM_DATA = {
     'Sc': {'mag': 1.0, 'u_default': 0.0, 'u_range': '0.0 - 3.0'},
     'Ti': {'mag': 2.0, 'u_default': 3.0, 'u_range': '2.5 - 4.0'},
@@ -115,7 +120,6 @@ def parse_poscar(poscar_path="POSCAR"):
         
     total_atoms = sum(counts)
     has_tm = any(el in TRANSITION_METALS for el in elements)
-    NON_METALS = {'H', 'He', 'B', 'C', 'N', 'O', 'F', 'Ne', 'Si', 'P', 'S', 'Cl', 'Ar', 'As', 'Se', 'Br', 'Kr', 'Te', 'I', 'Xe', 'At', 'Rn'}
     only_metals = all(el not in NON_METALS for el in elements)
     return elements, counts, has_tm, total_atoms, only_metals
 
