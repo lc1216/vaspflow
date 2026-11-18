@@ -518,21 +518,14 @@ def run_adsorb_workflow(args=None):
         # 永远建 d<距离>/ 子目录：即使只有 1 个距离也不能写到当前目录，
         # 否则会覆盖输入的 POSCAR（上一个版本这么做过，很危险）
         sub = out_root / f"d{target:.2f}"
-        sub.mkdir(parents=True, exist_ok=True)
         if _overwrite and sub.exists():
-            for _n in VASP_OUTPUTS:
-                _p = sub / _n
-                if _p.exists():
-                    try:
-                        _p.unlink()
-                    except OSError as exc:
-                        print(f"  [!] 删除 {_p} 失败: {exc}")
-            for _pat in ("vasp_*.out", "vasp_*.err"):
-                for _p in sub.glob(_pat):
-                    try:
-                        _p.unlink()
-                    except OSError:
-                        pass
+            # 整目录清空重建：旧的 POTCAR 也是组分绑定的（可能是干净 slab 的
+            # 1 物种版本），只删 VASP 输出而保留 POTCAR 会让新作业继续用错文件。
+            try:
+                shutil.rmtree(sub)
+            except OSError as exc:
+                print(f"  [!] 清空 {sub} 失败: {exc}")
+        sub.mkdir(parents=True, exist_ok=True)
 
         new_cart = shift_molecule(cart, mol_mask, delta, axis_idx, _dx, _dy)
         fixed_mask = build_fixed_mask(slab_mask, fixed_mol_indices, total)
@@ -554,15 +547,14 @@ def run_adsorb_workflow(args=None):
                 shutil.copy2(srcdir, sub / name)
 
         # POTCAR：只能来自同结构，否则就地用 vaspkit(103) 生成，并校验物种数
+        # POTCAR 一律在目标目录用 vaspkit(103) 生成 —— 它是组分绑定的，
+        # 复制上级的（可能是干净 slab 的 1 物种版本）会直接让作业失败。
         potcar_dst = sub / "POTCAR"
-        if potcar_src is not None and Path(potcar_src).resolve() != potcar_dst.resolve():
-            shutil.copy2(potcar_src, potcar_dst)
-        if not potcar_dst.exists():
-            try:
-                subprocess.run(["vaspkit"], cwd=sub, input="103\n", text=True,
-                               capture_output=True, timeout=180)
-            except Exception as exc:
-                print(f"  [!] 调用 vaspkit 生成 POTCAR 失败: {exc}")
+        try:
+            subprocess.run(["vaspkit"], cwd=sub, input="103\n", text=True,
+                           capture_output=True, timeout=180)
+        except Exception as exc:
+            print(f"  [!] 调用 vaspkit 生成 POTCAR 失败: {exc}")
         # 统计 POTCAR 里的物种数：优先数 TITEL（标准写法），退化时数 PAW 头
         def _count_species(text):
             lines = text.splitlines()
