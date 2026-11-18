@@ -174,11 +174,42 @@ def parse_distance_spec(text):
     return vals, desc
 
 
-def shift_molecule(cart, mol_mask, delta, axis_idx=2):
-    """把分子整体沿真空轴平移 delta（刚性平移，保持分子内部结构）。"""
+def shift_molecule(cart, mol_mask, delta, axis_idx=2, dx=0.0, dy=0.0):
+    """把分子整体平移：沿真空轴 delta（距离），横向 (dx, dy)（对齐用）。
+
+    刚性平移 —— 基底不动，分子内部相对位置不变。
+    """
     out = np.array(cart, dtype=float, copy=True)
+    lateral = [i for i in range(3) if i != axis_idx]
     out[mol_mask, axis_idx] += delta
+    out[mol_mask, lateral[0]] += dx
+    out[mol_mask, lateral[1]] += dy
     return out
+
+
+def align_to_nearest_surface_atom(cart, slab_mask, z_surface, ref_index,
+                                  axis_idx=2, layer_tol=1.0):
+    """把参考原子横向对齐到"正下方最近的基底顶层原子"。
+
+    只改横向（与真空轴垂直的两个分量），纵向由距离扫描控制。
+    返回 (dx, dy, 表面原子索引)；找不到返回 None。
+
+    注意 slab_mask 必须传**完整基底**（不是"被固定的那几层"），
+    否则 N=1 时会拿埋在最底下的那一层当表面。
+    """
+    cart = np.asarray(cart, dtype=float)
+    lateral = [i for i in range(3) if i != axis_idx]
+    z = cart[:, axis_idx]
+    top = [i for i in range(len(cart))
+           if slab_mask[i] and z[i] >= float(z_surface) - layer_tol]
+    if not top:
+        top = [i for i in range(len(cart)) if slab_mask[i]]
+    if not top:
+        return None
+    ref_lat = cart[ref_index, lateral]
+    best = min(top, key=lambda i: float(np.hypot(*(cart[i, lateral] - ref_lat))))
+    d = cart[best, lateral] - ref_lat
+    return float(d[0]), float(d[1]), int(best)
 
 
 def reference_atom(mol_atoms, cart, axis_idx=2):
@@ -288,6 +319,7 @@ def run_adsorb_workflow(args=None):
     for li, (lo, hi, idxs) in enumerate(groups, 1):
         span = f"{lo:.3f} Å" if abs(hi - lo) < 1e-6 else f"{lo:.3f} ~ {hi:.3f} Å"
         print(f"       第 {li:>2d} 层: {span:<22s} 原子数 {len(idxs):>3d}")
+    _full_slab_mask = np.asarray(slab_mask, dtype=bool).copy()   # 对齐时要用完整基底
     n_layer_raw = input(f"  [?] 固定基底底部层数 N (1-{len(groups)}, 回车默认 1): ").strip() or "1"
     n_layer = int(n_layer_raw) if n_layer_raw.isdigit() else 1
     n_layer = max(1, min(n_layer, len(groups)))
@@ -360,6 +392,24 @@ def run_adsorb_workflow(args=None):
     else:
         shifts = [(0.0, 0.0)]
 
+    # 6.2) 横向对齐：把参考原子放到"正下方最近的基底顶层原子"正上方
+    _dx = _dy = 0.0
+    _align_target = None
+    if mol_atoms:
+        ans = input("\n  [?] 是否把参考原子横向对齐到正下方最近的表面原子？"
+                    "(y/n, 回车默认 y): ").strip().lower() or "y"
+        if ans == "y":
+            got = align_to_nearest_surface_atom(cart, _full_slab_mask, z_surface,
+                                                ref_index, axis_idx)
+            if got is None:
+                print("  [!] 没找到可对齐的表面原子，保持原位置")
+            else:
+                _dx, _dy, _align_target = got
+                print(f"      [√] 对齐到 {labels[_align_target]}："
+                      f"分子横向平移 dx={_dx:+.3f} Å, dy={_dy:+.3f} Å")
+        else:
+            print("      [√] 保持原始横向位置")
+
     # 5) 色散校正
     print("\n  [?] 是否开启色散校正（吸附能必需）:")
     for k, (_v, label) in VDW_OPTIONS.items():
@@ -421,7 +471,7 @@ def run_adsorb_workflow(args=None):
         sub = out_root / f"d{target:.2f}"
         sub.mkdir(parents=True, exist_ok=True)
 
-        new_cart = shift_molecule(cart, mol_mask, delta, axis_idx)
+        new_cart = shift_molecule(cart, mol_mask, delta, axis_idx, _dx, _dy)
         fixed_mask = build_fixed_mask(slab_mask, fixed_mol_indices, total)
 
         # POSCAR（Selective dynamics）
