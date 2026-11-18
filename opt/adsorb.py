@@ -15,6 +15,7 @@
 """
 import re
 import shutil
+import subprocess
 from pathlib import Path
 
 import numpy as np
@@ -421,7 +422,11 @@ def run_adsorb_workflow(args=None):
 
     # 6) 电子/离子参数（继承母版，必要时覆盖）
     inherited_incar = find_ancestor_file(base_dir, "INCAR", prefer_parent=True)
-    potcar_src = find_ancestor_file(base_dir, "POTCAR", prefer_parent=True)
+    # POTCAR 是**组分绑定**的：必须与当前 POSCAR 的物种严格一致。
+    # 只能取当前目录（吸附模型本身）的 POTCAR；没有就稍后用 vaspkit 就地生成。
+    # ⚠️ 绝不能用上级干净 slab 的 POTCAR —— 物种数不同会让 VASP 报
+    #    "number of potentials on File POTCAR incompatible with number of species"。
+    potcar_src = (base_dir / "POTCAR") if (base_dir / "POTCAR").exists() else None
     kpoints_src = find_ancestor_file(base_dir, "KPOINTS", prefer_parent=True)
     slurm_src = find_ancestor_file(base_dir, "vasp_slurm.sh", prefer_parent=True)
 
@@ -492,11 +497,40 @@ def run_adsorb_workflow(args=None):
             comment=f"Adsorption d={target:.3f} A (ref {labels[ref_index] if mol_atoms else '-'})",
         )
 
-        # KPOINTS / POTCAR / vasp_slurm.sh 继承
-        for name, srcdir in (("KPOINTS", kpoints_src), ("POTCAR", potcar_src),
-                             ("vasp_slurm.sh", slurm_src)):
+        # KPOINTS / vasp_slurm.sh 继承（这两个与组分无关）
+        for name, srcdir in (("KPOINTS", kpoints_src), ("vasp_slurm.sh", slurm_src)):
             if srcdir is not None and Path(srcdir).resolve() != (sub / name).resolve():
                 shutil.copy2(srcdir, sub / name)
+
+        # POTCAR：只能来自同结构，否则就地用 vaspkit(103) 生成，并校验物种数
+        potcar_dst = sub / "POTCAR"
+        if potcar_src is not None and Path(potcar_src).resolve() != potcar_dst.resolve():
+            shutil.copy2(potcar_src, potcar_dst)
+        if not potcar_dst.exists():
+            try:
+                subprocess.run(["vaspkit"], cwd=sub, input="103\n", text=True,
+                               capture_output=True, timeout=180)
+            except Exception as exc:
+                print(f"  [!] 调用 vaspkit 生成 POTCAR 失败: {exc}")
+        # 统计 POTCAR 里的物种数：优先数 TITEL（标准写法），退化时数 PAW 头
+        def _count_species(text):
+            lines = text.splitlines()
+            n = sum(1 for ln in lines if ln.strip().startswith("TITEL"))
+            if n:
+                return n
+            return sum(1 for ln in lines
+                       if re.match(r"^\s*(PAW|TITEL)\b", ln) and "ENMAX" not in ln)
+        n_titel = 0
+        if potcar_dst.exists():
+            try:
+                n_titel = _count_species(potcar_dst.read_text(encoding="utf-8", errors="ignore"))
+            except OSError:
+                n_titel = 0
+        if n_titel != len(elements):
+            print(f"  [!] {sub.name}: POTCAR 物种数 {n_titel} 与 POSCAR 的 {len(elements)} 不一致，"
+                  f"跳过提交（否则 VASP 会报 'number of potentials incompatible'）")
+            print(f"      请在该目录确认 POTCAR（可手工运行 vaspkit 103 生成）")
+            continue
 
         # 用**同结构**的 CHGCAR/WAVECAR 热启动（每个距离目录各复制一份，互不影响）
         for _name, _seed in (("CHGCAR", _seed_chgcar), ("WAVECAR", _seed_wavecar)):

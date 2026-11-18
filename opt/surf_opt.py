@@ -18,7 +18,7 @@ from ui import TaskSubmitter
 MIN_SLAB_VACUUM = 8.0
 
 
-def find_ancestor_file(base_dir, name, max_up=2, prefer_parent=True):
+def find_ancestor_file(base_dir, name, max_up=4, prefer_parent=True):
     """查找母版文件。
 
     `prefer_parent=True`（默认）时**从上级开始**向下找：../name、../../name，最后才 ./name。
@@ -27,7 +27,7 @@ def find_ancestor_file(base_dir, name, max_up=2, prefer_parent=True):
     （典型症状：ALGO / NELM 明明母版是 Normal / 200，结果继承了上一轮的
     Fast / 90）。母版在本级、上级没有该文件时仍会回退到 ./name。
 
-    典型布局：Mo/{INCAR,POSCAR,...} 是体相母版，Mo/001/ 里放表面模型。
+    典型布局：Mo/{INCAR,POSCAR,...} 是体相母版；Mo/001/ 放表面模型，\n    Mo/001/o/H2O/ 这类三层嵌套也能向上找到母版（max_up 默认 4）。
     """
     base = Path(base_dir).resolve()
     candidates = []
