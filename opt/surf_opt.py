@@ -12,6 +12,11 @@ from .common import apply_vaspkit_kpoints, resolve_metal_smearing
 from ui import TaskSubmitter
 
 
+# 回退到 POSCAR 时用于确认"它确实是平板模型"的最小真空层厚度（Å）。
+# 体相结构的最大连续空隙通常只有 1–3 Å；平板模型一般 ≥ 10 Å。
+MIN_SLAB_VACUUM = 8.0
+
+
 def detect_vacuum_axis(cell, coords_cart):
     """自动扫描 x, y, z 轴，识别最大连续无原子空隙所在的真空层指向轴"""
     axis_names = ['x', 'y', 'z']
@@ -145,12 +150,20 @@ def run_surf_opt_workflow(args=None):
     print(f" 🧭 VASPFLOW SURF: 表面平板模型定向固定与结构弛豫 ➡️ [ 目标执行区: ./{target_folder}/ ]")
     print("=" * 90)
 
-    # 1. 严格锁定读取 POSCAR_surf 结构文件
+    # 1. 结构文件：优先 POSCAR_surf；没有则回退到 POSCAR（稍后用真空层厚度校验）
     src_structure = base_dir / "POSCAR_surf"
+    fallback_from_poscar = False
     if not src_structure.exists() or src_structure.stat().st_size == 0:
-        print("[-] 错误: 当前目录下未检测到有效的表面模型文件 【POSCAR_surf】！")
-        print("    👉 请将构建好的表面结构重命名为 POSCAR_surf 后重新运行。")
-        return
+        cand = base_dir / "POSCAR"
+        if cand.exists() and cand.stat().st_size > 0:
+            src_structure = cand
+            fallback_from_poscar = True
+            print("[*] 未发现 【POSCAR_surf】，改用当前目录的 【POSCAR】"
+                  "（随后会校验真空层厚度确认它是平板模型）")
+        else:
+            print("[-] 错误: 当前目录下未检测到有效的表面模型文件！")
+            print("    👉 请将构建好的表面结构命名为 POSCAR_surf 或 POSCAR 后重新运行。")
+            return
 
     print(f"[*] 成功定位表面结构源文件: {src_structure.name}")
     print(f"[*] 正在从输入结构中流式解耦晶格几何...")
@@ -189,6 +202,16 @@ def run_surf_opt_workflow(args=None):
     print(f"\n[+] 自动晶格空间扫描完成:")
     print(f"    • 检出真空层法向轴 : 【{vac_axis_name.upper()} 轴】 (连续真空区域厚度达: {max_gap:.3f} Å)")
     print(f"    • 表面平板原子总数 : {total_atoms} 个")
+
+    # 回退到 POSCAR 时，用真空层厚度确认它确实是平板模型（体相结构不该被当 slab）
+    if fallback_from_poscar:
+        if max_gap < MIN_SLAB_VACUUM:
+            print(f"\n[-] 【POSCAR】看起来不是表面平板模型：最大连续空隙仅 {max_gap:.3f} Å"
+                  f"（低于判定阈值 {MIN_SLAB_VACUUM:.1f} Å）。")
+            print("    👉 体相结构请用 cell/geo；确属表面模型的话请在法向补齐真空层，")
+            print("       或显式命名为 POSCAR_surf 后重试（该名字不做真空层校验）。")
+            return
+        print(f"    [√] 真空层校验通过（{max_gap:.3f} Å ≥ {MIN_SLAB_VACUUM:.1f} Å），按平板模型继续。")
 
     axis_coords = coords_cart[:, vac_axis_idx]
     min_coord = float(np.min(axis_coords))
@@ -262,8 +285,13 @@ def run_surf_opt_workflow(args=None):
     target_dir.mkdir(parents=True, exist_ok=True)
     dest_poscar = target_dir / "POSCAR"
 
-    shutil.move(str(src_structure), str(dest_poscar))
-    print(f"  [+] 已将 【POSCAR_surf】 移动并重命名为: ./{target_folder}/POSCAR")
+    if fallback_from_poscar:
+        # 回退场景：母版 POSCAR 还要留给 cell/geo 等流程，复制而不是移动
+        shutil.copy2(src_structure, dest_poscar)
+        print(f"  [+] 已从 【POSCAR】 复制表面结构至: ./{target_folder}/POSCAR（原 POSCAR 保留）")
+    else:
+        shutil.move(str(src_structure), str(dest_poscar))
+        print(f"  [+] 已将 【POSCAR_surf】 移动并重命名为: ./{target_folder}/POSCAR")
 
     write_selective_poscar(
         output_path=dest_poscar,
