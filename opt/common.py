@@ -13,6 +13,35 @@ def apply_vaspkit_kpoints(target_dir, kspace_val):
         subprocess.run(['vaspkit'], cwd=target_dir, input=f"102\n2\n{kspace_val}\n", text=True, capture_output=True)
 
 
+def resolve_metal_smearing(elements, only_metals, user_inputs):
+    """纯金属体系用金属展宽：ISMEAR 固定为 1，SIGMA 交互输入（默认 0.2）。
+
+    只在"所有元素都是金属"（`parse_poscar` 的 only_metals）时启用，非金属体系返回
+    None，让 INCAR 保持模板原值，不改变现有行为。
+
+    交互结果会写回 `user_inputs['sigma']`，因此：
+    * `cell` 只问一次；
+    * `defect_opt` 那种在循环里反复调用 `deploy_single_cell_calc` 的流程也只问一次。
+    """
+    if not only_metals:
+        return None
+    sig = user_inputs.get('sigma')
+    if sig is None:
+        print(f"\n[*] 检测到体系仅含金属元素（{' '.join(elements)}），按金属处理：")
+        print("    ISMEAR 将自动设为 1（Methfessel-Paxton），SIGMA 请你确认。")
+        raw = input("  [?] 输入 SIGMA（eV，回车默认 0.2）: ").strip() or "0.2"
+        try:
+            sig = float(raw)
+        except ValueError:
+            print(f"  [!] 无法解析 '{raw}'，回落到默认值 0.2")
+            sig = 0.2
+        if sig <= 0:
+            print("  [!] SIGMA 必须为正数，回落到默认值 0.2")
+            sig = 0.2
+        user_inputs['sigma'] = sig
+    return sig
+
+
 def deploy_single_cell_calc(target_dir, base_dir, spin_choice, user_inputs, parent_ldauu_vals=None, inherit_parent_incar=False):
     """
     通用单胞计算环境装配（保持完全解耦）:
@@ -79,6 +108,13 @@ def deploy_single_cell_calc(target_dir, base_dir, spin_choice, user_inputs, pare
                             enmax_vals.append(float(match.group(1)))
             if enmax_vals:
                 overrides['ENCUT'] = int(max(enmax_vals) * 1.3)
+
+    # 5.5) 纯金属体系：自动切到金属展宽（ISMEAR=1），SIGMA 交互确认（默认 0.2）
+    #      放在自旋分支之前 —— 纯金属无论开不开自旋都按金属展宽处理。
+    metal_sigma = resolve_metal_smearing(p_elements, p_only_metals, user_inputs)
+    if metal_sigma is not None:
+        overrides['ISMEAR'] = 1
+        overrides['SIGMA'] = f"{metal_sigma:g}"
 
     # 6. 处理自旋极化与 MAGMOM 重排
     if spin_choice == 'y':

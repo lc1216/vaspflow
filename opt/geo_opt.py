@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 import shutil
 from pathlib import Path
-from core import get_fft_grid_from_outcar, smart_modify_incar
-from .common import apply_vaspkit_kpoints
+from core import get_fft_grid_from_outcar, smart_modify_incar, parse_poscar
+from .common import apply_vaspkit_kpoints, resolve_metal_smearing
 from ui import TaskSubmitter
 
 
@@ -58,6 +58,17 @@ def run_geo_workflow(args=None):
     if grid:
         overrides.update(grid)
         print(f"  [√] [FFT格点互锁成功] 成功锁定并缝合了母版的三维精细空间网格尺寸: {grid}")
+
+    # 纯金属体系：自动切到金属展宽（ISMEAR=1），SIGMA 交互确认（默认 0.2）
+    try:
+        g_elements, _, _, _, g_only_metals = parse_poscar(target_dir / "POSCAR")
+        metal_sigma = resolve_metal_smearing(g_elements, g_only_metals, {})
+        if metal_sigma is not None:
+            overrides['ISMEAR'] = 1
+            overrides['SIGMA'] = f"{metal_sigma:g}"
+    except SystemExit:
+        # parse_poscar 对坏 POSCAR 会 sys.exit；这里不阻断整个流程，交给 VASP 自己报
+        pass
 
     incar_target = target_dir / "INCAR"
     if not incar_target.exists():
