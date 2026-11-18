@@ -1,0 +1,437 @@
+# -*- coding: utf-8 -*-
+"""吸附构型距离扫描（adsorb）。
+
+职责：在已有 slab（可含初始吸附分子）上，按用户指定的"分子参考原子到基底表面的
+距离"生成一系列构型目录，每个目录里固定基底（并可固定分子/分子中的指定原子），
+继承母版 INCAR 与作业脚本，批量提交结构优化。
+
+核心约定
+- 基底 = 位于底部的若干原子层（层检测复用 surf 的 detect_layer_groups）
+- 分子 = 不属于"基底元素"的原子；若基底与分子共元素（如 H2O/TiO2 的 O），
+  可交互确认/纠正
+- 距离基准：参考原子的 z 减去"基底顶层平均 z"；参考原子默认取被固定的分子原子，
+  未固定时取分子中最低的原子
+- 平移：整体刚性平移分子，保持分子内部相对位置不变
+"""
+import re
+import shutil
+from pathlib import Path
+
+import numpy as np
+
+from core import smart_modify_incar, NON_METALS
+from .common import potcar_recommended_encut, read_incar_value, resolve_metal_smearing
+from .surf_opt import (detect_layer_groups, detect_vacuum_axis, find_ancestor_file,
+                       write_selective_poscar)
+from ui import TaskSubmitter
+
+# 色散校正选项（VASP 的 IVDW）
+VDW_OPTIONS = {
+    "0": (None, "不开启"),
+    "1": (11, "DFT-D3(BJ)  IVDW=11（最常用）"),
+    "2": (12, "DFT-D3      IVDW=12"),
+    "3": (21, "TS/HI       IVDW=21"),
+    "4": (20, "TS          IVDW=20"),
+}
+
+
+def read_poscar_full(path):
+    """读 POSCAR，返回 dict(elements, counts, cell, frac, cart, comment)。"""
+    raw = [l.strip() for l in Path(path).read_text(encoding="utf-8", errors="ignore").splitlines() if l.strip()]
+    comment = raw[0]
+    scale = float(raw[1])
+    cell = np.array([[float(x) for x in raw[i].split()[:3]] for i in range(2, 5)]) * scale
+
+    line5 = raw[5].split()
+    if line5[0].isalpha():
+        elements = line5
+        counts = [int(x) for x in raw[6].split()]
+        idx = 7
+    else:
+        counts = [int(x) for x in line5]
+        elements = [f"X{i+1}" for i in range(len(counts))]
+        idx = 6
+
+    if raw[idx].lower().startswith("s"):      # Selective dynamics
+        idx += 1
+    coord_type = raw[idx].lower()
+    idx += 1
+
+    n = sum(counts)
+    vals = np.array([[float(x) for x in raw[idx + i].split()[:3]] for i in range(n)])
+    if coord_type.startswith(("d", "f")):
+        frac, cart = vals, vals @ cell
+    else:
+        cart, frac = vals, vals @ np.linalg.inv(cell)
+    frac = frac % 1.0                        # 折回原胞
+    cart = frac @ cell
+    return {"elements": elements, "counts": counts, "cell": cell,
+            "frac": frac, "cart": cart, "comment": comment}
+
+
+def expand_elements(elements, counts):
+    """按 POSCAR 的分组顺序展开成逐原子元素列表。"""
+    out = []
+    for el, c in zip(elements, counts):
+        out.extend([el] * int(c))
+    return out
+
+
+def atom_labels(elements, counts):
+    """逐原子标签：同种元素按出现顺序编号，如 Mo1..Mo48、O1、H1、H2。"""
+    counter = {}
+    labels = []
+    for el in expand_elements(elements, counts):
+        counter[el] = counter.get(el, 0) + 1
+        labels.append(f"{el}{counter[el]}")
+    return labels
+
+
+def classify_slab_and_molecule(cart, elements, counts, axis_idx=2, layer_tol=0.5):
+    """把原子分成基底与分子。
+
+    规则：
+    1. 沿真空轴分层；
+    2. 基底元素 = **最底层**原子的元素集合；
+    3. 基底原子 = 元素属于基底元素 **且** z 不高于"基底顶层"；
+       基底顶层 = 从底部往上、层内原子数不少于总原子数 5% 的最后一层。
+       这样即使分子与基底共元素（H2O/TiO2 的 O），位于基底之上的那部分仍归为分子。
+    返回 dict(slab_mask, mol_mask, slab_elements, mol_atoms, z_surface, layers)。
+    """
+    cart = np.asarray(cart, dtype=float)
+    per_atom = expand_elements(elements, counts)
+    z = cart[:, axis_idx]
+    groups = detect_layer_groups(z, tol=layer_tol)
+
+    slab_elements = sorted({per_atom[i] for i in groups[0][2]}) if groups else []
+
+    # 基底顶层：只在"含有基底元素"的层里找，取其中原子数不低于总数 5% 的最后一层。
+    # 只看基底元素是关键 —— 否则像 Mo + H2O 这种体系，分子的 H 层（原子数也够阈值）
+    # 会被当成"基底顶面"，导致参考面跑到分子上方、距离算成负数。
+    threshold = max(1, int(0.05 * len(per_atom)))
+    z_surface = float(np.max(z))
+    for _lo, _hi, idxs in groups:
+        sub_idxs = [i for i in idxs if per_atom[i] in slab_elements]
+        if len(sub_idxs) >= threshold:
+            z_surface = float(np.mean(z[sub_idxs]))
+
+    slab_mask = np.zeros(len(per_atom), dtype=bool)
+    for i, el in enumerate(per_atom):
+        if el in slab_elements and z[i] <= z_surface + layer_tol:
+            slab_mask[i] = True
+    mol_mask = ~slab_mask
+
+    labels = atom_labels(elements, counts)
+    mol_atoms = [(i, labels[i], per_atom[i]) for i in range(len(per_atom)) if mol_mask[i]]
+    return {
+        "slab_mask": slab_mask,
+        "mol_mask": mol_mask,
+        "slab_elements": slab_elements,
+        "mol_atoms": mol_atoms,
+        "z_surface": z_surface,
+        "layers": groups,
+        "per_atom": per_atom,
+        "labels": labels,
+    }
+
+
+def parse_distance_spec(text):
+    """解析距离列表。
+
+    支持：
+      "2 3.5 0.1"      -> 2.0 .. 3.5 步长 0.1
+      "2,2.1,2.2,2.5"  -> 手写列表
+      "2.0"            -> 单个值
+    返回 (列表, 描述字符串)；非法返回 (None, 错误信息)。
+    """
+    s = (text or "").strip()
+    if not s:
+        return None, "输入为空"
+    nums = [float(x) for x in re.findall(r"[-+]?\d*\.?\d+", s)]
+    if not nums:
+        return None, "没有识别到数字"
+
+    if len(nums) == 1:
+        vals, desc = [nums[0]], f"单点 {nums[0]:.3f} Å"
+    elif len(nums) == 2:
+        lo, hi = sorted(nums)
+        vals, desc = [lo, hi], f"两点 {lo:.3f}, {hi:.3f} Å"
+    elif len(nums) == 3 and ("," not in s):
+        lo, hi, step = nums
+        if step <= 0:
+            return None, "步长必须为正"
+        lo, hi = sorted((lo, hi))
+        n = int(round((hi - lo) / step)) + 1
+        if n <= 0 or n > 200:
+            return None, f"点数异常（{n}），请检查范围与步长"
+        vals = [round(lo + k * step, 6) for k in range(n)]
+        desc = f"{lo:.3f} → {hi:.3f} 步长 {step:.3f}，共 {len(vals)} 个"
+    else:
+        vals = sorted(set(round(v, 6) for v in nums))
+        desc = f"手写列表，共 {len(vals)} 个"
+    if any(v <= 0 for v in vals):
+        return None, "距离必须为正数"
+    return vals, desc
+
+
+def shift_molecule(cart, mol_mask, delta, axis_idx=2):
+    """把分子整体沿真空轴平移 delta（刚性平移，保持分子内部结构）。"""
+    out = np.array(cart, dtype=float, copy=True)
+    out[mol_mask, axis_idx] += delta
+    return out
+
+
+def reference_atom(mol_atoms, cart, axis_idx=2):
+    """未指定固定原子时，参考原子取分子中沿真空轴最低的原子。"""
+    if not mol_atoms:
+        return None
+    return min(mol_atoms, key=lambda t: cart[t[0], axis_idx])
+
+
+def molecule_surface_distance(cart, ref_index, z_surface, axis_idx=2):
+    return float(cart[ref_index, axis_idx]) - float(z_surface)
+
+
+def build_fixed_mask(slab_mask, fixed_mol_indices, total):
+    mask = [bool(x) for x in slab_mask]
+    for i in fixed_mol_indices:
+        mask[i] = True
+    return mask
+
+
+def run_adsorb_workflow(args=None):
+    """吸附距离扫描主流程。"""
+    base_dir = Path(".")
+    target_folder = args[0] if (args and len(args) > 0) else None
+    out_root = base_dir / target_folder if target_folder else base_dir
+
+    print("\n" + "=" * 90)
+    print(" 🧪 VASPFLOW ADSORB: 吸附构型距离扫描（固定基底 / 可选固定分子）")
+    print("=" * 90)
+
+    # 1) 结构文件：当前目录 POSCAR 优先，其次向上找
+    src = base_dir / "POSCAR"
+    if not src.exists() or src.stat().st_size == 0:
+        src = find_ancestor_file(base_dir, "POSCAR", prefer_parent=True)
+    if src is None:
+        print("[-] 错误：找不到 POSCAR（当前目录与上级都没有）")
+        return
+    print(f"[*] 吸附模型来源: {src}")
+
+    pos = read_poscar_full(src)
+    cell, elements, counts = pos["cell"], pos["elements"], pos["counts"]
+    cart = pos["cart"]
+    total = len(cart)
+
+    axis_idx, axis_name, max_gap = detect_vacuum_axis(cell, cart)
+    print(f"[*] 真空轴: {axis_name.upper()} 轴（连续真空 {max_gap:.3f} Å），原子总数 {total}")
+
+    info = classify_slab_and_molecule(cart, elements, counts, axis_idx)
+    slab_mask, mol_mask = info["slab_mask"], info["mol_mask"]
+    per_atom, labels = info["per_atom"], info["labels"]
+    mol_atoms = info["mol_atoms"]
+    z_surface = info["z_surface"]
+
+    print(f"\n[+] 组成识别：")
+    print(f"    • 基底元素   : {' '.join(info['slab_elements'])}")
+    print(f"    • 基底原子数 : {int(slab_mask.sum())}")
+    print(f"    • 分子原子   : {len(mol_atoms)} 个", end="")
+    if mol_atoms:
+        print("  ->  " + ", ".join(f"{lab}(z={cart[i, axis_idx]:.2f}Å)" for i, lab, _ in mol_atoms))
+        print(f"    • 基底表面参考面: {axis_name.upper()} = {z_surface:.3f} Å（基底顶层平均）")
+    else:
+        print("  （没有识别到分子，将只做基底弛豫）")
+
+    if mol_atoms:
+        ans = input("\n  [?] 分子识别是否正确？(y/n, 回车默认 y): ").strip().lower() or "y"
+        if ans != "y":
+            print("  [!] 请手工把分子原子改成不属于基底元素，或把它们放到基底顶层之上后重跑。")
+            print("      当前判据：基底元素 = 最底层的元素集合；分子 = 元素不在基底元素中，"
+                  "或 z 高于基底顶层 + 0.5 Å。")
+            return
+
+    # 2) 基底固定层数
+    groups = info["layers"]
+    print(f"\n  [*] 沿 {axis_name.upper()} 轴检出 【{len(groups)}】 个原子层")
+    for li, (lo, hi, idxs) in enumerate(groups, 1):
+        span = f"{lo:.3f} Å" if abs(hi - lo) < 1e-6 else f"{lo:.3f} ~ {hi:.3f} Å"
+        print(f"       第 {li:>2d} 层: {span:<22s} 原子数 {len(idxs):>3d}")
+    n_layer_raw = input(f"  [?] 固定基底底部层数 N (1-{len(groups)}, 回车默认 1): ").strip() or "1"
+    n_layer = int(n_layer_raw) if n_layer_raw.isdigit() else 1
+    n_layer = max(1, min(n_layer, len(groups)))
+    # 按用户选定的层数**重建**基底固定掩码（classify 给的 slab_mask 是"全部基底候选"，
+    # 直接沿用会把所有基底原子都固定住，层数选择就失效了）
+    slab_mask = np.zeros(total, dtype=bool)
+    for _lo, _hi, idxs in groups[:n_layer]:
+        for i in idxs:
+            if not mol_mask[i]:
+                slab_mask[i] = True
+
+    # 3) 分子固定方式
+    fixed_mol_indices = []
+    mol_mode = "0"
+    ref_index = None
+    if mol_atoms:
+        print("\n  [?] 分子如何处理：")
+        print("      [0] 完全不固定（基底固定，分子自由弛豫）")
+        print("      [1] 固定整个分子（刚性保持，测单点/距离扫描常用）")
+        print("      [2] 只固定分子中的指定原子")
+        mol_mode = input("      请选择 (0/1/2, 回车默认 1): ").strip() or "1"
+
+        if mol_mode == "1":
+            fixed_mol_indices = [i for i, _lab, _el in mol_atoms]
+        elif mol_mode == "2":
+            mol_elements = sorted({el for _i, _lab, el in mol_atoms})
+            print(f"\n  [*] 分子内元素种类: {' '.join(mol_elements)}")
+            print("      可选原子: " + ", ".join(lab for _i, lab, _el in mol_atoms))
+            wanted = input("  [?] 输入要固定的原子标签（空格或逗号分隔，如 'O1' 或 'O1 H1'）: ").strip()
+            tokens = [t for t in re.split(r"[\s,]+", wanted.replace(",", " ")) if t]
+            label2idx = {lab: i for i, lab, _el in mol_atoms}
+            for t in tokens:
+                key = t.strip()
+                if key in label2idx:
+                    fixed_mol_indices.append(label2idx[key])
+                else:
+                    cand = [lab for lab in label2idx if lab.lower() == key.lower()]
+                    if cand:
+                        fixed_mol_indices.append(label2idx[cand[0]])
+                    else:
+                        print(f"  [!] 未找到原子 '{t}'，已忽略")
+            if not fixed_mol_indices:
+                print("  [!] 没有有效原子，回退为固定整个分子")
+                fixed_mol_indices = [i for i, _lab, _el in mol_atoms]
+
+        # 参考原子：优先用被固定的分子原子（取最低的那个），否则取分子最低原子
+        if fixed_mol_indices:
+            ref_index = min(fixed_mol_indices, key=lambda i: cart[i, axis_idx])
+        else:
+            ref_index = reference_atom(mol_atoms, cart, axis_idx)[0]
+        ref_label = labels[ref_index]
+        d0 = molecule_surface_distance(cart, ref_index, z_surface, axis_idx)
+        print(f"\n  [*] 距离基准原子: {ref_label}（当前 {d0:.3f} Å 到基底表面参考面）")
+
+        # 4) 距离序列
+        print("\n  [?] 目标距离序列（分子参考原子到基底表面）")
+        print("      范围写法: '2 3.5 0.1'   -> 2.0, 2.1, ... 3.5")
+        print("      手写列表: '2,2.1,2.2,2.5'")
+        spec = input("  [?] 输入距离 (回车默认沿用当前值): ").strip()
+        if spec:
+            targets, desc = parse_distance_spec(spec)
+            if targets is None:
+                print(f"[-] 距离解析失败: {desc}")
+                return
+        else:
+            targets, desc = [round(d0, 6)], f"单点（当前值 {d0:.3f} Å）"
+        print(f"      [√] {desc}")
+        # 记录每个目标距离对应的刚性平移量
+        shifts = [(t, t - d0) for t in targets]
+    else:
+        shifts = [(0.0, 0.0)]
+
+    # 5) 色散校正
+    print("\n  [?] 是否开启色散校正（吸附能必需）:")
+    for k, (_v, label) in VDW_OPTIONS.items():
+        print(f"      [{k}] {label}")
+    vdw_key = input("      请选择 (回车默认 1): ").strip() or "1"
+    ivdw, vdw_label = VDW_OPTIONS.get(vdw_key, VDW_OPTIONS["1"])
+    print(f"      [√] {vdw_label}")
+
+    # 6) 电子/离子参数（继承母版，必要时覆盖）
+    inherited_incar = find_ancestor_file(base_dir, "INCAR", prefer_parent=True)
+    potcar_src = find_ancestor_file(base_dir, "POTCAR", prefer_parent=True)
+    kpoints_src = find_ancestor_file(base_dir, "KPOINTS", prefer_parent=True)
+    slurm_src = find_ancestor_file(base_dir, "vasp_slurm.sh", prefer_parent=True)
+
+    parent_lreal = (read_incar_value(inherited_incar, "LREAL") if inherited_incar else None) or "Auto"
+    lreal_raw = input(f"\n  [?] LREAL (Auto/.FALSE./.TRUE., 回车沿用 {parent_lreal}): ").strip()
+    lreal_val = lreal_raw or parent_lreal
+
+    enc_suggest = potcar_recommended_encut(potcar_src) if potcar_src else None
+    enc_raw = input(f"  [?] ENCUT (eV, 回车用 {'推荐 ' + str(enc_suggest) if enc_suggest else 'POTCAR 默认'}): ").strip()
+    try:
+        enc_val = int(float(enc_raw)) if enc_raw else enc_suggest
+    except ValueError:
+        enc_val = enc_suggest
+
+    submit_raw = input("\n  [?] 生成后是否立即批量提交？(y/n, 回车默认 y): ").strip().lower() or "y"
+
+    # 6.5) 基底金属判定：在循环外只问一次（否则每个距离目录都会重复提问）
+    slab_is_metal = all(e not in NON_METALS for e in info["slab_elements"])
+    _metal_sigma = resolve_metal_smearing(info["slab_elements"], slab_is_metal, {}, what="基底")
+
+    # 7) 生成各距离目录
+    made = []
+    for target, delta in shifts:
+        sub = out_root if len(shifts) == 1 and not target_folder else out_root / f"d{target:.2f}"
+        if sub.resolve() == base_dir.resolve() and len(shifts) > 1:
+            sub = out_root / f"d{target:.2f}"
+        sub.mkdir(parents=True, exist_ok=True)
+
+        new_cart = shift_molecule(cart, mol_mask, delta, axis_idx)
+        fixed_mask = build_fixed_mask(slab_mask, fixed_mol_indices, total)
+
+        # POSCAR（Selective dynamics）
+        write_selective_poscar(
+            output_path=sub / "POSCAR",
+            cell=cell,
+            elements=elements,
+            counts=counts,
+            coords_cart=new_cart,
+            fixed_mask=fixed_mask,
+            comment=f"Adsorption d={target:.3f} A (ref {labels[ref_index] if mol_atoms else '-'})",
+        )
+
+        # KPOINTS / POTCAR / vasp_slurm.sh 继承
+        for name, srcdir in (("KPOINTS", kpoints_src), ("POTCAR", potcar_src),
+                             ("vasp_slurm.sh", slurm_src)):
+            if srcdir is not None and Path(srcdir).resolve() != (sub / name).resolve():
+                shutil.copy2(srcdir, sub / name)
+
+        # INCAR：继承母版后覆盖表面相关项
+        incar_dst = sub / "INCAR"
+        if inherited_incar is not None:
+            shutil.copy2(inherited_incar, incar_dst)
+        else:
+            incar_dst.touch()
+
+        overrides = {
+            "IBRION": 2,
+            "ISIF": 2,
+            "NSW": 500,
+            "EDIFF": "1E-05",
+            "EDIFFG": "-3E-02",
+            "ISYM": 0,
+            "LREAL": lreal_val,
+            "LDIPOL": ".TRUE.",
+            "IDIPOL": axis_idx + 1,
+        }
+        if enc_val:
+            overrides["ENCUT"] = enc_val
+        if ivdw is not None:
+            overrides["IVDW"] = ivdw
+        if _metal_sigma is not None:
+            overrides["ISMEAR"] = 1
+            overrides["SIGMA"] = f"{_metal_sigma:g}"
+
+        smart_modify_incar(incar_dst, overrides, to_disable=[])
+        made.append((target, sub))
+        print(f"\n  [√] 已生成 {sub}/  （距离 {target:.3f} Å，分子平移 {delta:+.3f} Å，"
+              f"固定 {sum(fixed_mask)}/{total} 个原子，IVDW={ivdw}）")
+
+    print(f"\n[√] 共生成 {len(made)} 个构型目录 → {out_root.resolve()}")
+
+    # 8) 批量提交
+    if submit_raw == "y":
+        jobs = []
+        for target, sub in made:
+            script = sub / "vasp_slurm.sh"
+            if not script.exists():
+                print(f"  [!] {sub} 缺少 vasp_slurm.sh，跳过提交")
+                continue
+            job_id = TaskSubmitter.submit_job(sub, "vasp_slurm.sh",
+                                              desc=f"Adsorb d={target:.2f}A")
+            jobs.append((target, sub.name, job_id))
+        if jobs:
+            print(f"\n[√] 已提交 {len(jobs)} 个作业：")
+            for target, name, jid in jobs:
+                print(f"    · {name:<12s} d={target:.2f} Å  -> Job {jid}")

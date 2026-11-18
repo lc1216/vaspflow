@@ -71,6 +71,9 @@ def main():
     elif cmd in ['surf', 'surf_opt']:
         opt.run_surf_opt_workflow(args)
 
+    elif cmd in ['adsorb', 'ads']:
+        opt.run_adsorb_workflow(args)
+
     elif cmd in ['cont', 'restart']:
         cont.run_cont_workflow(args)
 
