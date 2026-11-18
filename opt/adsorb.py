@@ -199,6 +199,38 @@ def build_fixed_mask(slab_mask, fixed_mol_indices, total):
     return mask
 
 
+def guess_ncore_from_slurm(script_path, max_ncore=4):
+    """从作业脚本里读 MPI rank 数，给出一个安全且高效的 NCORE。
+
+    NCORE 只能取"整除 rank 总数"的值（VASP 硬性要求），且不能大于 rank 数。
+    这里取不超过 max_ncore 的最大 2 的幂因子：64 rank -> 4，2 rank -> 2，1 rank -> 1。
+    """
+    if script_path is None:
+        return None
+    try:
+        text = Path(script_path).read_text(encoding="utf-8", errors="ignore")
+    except OSError:
+        return None
+    ranks = None
+    for pat in (r"-np\s+(\d+)", r"--ntasks=(\d+)", r"--ntasks\s+(\d+)"):
+        m = re.search(pat, text)
+        if m:
+            ranks = int(m.group(1))
+            break
+    if ranks is None:
+        m = re.search(r"SLURM_NTASKS\D*?(\d+)", text)
+        if m:
+            ranks = int(m.group(1))
+    if not ranks or ranks < 1:
+        return None
+    best = 1
+    n = 2
+    while n <= max_ncore and ranks % n == 0:
+        best = n
+        n *= 2
+    return best
+
+
 def run_adsorb_workflow(args=None):
     """吸附距离扫描主流程。"""
     base_dir = Path(".")
@@ -359,6 +391,12 @@ def run_adsorb_workflow(args=None):
 
     submit_raw = input("\n  [?] 生成后是否立即批量提交？(y/n, 回车默认 y): ").strip().lower() or "y"
 
+    # 6.4) 从母版作业脚本读 rank 数，算出安全的 NCORE（必须整除 rank 数）
+    _ncore = guess_ncore_from_slurm(slurm_src)
+    if _ncore:
+        print(f"  [*] 从作业脚本推断 NCORE = {_ncore}（会随 rank 数自动适配，避免"
+              f"CPU/GPU 切换时报 'NCORE must be a divisor'）")
+
     # 6.5) 基底金属判定：在循环外只问一次（否则每个距离目录都会重复提问）
     slab_is_metal = all(e not in NON_METALS for e in info["slab_elements"])
     _metal_sigma = resolve_metal_smearing(info["slab_elements"], slab_is_metal, {}, what="基底")
@@ -413,6 +451,8 @@ def run_adsorb_workflow(args=None):
             overrides["ENCUT"] = enc_val
         if ivdw is not None:
             overrides["IVDW"] = ivdw
+        if _ncore:
+            overrides["NCORE"] = _ncore
         if _metal_sigma is not None:
             overrides["ISMEAR"] = 1
             overrides["SIGMA"] = f"{_metal_sigma:g}"
