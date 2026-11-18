@@ -353,6 +353,10 @@ def run_adsorb_workflow(args=None):
     except ValueError:
         enc_val = enc_suggest
 
+    parent_ediffg = (read_incar_value(inherited_incar, "EDIFFG") if inherited_incar else None) or "-3E-02"
+    ediffg_raw = input(f"  [?] EDIFFG（eV/Å，负值为力判据；含 H 建议 -0.01，回车沿用 {parent_ediffg}）: ").strip()
+    ediffg_val = ediffg_raw or parent_ediffg
+
     submit_raw = input("\n  [?] 生成后是否立即批量提交？(y/n, 回车默认 y): ").strip().lower() or "y"
 
     # 6.5) 基底金属判定：在循环外只问一次（否则每个距离目录都会重复提问）
@@ -399,7 +403,7 @@ def run_adsorb_workflow(args=None):
             "ISIF": 2,
             "NSW": 500,
             "EDIFF": "1E-05",
-            "EDIFFG": "-3E-02",
+            "EDIFFG": ediffg_val,
             "ISYM": 0,
             "LREAL": lreal_val,
             "LDIPOL": ".TRUE.",
