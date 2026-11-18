@@ -391,11 +391,17 @@ def run_adsorb_workflow(args=None):
 
     submit_raw = input("\n  [?] 生成后是否立即批量提交？(y/n, 回车默认 y): ").strip().lower() or "y"
 
-    # 6.35) 母版 CHGCAR：干净的 slab 收敛密度是最好的初始猜测，
-    #       复制进去并设 ICHARG=1 可以消除开局那段电荷震荡（几十步 -> 十几步）
-    _seed_chgcar = find_ancestor_file(base_dir, "CHGCAR", prefer_parent=True)
+    # 6.35) 热启动种子：**只能来自同结构**的密度。
+    #   CHGCAR 是与离子构型绑定的实空间电荷密度。母版 001/ 的 CHGCAR 是不含
+    #   吸附分子的干净 slab —— 拿它当"含分子体系"的初始密度是错误的：网格上
+    #   根本没有分子的电子，第一步的能量和力都会严重偏离。
+    #   所以只认当前目录（吸附模型本身）的 CHGCAR/WAVECAR：它与各 d<距离>/
+    #   是同一套原子，只是分子整体平移了几十到几百 meV 的距离。
+    #   ⚠️ 绝不要用 find_ancestor_file 去上级找 CHGCAR。
+    _seed_chgcar = (base_dir / "CHGCAR") if (base_dir / "CHGCAR").exists() else None
+    _seed_wavecar = (base_dir / "WAVECAR") if (base_dir / "WAVECAR").exists() else None
     if _seed_chgcar is not None:
-        print(f"  [*] 找到母版电荷密度 {_seed_chgcar}，将作为 ICHARG=1 的初始猜测")
+        print(f"  [*] 找到同结构的初始密度 {_seed_chgcar.name}，将作为 ICHARG=1 的初始猜测")
 
     # 6.4) 从母版作业脚本读 rank 数，算出安全的 NCORE（必须整除 rank 数）
     _ncore = guess_ncore_from_slurm(slurm_src)
@@ -435,12 +441,14 @@ def run_adsorb_workflow(args=None):
             if srcdir is not None and Path(srcdir).resolve() != (sub / name).resolve():
                 shutil.copy2(srcdir, sub / name)
 
-        # 用母版 CHGCAR 热启动（每个距离目录都复制一份，互不影响）
-        if _seed_chgcar is not None:
+        # 用**同结构**的 CHGCAR/WAVECAR 热启动（每个距离目录各复制一份，互不影响）
+        for _name, _seed in (("CHGCAR", _seed_chgcar), ("WAVECAR", _seed_wavecar)):
+            if _seed is None:
+                continue
             try:
-                shutil.copy2(_seed_chgcar, sub / "CHGCAR")
+                shutil.copy2(_seed, sub / _name)
             except OSError as exc:
-                print(f"  [!] 复制 CHGCAR 失败: {exc}")
+                print(f"  [!] 复制 {_name} 失败: {exc}")
 
         # INCAR：继承母版后覆盖表面相关项
         incar_dst = sub / "INCAR"
@@ -468,6 +476,8 @@ def run_adsorb_workflow(args=None):
             overrides["NCORE"] = _ncore
         if _seed_chgcar is not None:
             overrides["ICHARG"] = 1
+        if _seed_wavecar is not None:
+            overrides["ISTART"] = 1
         if _metal_sigma is not None:
             overrides["ISMEAR"] = 1
             overrides["SIGMA"] = f"{_metal_sigma:g}"
