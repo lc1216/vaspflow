@@ -452,6 +452,7 @@ python vaspflow.py status H2O --csv > st.csv
 - `INCAR` 注入 `NSW=0`、`IBRION=-1`、`LVHAR=.TRUE.`、`LVTOT=.TRUE.`、`LDIPOL=.TRUE.` + `IDIPOL=真空轴`，并移除弛豫标签（`ISIF`/`EDIFFG`/`POTIM` 等）
 - 没有 `POTCAR` 时在该目录跑 `vaspkit 103` 生成
 **参数**：`--no-submit` 只装配不提交；`--force` 重做已有 `LOCPOT` 的目录（默认跳过已完成的）。
+**不要求弛豫收敛**：只要子目录里有 `CONTCAR`（非空）就用它的几何算功函数，哪怕母计算标为「结束但未收敛」。输出里会标注 `弛豫未收敛（仍用 CONTCAR 的几何算功函数）`，报表的备注列也会带上 `弛豫未收敛`。只有既没有 `CONTCAR` 也没有 `POSCAR` 的目录才会被跳过。
 **说明**：`LDIPOL` 默认开启（与单目录 `wf` 一致）。若做对称平板、希望用未修正的真空能级，可在生成后把 `wf/INCAR` 里的 `LDIPOL` 关掉再算。
 
 #### `wf report [容器目录]` —— 功函数汇总报表

@@ -18,13 +18,15 @@ import numpy as np
 
 from core import get_fft_grid_from_outcar, smart_modify_incar
 from .wf import read_poscar_geometry, detect_vacuum_axis
+# 注意：这里必须用绝对导入 —— esc 是顶层包，`..conv` 会越界
+from conv.status import inspect_dir as inspect_calc_dir, STATE_OK
 from ui import TaskSubmitter
 
 WF_INHERIT = ["INCAR", "POTCAR", "KPOINTS", "vasp_slurm.sh", "CHGCAR"]
 
 
 def _structure_of(d: Path):
-    """优先 CONTCAR，其次 POSCAR。"""
+    """优先 CONTCAR，其次 POSCAR。**不要求弛豫收敛** —— 只要 CONTCAR 存在就用它。"""
     for name in ("CONTCAR", "POSCAR"):
         p = d / name
         if p.exists() and p.stat().st_size > 0:
@@ -97,8 +99,21 @@ def setup_one_wf(src_dir: Path, target: str = "wf", log=print):
         "ISIF", "EDIFFG", "POTIM", "SPRING", "IMAGES",
         "LCLIMB", "ICHAIN", "IOPT", "MDALGO", "SMASS", "TEBEG", "TEEND",
     ])
-    log(f"  [√] {src_dir.name}/{target}/  真空轴={axis_name.upper()}  "
-        f"IDIPOL={axis_idx+1}  结构={src.name}")
+    # 标注弛豫是否收敛 —— 不收敛也照样算功函数（用 CONTCAR 的几何），只是提示一下
+    try:
+        st = inspect_calc_dir(src_dir)["state"]
+    except Exception:
+        st = None
+    if st == STATE_OK:
+        relax_txt = "弛豫已收敛"
+    elif src.name == "CONTCAR":
+        relax_txt = "弛豫未收敛（仍用 CONTCAR 的几何算功函数）"
+    else:
+        relax_txt = "无 CONTCAR，改用 POSCAR（初始结构）"
+
+    log(f"  [√] {src_dir.name}/{target}/  结构={src.name}  "
+        f"真空轴={axis_name.upper()}  IDIPOL={axis_idx+1}")
+    log(f"        {relax_txt}")
     return tdir
 
 
@@ -259,7 +274,18 @@ def run_wf_batch_workflow(args=None):
         if got is not None:
             made.append(d)
 
+    n_unconv = 0
+    for d in made:
+        try:
+            if inspect_calc_dir(d)["state"] != STATE_OK:
+                n_unconv += 1
+        except Exception:
+            pass
+
     print(f"\n[√] 装配完成 {len(made)} 个，跳过 {len(skipped)} 个")
+    if n_unconv:
+        print(f"    [!] 其中 {n_unconv} 个的母计算**未收敛**，已按其 CONTCAR 的几何照常装功函数")
+        print(f"        （功函数只依赖电子结构与几何，不要求弛豫收敛）")
 
     if no_submit:
         print("[i] 按 --no-submit，不提交作业")
@@ -314,6 +340,12 @@ def run_wf_report_workflow(args=None):
         if cell is not None and cart is not None:
             axis_idx, _name, _gap = detect_vacuum_axis(cell, cart)
         e_vac, note = vacuum_level(tdir, axis_idx)
+        # 标注母计算是否收敛（不收敛也照常出功函数，只是备注里写明）
+        try:
+            if inspect_calc_dir(d)["state"] != STATE_OK:
+                note = "弛豫未收敛；" + note
+        except Exception:
+            pass
         if e_vac is None:
             rows.append((d.name, e_fermi, None, None, note))
             continue
