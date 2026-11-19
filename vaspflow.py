@@ -5,6 +5,7 @@ try:
     import opt
     import neb
     import conv
+    import model
     import esc
     import help
     import cont
@@ -178,6 +179,9 @@ def main():
 
     elif cmd in ['rsh', 'hamiltonian', 'hopping']:
         esc.run_rsh_workflow(args)
+
+    elif cmd in ['model', 'mk']:
+        model.run_model_workflow(args)
 
     elif cmd in ['wf', 'workfunction']:
         if args and args[0] == 'batch':
