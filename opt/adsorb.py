@@ -111,7 +111,11 @@ def classify_slab_and_molecule(cart, elements, counts, axis_idx=2, layer_tol=0.5
     z = cart[:, axis_idx]
     groups = detect_layer_groups(z, tol=layer_tol)
 
-    slab_elements = sorted({per_atom[i] for i in groups[0][2]}) if groups else []
+    # 基底元素：取**底部若干层（默认 3 层）的元素并集**。
+    # 只看最底层是不够的 —— 像 TiO2(001) 的底层是纯 O 层，若按"最底层元素"
+    # 判定，16 个 Ti 会全被当成分子（实测基底只剩 32 个 O、分子 19 个原子）。
+    n_base = min(3, len(groups))
+    slab_elements = sorted({per_atom[i] for gi in range(n_base) for i in groups[gi][2]})
 
     # 基底顶层：只在"含有基底元素"的层里找，取其中原子数不低于总数 5% 的最后一层。
     # 只看基底元素是关键 —— 否则像 Mo + H2O 这种体系，分子的 H 层（原子数也够阈值）
