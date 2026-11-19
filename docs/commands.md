@@ -461,7 +461,7 @@ python vaspflow.py status H2O --csv > st.csv
 - `E_Fermi` ← `OUTCAR` 的 `E-fermi :`
 - `E_vacuum` ← `LOCPOT` 的**平面平均**在真空区的**平台值**（真空区 = 原子最高点之上，取其中段均值）
 - **功函数 = E_vacuum − E_Fermi**
-**产出**：容器目录下的 `wf_report.csv`（`config,E_fermi_eV,E_vac_eV,work_function_eV,note`）与 `wf_report.md`（带区间与平均值的表格），并打印成功数/总数。
+**产出**：容器目录下的 `wf_report.csv`（`config,E_fermi_eV,E_vac_eV,work_function_eV,note`）与 `wf_report.md`（带区间与平均值的表格），以及 **`LOCPOTs.tar.gz`**（把各子目录 `wf/LOCPOT` 打包到同一级，路径形如 `d2.00/wf/LOCPOT`）。**原 LOCPOT 文件保留不删**；`--no-archive` 可跳过打包。
 **返回码**：全部成功 `0`，否则 `1`。
 ```bash
 cd ~/vasp/wf/CIF/Mo/001/H2O
