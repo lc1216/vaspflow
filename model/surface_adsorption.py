@@ -12,19 +12,17 @@
   1. 读入指定分子（.mol2）
   2. 把选定的分子原子**旋转到分子最底部**（其余原子尽量远离基底）
   3. 让它正对基底表面**中心原子**的上方，z 距离 = 你给的值
-  4. 产出 <体系>/001/<分子名>/  ：POSCAR / INCAR / KPOINTS / POTCAR / vasp_slurm.sh / MODEL_INFO.txt
+  4. 产出 <体系>/001/<分子名>/  ：**只写 POSCAR**（结构）+ MODEL_INFO.txt（参数记录）
 
-POTCAR 一律用 vaspkit 103 在目标目录生成（吸附后组分变了，不能继承基底 POTCAR）。
+本模块只负责"造结构"，不生成 INCAR/KPOINTS/POTCAR/vasp_slurm.sh —— 那些属于
+计算环节，由 surf / adsorb / cell 等命令按需生成。
 """
 import re
-import shutil
-import subprocess
 from pathlib import Path
 
 import numpy as np
 
 from esc.wf import read_poscar_geometry, detect_vacuum_axis
-from core import smart_modify_incar
 
 # mol2 里常见的非元素类型前缀
 _SKIP_TYPES = {"Du", "LP", "Any", "Hal", "Het", "HEV", "Z", "X"}
@@ -350,18 +348,10 @@ def run_model_workflow(args=None):
             continue
 
         out_dir.mkdir(parents=True, exist_ok=True)
+        # 只产出结构文件。INCAR/KPOINTS/POTCAR/vasp_slurm.sh 属于计算环节，
+        # 由后续的 surf / adsorb / cell 等命令按需生成，这里一概不碰。
         write_poscar(out_dir / "POSCAR", new_cell, new_el, new_ct, new_cart,
                      comment=f"{name} + {mol_name} d={dist:.2f} A")
-        for fname in ("INCAR", "KPOINTS", "vasp_slurm.sh"):
-            s = d001 / fname
-            if s.exists() and s.stat().st_size > 0:
-                shutil.copy2(s, out_dir / fname)
-        # POTCAR 必须按新组分生成（吸附后元素变了，不能继承基底 POTCAR）
-        try:
-            subprocess.run(["vaspkit"], cwd=out_dir, input="103\n", text=True,
-                           capture_output=True, timeout=180)
-        except Exception as exc:
-            print(f"      [!] vaspkit 生成 POTCAR 失败: {exc}")
         (out_dir / "MODEL_INFO.txt").write_text(
             f"分子文件   : {mol_path.name}\n"
             f"分子原子数 : {len(mol['elements'])}\n"
@@ -382,9 +372,10 @@ def run_model_workflow(args=None):
         for n, why in failed:
             print(f"      ✗ {n}: {why}")
     if ok and not no_write:
-        print("\n  下一步（示例，以 Al 为例）:")
+        print("\n  产出仅为结构文件（各自只有 POSCAR + MODEL_INFO.txt）。")
+        print("  要计算时再进目录，由计算类命令生成 INCAR/KPOINTS/POTCAR/脚本:")
         print(f"      cd {root / ok[0] / '001' / mol_name}")
-        print(f"      ls                     # POSCAR INCAR KPOINTS POTCAR vasp_slurm.sh")
-        print(f"      python ~/vasp/vaspflow-ui/vaspflow.py surf    # 若还想固定底层再弛豫")
+        print(f"      python ~/vasp/vaspflow-ui/vaspflow.py surf     # 固定底层 + 生成计算文件")
+        print(f"      python ~/vasp/vaspflow-ui/vaspflow.py adsorb   # 或做吸附距离扫描")
     print("=" * 92)
     return 0 if not failed else 1
