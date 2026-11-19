@@ -359,23 +359,44 @@ def run_adsorb_workflow(args=None):
         elif mol_mode == "2":
             mol_elements = sorted({el for _i, _lab, el in mol_atoms})
             print(f"\n  [*] 分子内元素种类: {' '.join(mol_elements)}")
-            print("      可选原子: " + ", ".join(lab for _i, lab, _el in mol_atoms))
-            wanted = input("  [?] 输入要固定的原子标签（空格或逗号分隔，如 'O1' 或 'O1 H1'）: ").strip()
-            tokens = [t for t in re.split(r"[\s,]+", wanted.replace(",", " ")) if t]
-            label2idx = {lab: i for i, lab, _el in mol_atoms}
-            for t in tokens:
-                key = t.strip()
-                if key in label2idx:
-                    fixed_mol_indices.append(label2idx[key])
-                else:
-                    cand = [lab for lab in label2idx if lab.lower() == key.lower()]
-                    if cand:
-                        fixed_mol_indices.append(label2idx[cand[0]])
-                    else:
-                        print(f"  [!] 未找到原子 '{t}'，已忽略")
-            if not fixed_mol_indices:
-                print("  [!] 没有有效原子，回退为固定整个分子")
-                fixed_mol_indices = [i for i, _lab, _el in mol_atoms]
+
+            # 全局标签（如 O33 —— 基底已有 32 个 O）和分子内标签（如 O1）同时给出、
+            # 两者都接受。否则同一套操作在不同基底上标签会变，很容易填错。
+            _seen = {}
+            label2idx = {}
+            display = []
+            for i, lab, el in mol_atoms:
+                _seen[el] = _seen.get(el, 0) + 1
+                local = f"{el}{_seen[el]}"
+                label2idx[lab] = i
+                label2idx[local] = i
+                display.append(lab if local == lab else f"{lab}（分子内 {local}）")
+            print("      可选原子: " + ", ".join(display))
+
+            attempts = 0
+            while not fixed_mol_indices:
+                attempts += 1
+                if attempts > 5:
+                    print("  [-] 连续 5 次没有匹配到原子，已中止（未生成任何目录）。")
+                    print("      提示：也可以选 [0] 分子完全自由，或 [1] 固定整个分子。")
+                    return
+                wanted = input("  [?] 输入要固定的原子标签（空格或逗号分隔，"
+                               "全局名 O33 或分子内名 O1 都行）: ").strip()
+                if not wanted:
+                    continue
+                tokens = [t for t in re.split(r"[\s,]+", wanted.replace(",", " ")) if t]
+                for t in tokens:
+                    key = t.strip()
+                    idx = label2idx.get(key)
+                    if idx is None:
+                        cand = [lab for lab in label2idx if lab.lower() == key.lower()]
+                        idx = label2idx[cand[0]] if cand else None
+                    if idx is None:
+                        print(f"  [!] 未找到原子 '{t}'，可选: {', '.join(label2idx)}")
+                    elif idx not in fixed_mol_indices:
+                        fixed_mol_indices.append(idx)
+            chosen = [lab for i, lab, _el in mol_atoms if i in fixed_mol_indices]
+            print(f"      [√] 将固定分子中的: {', '.join(chosen)}")
 
         # 参考原子：优先用被固定的分子原子（取最低的那个），否则取分子最低原子
         if fixed_mol_indices:
