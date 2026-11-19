@@ -85,11 +85,18 @@ def expand_elements(elements, counts):
     return out
 
 
-def atom_labels(elements, counts):
-    """逐原子标签：同种元素按出现顺序编号，如 Mo1..Mo48、O1、H1、H2。"""
+def atom_labels(elements, counts, mask=None):
+    """逐原子标签：同种元素按出现顺序编号，如 Mo1..Mo48、O1、H1、H2。
+
+    给了 mask 时**只在 mask 覆盖的原子内部编号**（各自从 1 开始）——
+    这样基底的 O 是 O1..O32、分子的 O 是 O1，两者编号互不干扰。
+    """
     counter = {}
     labels = []
-    for el in expand_elements(elements, counts):
+    for i, el in enumerate(expand_elements(elements, counts)):
+        if mask is not None and not mask[i]:
+            labels.append(None)
+            continue
         counter[el] = counter.get(el, 0) + 1
         labels.append(f"{el}{counter[el]}")
     return labels
@@ -133,17 +140,22 @@ def classify_slab_and_molecule(cart, elements, counts, axis_idx=2, layer_tol=0.5
             slab_mask[i] = True
     mol_mask = ~slab_mask
 
-    labels = atom_labels(elements, counts)
-    mol_atoms = [(i, labels[i], per_atom[i]) for i in range(len(per_atom)) if mol_mask[i]]
+    # 基底与分子各自独立编号，互不混用：
+    #   基底 -> Ti1..Ti16, O1..O32
+    #   分子 -> O1, H1, H2
+    slab_labels = atom_labels(elements, counts, mask=slab_mask)
+    mol_labels = atom_labels(elements, counts, mask=mol_mask)
+    mol_atoms = [(i, mol_labels[i], per_atom[i]) for i in range(len(per_atom)) if mol_mask[i]]
     return {
         "slab_mask": slab_mask,
         "mol_mask": mol_mask,
         "slab_elements": slab_elements,
+        "slab_labels": slab_labels,
+        "mol_labels": mol_labels,
         "mol_atoms": mol_atoms,
         "z_surface": z_surface,
         "layers": groups,
         "per_atom": per_atom,
-        "labels": labels,
     }
 
 
@@ -303,7 +315,8 @@ def run_adsorb_workflow(args=None):
 
     info = classify_slab_and_molecule(cart, elements, counts, axis_idx)
     slab_mask, mol_mask = info["slab_mask"], info["mol_mask"]
-    per_atom, labels = info["per_atom"], info["labels"]
+    per_atom = info["per_atom"]
+    mol_labels = info["mol_labels"]
     mol_atoms = info["mol_atoms"]
     z_surface = info["z_surface"]
 
@@ -360,18 +373,9 @@ def run_adsorb_workflow(args=None):
             mol_elements = sorted({el for _i, _lab, el in mol_atoms})
             print(f"\n  [*] 分子内元素种类: {' '.join(mol_elements)}")
 
-            # 全局标签（如 O33 —— 基底已有 32 个 O）和分子内标签（如 O1）同时给出、
-            # 两者都接受。否则同一套操作在不同基底上标签会变，很容易填错。
-            _seen = {}
-            label2idx = {}
-            display = []
-            for i, lab, el in mol_atoms:
-                _seen[el] = _seen.get(el, 0) + 1
-                local = f"{el}{_seen[el]}"
-                label2idx[lab] = i
-                label2idx[local] = i
-                display.append(lab if local == lab else f"{lab}（分子内 {local}）")
-            print("      可选原子: " + ", ".join(display))
+            # 标签已经是"分子内编号"（O1/H1/H2），与基底编号（Ti1..Ti16、O1..O32）互相独立
+            label2idx = {lab: i for i, lab, _el in mol_atoms}
+            print("      可选原子: " + ", ".join(label2idx))
 
             attempts = 0
             while not fixed_mol_indices:
@@ -381,7 +385,7 @@ def run_adsorb_workflow(args=None):
                     print("      提示：也可以选 [0] 分子完全自由，或 [1] 固定整个分子。")
                     return
                 wanted = input("  [?] 输入要固定的原子标签（空格或逗号分隔，"
-                               "全局名 O33 或分子内名 O1 都行）: ").strip()
+                               "如 'O1' 或 'O1 H1'）: ").strip()
                 if not wanted:
                     continue
                 tokens = [t for t in re.split(r"[\s,]+", wanted.replace(",", " ")) if t]
@@ -403,7 +407,7 @@ def run_adsorb_workflow(args=None):
             ref_index = min(fixed_mol_indices, key=lambda i: cart[i, axis_idx])
         else:
             ref_index = reference_atom(mol_atoms, cart, axis_idx)[0]
-        ref_label = labels[ref_index]
+        ref_label = info["mol_labels"][ref_index]
         d0 = molecule_surface_distance(cart, ref_index, z_surface, axis_idx)
         print(f"\n  [*] 距离基准原子: {ref_label}（当前 {d0:.3f} Å 到基底表面参考面）")
 
@@ -438,7 +442,7 @@ def run_adsorb_workflow(args=None):
                 print("  [!] 没找到可对齐的表面原子，保持原位置")
             else:
                 _dx, _dy, _align_target = got
-                print(f"      [√] 对齐到 {labels[_align_target]}："
+                print(f"      [√] 对齐到基底 {info['slab_labels'][_align_target]}："
                       f"分子横向平移 dx={_dx:+.3f} Å, dy={_dy:+.3f} Å")
         else:
             print("      [√] 保持原始横向位置")
@@ -576,7 +580,7 @@ def run_adsorb_workflow(args=None):
             counts=counts,
             coords_cart=new_cart,
             fixed_mask=fixed_mask,
-            comment=f"Adsorption d={target:.3f} A (ref {labels[ref_index] if mol_atoms else '-'})",
+            comment=f"Adsorption d={target:.3f} A (ref {info['mol_labels'][ref_index] if mol_atoms else '-'})",
         )
 
         # KPOINTS / vasp_slurm.sh 继承（这两个与组分无关）
