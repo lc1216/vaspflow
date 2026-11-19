@@ -481,6 +481,19 @@ def run_adsorb_workflow(args=None):
 
     # 6.45) 离子弛豫算法（吸附模型：自由度很少时建议准牛顿）
     _n_free_atoms = int(total - int(slab_mask.sum()) - len(fixed_mol_indices))
+
+    # 零自由度是几乎肯定填错参数的信号（例如把层数填成全部层、又选"固定整个分子"）。
+    # 这里直接停下来问，避免用户拿到一个 NSW=0 的单点作业还以为是弛豫。
+    if _n_free_atoms <= 0:
+        print(f"\n  [!] 当前设置下没有任何可自由弛豫的原子：")
+        print(f"      总原子 {total} = 固定基底 {int(slab_mask.sum())}"
+              f" + 固定分子 {len(fixed_mol_indices)}")
+        print(f"      这通常会生成 NSW=0 / IBRION=-1 的**单点计算**，而不是结构优化。")
+        print(f"      常见原因：基底层数填成了全部层，或分子选了「固定整个分子」。")
+        ans = input("  [?] 仍按单点继续？(y/n, 回车默认 n 退回): ").strip().lower() or "n"
+        if ans != "y":
+            print("      已中止。请重跑并把层数/分子固定方式改小（例如 N=2 + 只固定贴面原子）。")
+            return
     _ads_ibrion = ask_ibrion(default=suggest_ibrion(2, _n_free_atoms), isif=2,
                              n_free=_n_free_atoms,
                              note=f"本次自由原子 {max(_n_free_atoms, 0)} 个")
