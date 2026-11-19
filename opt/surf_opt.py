@@ -463,13 +463,10 @@ def run_surf_opt_workflow(args=None):
         'EDIFFG': "-3E-02",
         'ISYM': 0,
         'LREAL': _surf_lreal,
-        'LDIPOL': ".TRUE.",
-        'IDIPOL': vac_axis_idx + 1
     }
+    to_disable = ['SPRING', 'IMAGES', 'LCLIMB', 'ICHAIN', 'IOPT', 'POTIM']
     if _surf_encut:
         surf_overrides['ENCUT'] = _surf_encut
-
-    to_disable = ['SPRING', 'IMAGES', 'LCLIMB', 'ICHAIN', 'IOPT', 'POTIM']
 
     # 基底金属判定：只看**被固定的那部分原子**（衬底）。
     # 这样既能覆盖纯金属 slab，也能覆盖"分子吸附在金属表面"——吸附分子不会被固定，
@@ -481,6 +478,15 @@ def run_surf_opt_workflow(args=None):
                                   for i, _f in enumerate(fixed_mask) if _f})
     _substrate_is_metal = bool(_substrate_elements) and all(
         _el not in NON_METALS for _el in _substrate_elements)
+
+    # 偶极修正只对**非金属**体系有意义。金属平板会完全屏蔽这个人为的电势台阶，
+    # VASP 因此给出沿真空轴的巨大非物理力（实测六方 Ti 平板顶层 4 个原子被推了
+    # −43.8 Å，跨过整个晶胞）。金属基底必须关掉，并把母版里可能残留的设置注掉。
+    if _substrate_is_metal:
+        to_disable = list(to_disable) + ['LDIPOL', 'IDIPOL']
+    else:
+        surf_overrides['LDIPOL'] = ".TRUE."
+        surf_overrides['IDIPOL'] = vac_axis_idx + 1
 
     _metal_sigma = resolve_metal_smearing(_substrate_elements, _substrate_is_metal,
                                           {}, what="基底")

@@ -641,9 +641,16 @@ def run_adsorb_workflow(args=None):
             "EDIFFG": ediffg_val,
             "ISYM": 0,
             "LREAL": lreal_val,
-            "LDIPOL": ".TRUE.",
-            "IDIPOL": axis_idx + 1,
         }
+        # 偶极修正只对非金属基底有意义：金属平板会屏蔽这个人为电势台阶，
+        # VASP 会给出沿真空轴的巨大非物理力（实测六方 Ti 顶层原子被推 -43.8 Å）。
+        # 基底全金属时不设 LDIPOL/IDIPOL，并把母版里可能存在的旧设置注掉。
+        _ads_substrate_els = {per_atom[i] for i in range(len(per_atom)) if slab_mask[i]}
+        _ads_metal_substrate = (bool(_ads_substrate_els)
+                                and all(e not in NON_METALS for e in _ads_substrate_els))
+        if not _ads_metal_substrate:
+            overrides["LDIPOL"] = ".TRUE."
+            overrides["IDIPOL"] = axis_idx + 1
         if enc_val:
             overrides["ENCUT"] = enc_val
         if ivdw is not None:
@@ -673,7 +680,8 @@ def run_adsorb_workflow(args=None):
             print(f"  [!] 所有 {total} 个原子都被固定（零自由度）-> 自动改为单点计算"
                   f"（IBRION=-1, NSW=0）")
 
-        smart_modify_incar(incar_dst, overrides, to_disable=[])
+        smart_modify_incar(incar_dst, overrides,
+                           to_disable=["LDIPOL", "IDIPOL"] if _ads_metal_substrate else [])
         made.append((target, sub))
         print(f"\n  [√] 已生成 {sub}/  （距离 {target:.3f} Å，分子平移 {delta:+.3f} Å，"
               f"固定 {sum(fixed_mask)}/{total} 个原子，IVDW={ivdw}）")
