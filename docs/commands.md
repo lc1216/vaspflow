@@ -444,6 +444,32 @@ python vaspflow.py status H2O --csv > st.csv
 **产出**：可直接在 Origin 绘图的规整大表 `COHP_PLOT_DATA.dat`。
 
 ### `wf [目录名]` · 别名 `workfunction`
+
+#### `wf batch [容器目录]` —— 批量功函数计算
+**执行**：在**容器目录**（如 `H2O/`、`defect/`）执行，扫描含 `CONTCAR`/`POSCAR` 的子目录。
+**作用**：为每个子目录装配 `wf/` 并批量提交功函数静态计算：
+- `wf/POSCAR` ← 子目录的 `CONTCAR`（优先）；`INCAR`/`KPOINTS`/`POTCAR`/`vasp_slurm.sh`/`CHGCAR` 从子目录继承
+- `INCAR` 注入 `NSW=0`、`IBRION=-1`、`LVHAR=.TRUE.`、`LVTOT=.TRUE.`、`LDIPOL=.TRUE.` + `IDIPOL=真空轴`，并移除弛豫标签（`ISIF`/`EDIFFG`/`POTIM` 等）
+- 没有 `POTCAR` 时在该目录跑 `vaspkit 103` 生成
+**参数**：`--no-submit` 只装配不提交；`--force` 重做已有 `LOCPOT` 的目录（默认跳过已完成的）。
+**说明**：`LDIPOL` 默认开启（与单目录 `wf` 一致）。若做对称平板、希望用未修正的真空能级，可在生成后把 `wf/INCAR` 里的 `LDIPOL` 关掉再算。
+
+#### `wf report [容器目录]` —— 功函数汇总报表
+**执行**：在同一容器目录执行（`wf batch` 的作业算完后）。
+**作用**：逐个读取 `<子目录>/wf/`：
+- `E_Fermi` ← `OUTCAR` 的 `E-fermi :`
+- `E_vacuum` ← `LOCPOT` 的**平面平均**在真空区的**平台值**（真空区 = 原子最高点之上，取其中段均值）
+- **功函数 = E_vacuum − E_Fermi**
+**产出**：容器目录下的 `wf_report.csv`（`config,E_fermi_eV,E_vac_eV,work_function_eV,note`）与 `wf_report.md`（带区间与平均值的表格），并打印成功数/总数。
+**返回码**：全部成功 `0`，否则 `1`。
+```bash
+cd ~/vasp/wf/CIF/Mo/001/H2O
+python vaspflow.py wf batch --no-submit      # 先装配检查
+python vaspflow.py wf batch                  # 提交
+# 等作业算完
+python vaspflow.py wf report                 # 生成 wf_report.csv / .md
+```
+
 **执行**：默认输出目录 **`wf/`**。
 **作用**：表面静电势与功函数计算。自动定位真空层法向轴，开启 `LVHAR`/`LVTOT` 及对应方向的 `IDIPOL` 偶极矩修正。
 

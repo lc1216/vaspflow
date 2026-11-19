@@ -80,10 +80,18 @@ def inspect_dir(d: Path, stale_minutes=30):
     tail = _read(outcar) if outcar.exists() else ""
     log_txt = _read(vlog) if vlog.exists() else ""
 
-    energies = ENERGY_RE.findall(tail)
+    # 能量和离子步要从 OSZICAR 取 —— F= 在 OSZICAR 里，OUTCAR 用的是
+    # "free  energy   TOTEN  =" 的写法。OUTCAR 作为兜底。
+    osz = _read(d / "OSZICAR") if (d / "OSZICAR").exists() else ""
+    energies = ENERGY_RE.findall(osz)
     if energies:
         res["energy"] = float(energies[-1])
         res["ionic_steps"] = len(energies)
+    elif tail:
+        m2 = re.findall(r"free\s+energy\s+TOTEN\s*=\s*(-?[\d\.]+)\s*eV", tail)
+        if m2:
+            res["energy"] = float(m2[-1])
+        res["ionic_steps"] = len(re.findall(r"free\s+energy\s+TOTEN", tail))
 
     converged = bool(CONVERGED_RE.search(tail))
     finished = bool(FINISHED_OUTCAR_RE.search(tail)) or bool(JOB_FINISHED_RE.search(log_txt))

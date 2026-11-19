@@ -13,6 +13,7 @@ from .cohp import run_cohp_workflow, LobsterinGenerator
 from .cfs import run_cfs_workflow
 from .pbc import run_pbc_workflow
 from .wf import run_wf_workflow
+from .wf_batch import run_wf_batch_workflow, run_wf_report_workflow
 from .dbc import run_dbc_workflow
 from .rsh import run_rsh_workflow
 from .bca import run_bca_workflow
@@ -40,6 +41,8 @@ __all__ = [
     'run_dos_90_workflow',
     'LobsterinGenerator',
     'run_wf_workflow',
+    'run_wf_batch_workflow',
+    'run_wf_report_workflow',
     'run_dbc_workflow',
     'run_rsh_workflow',
     'run_bca_workflow',

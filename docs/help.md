@@ -61,6 +61,8 @@
 * `dos_90 [目录名]`     : 计算目录执行，交互配置能窗与轨道（别名 `dos90` / `wannier_dos`）
 * `cohp [目录名]`       : 计算目录执行；默认子目录 `cohp/`
 * `wf [目录名]`         : 计算目录执行；默认输出 `wf/`（别名 `workfunction`）
+* `wf batch [容器]`     : 容器目录执行；为每个子目录装配 `wf/`（CONTCAR→POSCAR + 继承 INCAR/KPOINTS/POTCAR/脚本 + LVHAR/LVTOT/NSW=0/IBRION=-1 + 偶极修正）并批量提交（`--no-submit` / `--force`）
+* `wf report [容器]`    : 汇总各子目录 `wf/` 的功函数（`LOCPOT` 平面平均真空能级 − `OUTCAR` 的 E-fermi），在容器目录生成 `wf_report.csv` 与 `wf_report.md`
 * `chgspin`             : 在带 `CHGCAR` 的目录执行，无参数、纯本地
 * `chgspin batch`       : 同 `bader batch`（已算完的不再重算）
 * `mag [目录名]`        : 计算目录执行

@@ -180,7 +180,12 @@ def main():
         esc.run_rsh_workflow(args)
 
     elif cmd in ['wf', 'workfunction']:
-        esc.run_wf_workflow(args)
+        if args and args[0] == 'batch':
+            esc.run_wf_batch_workflow(args[1:])
+        elif args and args[0] == 'report':
+            esc.run_wf_report_workflow(args[1:])
+        else:
+            esc.run_wf_workflow(args)
 
     elif cmd == 'parchg':
         esc.run_parchg_workflow(args)
