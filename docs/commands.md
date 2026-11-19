@@ -317,6 +317,31 @@ python ~/vasp/vaspflow/vaspflow.py <指令> [参数] [--no-submit]
 
 ## 📊 CONV 模块 — 多维数据矩阵监控中心
 
+### `status [目录]` · 别名 `conv_status` / `done` / `check`
+**执行**：在**容器目录**（如 `defect/`、`sym/`、`H2O/`）执行，扫描其下一层子目录；给目录名则扫描该目录。
+**作用**：批量检查「一个系列文件夹是否算完」，不依赖目录名，只看 VASP 自己的输出标志。
+**判定依据**：
+| 标志 | 位置 | 含义 |
+|---|---|---|
+| `reached required accuracy` | `OUTCAR` | **结构弛豫收敛 = 真正算完** |
+| `General timing and accounting` | `OUTCAR` | VASP 正常跑完（含单点）|
+| `Job finished at` | `vasp.log` | 作业脚本正常结束 |
+**五种状态**：`✓ 完成(收敛)` / `! 结束未收敛`（NSW 用完、单点、或 EDIFFG 过严）/ `▶ 运行中` / `✗ 异常中断`（超过 30 分钟无更新）/ `○ 未开始`。
+**输出**：每个目录的状态、最后能量 `F`（eV）、离子步数、备注；末尾给出完成率、仍在运行的目录、需要处理的目录，以及可直接执行的 `sbatch` 命令。
+**参数**：
+- `-r` / `--recursive`：递归扫描（例如 `sym/Fe1/dos` 这种嵌套）
+- `--depth=N`：扫描 N 层（默认 1）
+- `--pending` / `-p`：只列未完成的
+- `--csv`：输出 CSV，便于二次处理
+- `--stale=分钟`：判定"异常中断"的无更新阈值（默认 30）
+**返回码**：全部完成返回 `0`，否则 `1` —— 可直接用于脚本判断。
+```bash
+cd ~/vasp/nfpp
+python vaspflow.py status defect              # 检查 16 个缺陷构型
+python vaspflow.py status sym -r --pending    # 递归、只看没算完的
+python vaspflow.py status H2O --csv > st.csv
+```
+
 ### `neb_energy [n]` · 别名 `energy`
 **执行**：在 NEB 根目录执行；`n` 为**滑动采样步长**，默认 `15`。
 **作用**：势垒收敛大表与滚动统计面板。以初末态为基准流式提取各步正向能垒 Ea(fwd) 与逆向能垒 Ea(rev)。

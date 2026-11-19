@@ -43,6 +43,7 @@
 * `neb3`                : 母版目录原地执行
 ---
 ## 📊 CONV 模块
+* `status [目录]`        : 容器目录执行；检查一系列文件夹是否算完（`reached required accuracy` 为标志），给出五档状态/能量/离子步与完成率（别名 `conv_status` / `done` / `check`；支持 `-r` / `--pending` / `--csv` / `--stale=N`）
 * `neb_energy [n]`      : 在 NEB 根目录执行；`n` 为滑动采样步长，默认 15（别名 `energy`）
 * `neb_force [f_tol]`   : 在 NEB 根目录执行；可选给出力收敛阈值（别名 `force`）
 * `neb_traj`            : 在 NEB 根目录执行，无参数（别名 `traj`）
