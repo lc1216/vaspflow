@@ -1,8 +1,25 @@
 # -*- coding: utf-8 -*-
 import shutil
 from pathlib import Path
+
+import numpy as np
+
 from .common import deploy_single_cell_calc
+from .surf_opt import detect_vacuum_axis
+from esc.wf import read_poscar_geometry
 from ui import TaskSubmitter
+
+
+def _looks_like_slab(poscar_path, min_gap=8.0):
+    """检测 POSCAR 是否为带真空层的平板模型，返回 (是否平板, 轴名, 真空厚度)。"""
+    try:
+        cell, _el, _ct, cart = read_poscar_geometry(poscar_path)
+        if cell is None or cart is None:
+            return False, "", 0.0
+        axis_idx, axis_name, gap = detect_vacuum_axis(np.asarray(cell), np.asarray(cart))
+        return (gap >= min_gap), axis_name, gap
+    except Exception:
+        return False, "", 0.0
 
 
 def run_cell_workflow(args=None):
@@ -14,6 +31,19 @@ def run_cell_workflow(args=None):
     if not (base_dir / "POSCAR").exists():
         print("[-] VASPFLOW 错误: 当前执行目录下缺失核心母版 POSCAR 文件！")
         return
+
+    # ISIF=3 会让晶胞（含真空层）一起变。平板模型的真空层会被压实，
+    # 表面原子随之被"推飞"——这类结构必须用 surf 的 ISIF=2。
+    is_slab, vac_name, vac_gap = _looks_like_slab(base_dir / "POSCAR")
+    if is_slab:
+        print(f"\n[!] 检测到这是带真空层的平板模型（{vac_name.upper()} 轴真空 {vac_gap:.2f} Å）。")
+        print("    ISIF=3 会连同真空层一起优化晶胞 —— 真空会被压实，表层原子沿真空轴被推走。")
+        print("    平板模型请用 surf（ISIF=2，只弛豫原子并固定底层）：")
+        print("        python vaspflow.py surf")
+        ans = input("  [?] 仍要按 ISIF=3 变胞继续？(y/n, 回车默认 n 退回): ").strip().lower() or "n"
+        if ans != "y":
+            print("    已中止。")
+            return
 
     is_folder_mode = bool(args and len(args) > 0)
     target_dir = base_dir / args[0] if is_folder_mode else base_dir
