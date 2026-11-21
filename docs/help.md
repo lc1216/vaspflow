@@ -9,7 +9,8 @@
 * `<指令> [目录名]`     : 目录名省略时使用各模块的默认目录（见下方括注）
 ---
 ## 🧩 MODEL 模块
-* `model [根目录]`       : 构建表面吸附模型。扫描 `<体系>/001/CONTCAR`（已优化的干净基底），把指定 `.mol2` 分子摆到基底中心原子正上方；`--mol=` 指定分子、`--ref=` 指定贴面原子、`--dist=` 指定距离、`--no-write` 只预览。**只产出 POSCAR**（+MODEL_INFO.txt），不生成 INCAR/KPOINTS/POTCAR/脚本（别名 `mk`）
+* `model <分子.mol2> <结构文件>` : 单个构建——在当前目录生成 `POSCAR`（已存在则备份为 `POSCAR.before_model`）
+* `model [根目录]`       : 批量构建表面吸附模型。扫描 `<体系>/001/CONTCAR`（已优化的干净基底），把指定 `.mol2` 分子摆到基底中心原子正上方；`--mol=` 指定分子、`--ref=` 指定贴面原子、`--dist=` 指定距离、`--no-write` 只预览。**只产出 POSCAR**（+MODEL_INFO.txt），不生成 INCAR/KPOINTS/POTCAR/脚本（别名 `mk`）
 ## 🖥️ SCRIPT 模块
 * `cpu`                 : 母版目录原地执行，无参数
 * `sol`                 : 母版目录原地执行，无参数

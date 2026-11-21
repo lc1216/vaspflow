@@ -18,6 +18,7 @@
 计算环节，由 surf / adsorb / cell 等命令按需生成。
 """
 import re
+import shutil
 from pathlib import Path
 
 import numpy as np
@@ -227,14 +228,136 @@ def _default_ref(mol):
     return best
 
 
+def _ask_ref_and_build(mol, mol_path, slab_path, out_dir: Path, dist_arg, ref_arg,
+                       no_write, title):
+    """公共流程：选贴面原子 -> 选距离 -> 构建 -> 写 POSCAR + MODEL_INFO。返回 True 表示成功。"""
+    print(f"\n[*] 分子: {mol_path}   原子数 {len(mol['elements'])}   "
+          f"元素 {' '.join(mol['elements'])}")
+    for i, (nm, el) in enumerate(zip(mol["names"], mol["elements"]), 1):
+        mark = "  <-- 默认" if i - 1 == _default_ref(mol) else ""
+        print(f"      [{i}] {nm:<6s} {el}{mark}")
+
+    if ref_arg is not None:
+        ref_idx = ref_arg
+        if not (0 <= ref_idx < len(mol["elements"])):
+            print("[-] --ref 超出范围")
+            return False
+    else:
+        dft = _default_ref(mol)
+        sel = input(f"  [?] 选哪个原子作为贴面原子/距离基准 (1-{len(mol['coords'])}, "
+                    f"回车默认 {dft+1}): ").strip() or str(dft + 1)
+        ref_idx = int(sel) - 1 if sel.isdigit() else dft
+    ref_name = mol["names"][ref_idx]
+    print(f"      [√] 基准原子: {ref_name}（{mol['elements'][ref_idx]}）")
+
+    if dist_arg is None:
+        raw = input("  [?] 基准原子到基底表面的距离 (Å, 回车默认 2.0): ").strip() or "2.0"
+        try:
+            dist = float(raw)
+        except ValueError:
+            dist = 2.0
+    else:
+        dist = dist_arg
+    print(f"      [√] 距离 = {dist:.2f} Å")
+
+    try:
+        cell, el, ct, cart = read_poscar_geometry(slab_path)
+    except SystemExit:
+        print(f"  [-] {slab_path}: 结构解析失败")
+        return False
+    if cell is None:
+        print(f"  [-] {slab_path}: 结构解析失败")
+        return False
+
+    slab = {"cell": cell, "elements": el, "counts": ct, "cart": cart}
+    axis_idx, axis_name, _gap = detect_vacuum_axis(cell, cart)
+    try:
+        new_cell, new_el, new_ct, new_cart, info = build_adsorption(
+            slab, mol, ref_idx, dist, axis_idx, mol_path.stem)
+    except Exception as exc:
+        print(f"  [-] 构建失败: {exc}")
+        return False
+
+    mol_min_z = float(new_cart[info["n_slab"]:, axis_idx].min())
+    ref_z = float(new_cart[info["ref_idx_global"], axis_idx])
+    is_lowest = abs(mol_min_z - ref_z) < 1e-6
+    dist_real = ref_z - info["z_surface"]
+
+    print(f"\n  [·] {title}: 中心原子 #{info['center_idx']+1}  "
+          f"表面 {info['z_surface']:.3f} Å  基准原子 z={ref_z:.3f}  "
+          f"实际距离 {dist_real:.3f} Å")
+    print(f"      基准原子{'是' if is_lowest else '不是'}分子中最低的"
+          f"{'' if is_lowest else '  <-- 警告'}")
+
+    if no_write:
+        print("      （--no-write：未写文件）")
+        return True
+
+    out_dir.mkdir(parents=True, exist_ok=True)
+    target = out_dir / "POSCAR"
+    if target.exists():
+        backup = out_dir / "POSCAR.before_model"
+        try:
+            shutil.copy2(target, backup)
+            print(f"      [!] 已存在的 POSCAR 备份为 {backup.name}")
+        except OSError as exc:
+            print(f"      [!] 备份失败: {exc}")
+    write_poscar(target, new_cell, new_el, new_ct, new_cart,
+                 comment=f"{title} d={dist:.2f} A")
+    (out_dir / "MODEL_INFO.txt").write_text(
+        f"分子文件   : {mol_path}\n"
+        f"基底文件   : {slab_path}\n"
+        f"分子原子数 : {len(mol['elements'])}\n"
+        f"基准原子   : {ref_name}（{mol['elements'][ref_idx]}）\n"
+        f"设定距离   : {dist:.3f} Å\n"
+        f"实际距离   : {dist_real:.3f} Å（基准原子到基底顶层平均面）\n"
+        f"基准原子最低: {'是' if is_lowest else '否'}\n"
+        f"基底中心原子: 第 {info['center_idx']+1} 号（{slab['elements'][0]}）\n"
+        f"真空轴     : {axis_name.upper()}\n"
+        f"组件       : {', '.join(f'{e}{c}' for e, c in zip(new_el, new_ct))}\n",
+        encoding="utf-8")
+    print(f"      [√] 已生成 {target}")
+    return True
+
+
+def _run_single_model(mol_path, slab_path, dist_arg, ref_arg, no_write):
+    """单对模式：model <分子.mol2> <结构文件> -> 当前目录的 POSCAR。"""
+    print("\n" + "=" * 92)
+    print(" 🧩 VASPFLOW MODEL: 表面吸附模型构建（单个）")
+    print("=" * 92)
+    print(f"[*] 分子文件: {mol_path}")
+    print(f"[*] 基底结构: {slab_path}")
+    if not mol_path.exists():
+        print(f"[-] 分子文件不存在: {mol_path}")
+        return 1
+    if not slab_path.exists():
+        print(f"[-] 结构文件不存在: {slab_path}")
+        return 1
+    try:
+        mol = read_mol2(mol_path)
+    except Exception as exc:
+        print(f"[-] 解析分子失败: {exc}")
+        return 1
+    ok = _ask_ref_and_build(mol, mol_path, slab_path, Path("."), dist_arg, ref_arg,
+                            no_write, title=slab_path.stem)
+    print("=" * 92)
+    return 0 if ok else 1
+
+
 def run_model_workflow(args=None):
-    """model —— 构建表面吸附模型。"""
+    """model —— 构建表面吸附模型。
+
+    model                                批量：扫 <体系>/001/CONTCAR
+    model <目录>                          批量：扫指定目录
+    model <分子.mol2> <结构文件>           单个：在当前目录生成 POSCAR
+    """
     args = list(args or [])
     root = Path(".")
     mol_arg = None
     dist_arg = None
     ref_arg = None
     no_write = False
+    positionals = []
     for a in args:
         if a.startswith("--mol="):
             mol_arg = a.split("=", 1)[1]
@@ -245,7 +368,20 @@ def run_model_workflow(args=None):
         elif a in ("--no-write", "--dry-run"):
             no_write = True
         elif not a.startswith("-"):
-            root = Path(a)
+            positionals.append(a)
+
+    # 单个模式：两个位置参数、且第一个是分子文件（.mol2）-> 在当前目录生成 POSCAR。
+    # 不要求文件已存在，这样路径写错时能给出"分子文件不存在"而不是"目录里没有 mol2"。
+    if len(positionals) == 2 and positionals[0].lower().endswith(".mol2"):
+        return _run_single_model(Path(positionals[0]), Path(positionals[1]),
+                                 dist_arg, ref_arg, no_write)
+    if len(positionals) > 2 and all(Path(p).is_file() for p in positionals[:2]):
+        print(f"[-] 单个模式只接受两个文件参数（分子 + 结构），多出来的: {positionals[2:]}")
+        print("    贴面原子和距离请在交互里回答，或用 --ref= / --dist= 指定。")
+        return 1
+
+    if len(positionals) >= 1:
+        root = Path(positionals[0])
 
     print("\n" + "=" * 92)
     print(" 🧩 VASPFLOW MODEL: 表面吸附模型构建")
