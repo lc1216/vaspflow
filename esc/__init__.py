@@ -14,6 +14,7 @@ from .cfs import run_cfs_workflow
 from .pbc import run_pbc_workflow
 from .wf import run_wf_workflow
 from .wf_batch import run_wf_batch_workflow, run_wf_report_workflow
+from .wf_pack import run_wf_pack_workflow
 from .dbc import run_dbc_workflow
 from .rsh import run_rsh_workflow
 from .bca import run_bca_workflow
@@ -43,6 +44,7 @@ __all__ = [
     'run_wf_workflow',
     'run_wf_batch_workflow',
     'run_wf_report_workflow',
+    'run_wf_pack_workflow',
     'run_dbc_workflow',
     'run_rsh_workflow',
     'run_bca_workflow',

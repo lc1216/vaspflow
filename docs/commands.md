@@ -496,6 +496,22 @@ python vaspflow.py status H2O --csv > st.csv
 **不要求弛豫收敛**：只要子目录里有 `CONTCAR`（非空）就用它的几何算功函数，哪怕母计算标为「结束但未收敛」。输出里会标注 `弛豫未收敛（仍用 CONTCAR 的几何算功函数）`，报表的备注列也会带上 `弛豫未收敛`。只有既没有 `CONTCAR` 也没有 `POSCAR` 的目录才会被跳过。
 **说明**：`LDIPOL` 默认开启（与单目录 `wf` 一致）。若做对称平板、希望用未修正的真空能级，可在生成后把 `wf/INCAR` 里的 `LDIPOL` 关掉再算。
 
+#### `wf pack [根目录]` —— 层级扫描与打包
+**执行**：在**体系根目录**（如 `CIF/`）执行，扫描它下面两种层级：
+- **depth 1**：`<体系>/<子目录>/<分子名>/` —— 例如 `Al/001/H2O/`
+- **depth 2**：`<体系>/<子目录>/<分子名>/d*/wf/` —— 例如 `Al/001/H2O/d2.00/wf/`
+
+`<子目录>` **不限定叫 001**（`001_v2` 之类同样识别）。
+**作用**：取**所有命中目录里文件名交集**（每个名字只列一次，并给出合计大小与覆盖数），让你选一个/多个打包到根目录。
+**参数**：`--depth=1|2`（默认自动：存在 `d*/wf` 就用 2）、`--name=LOCPOT` 直接指定、`--list` 只列出不打包、`--out=名字.tar.gz` 指定输出名。
+**产出**：根目录下的 `<名字>_depth<N>.tar.gz`，包内**保留层级路径**（如 `Al/001/H2O/d2.00/wf/LOCPOT`），**原文件不删除**。
+```bash
+cd ~/vasp/wf/CIF
+python vaspflow.py wf pack --list              # 先看有哪些共同文件
+python vaspflow.py wf pack --name=LOCPOT       # 打包所有 LOCPOT
+python vaspflow.py wf pack --depth=1           # 分子目录层级（POSCAR/MODEL_INFO.txt）
+```
+
 #### `wf report [容器目录]` —— 功函数汇总报表
 **执行**：在同一容器目录执行（`wf batch` 的作业算完后）。
 **作用**：逐个读取 `<子目录>/wf/`：
