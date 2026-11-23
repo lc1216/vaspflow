@@ -12,9 +12,6 @@ from .parchg import run_parchg_workflow, run_fband_workflow
 from .cohp import run_cohp_workflow, LobsterinGenerator
 from .cfs import run_cfs_workflow
 from .pbc import run_pbc_workflow
-from .wf import run_wf_workflow
-from .wf_batch import run_wf_batch_workflow, run_wf_report_workflow
-from .wf_pack import run_wf_pack_workflow
 from .dbc import run_dbc_workflow
 from .rsh import run_rsh_workflow
 from .bca import run_bca_workflow
@@ -24,6 +21,9 @@ from .batch import (
     run_elf_batch,
     run_chgspin_batch,
 )
+
+from .work_function import (run_wf_workflow, run_wf_batch_workflow,
+                             run_wf_report_workflow, run_wf_pack_workflow)
 
 __all__ = [
     'run_bader_workflow',

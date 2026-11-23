@@ -7,8 +7,8 @@ import numpy as np
 from pathlib import Path
 
 from core import parse_poscar, get_fft_grid_from_outcar, smart_modify_incar
-from .pdos_common import read_poscar_geometry
-from .esc_core import get_inherited_algo
+from ..pdos_common import read_poscar_geometry
+from ..esc_core import get_inherited_algo
 from ui import TaskSubmitter
 
 

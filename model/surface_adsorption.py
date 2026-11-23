@@ -23,7 +23,7 @@ from pathlib import Path
 
 import numpy as np
 
-from esc.wf import read_poscar_geometry, detect_vacuum_axis
+from esc.work_function.wf import read_poscar_geometry, detect_vacuum_axis
 
 # mol2 里常见的非元素类型前缀
 _SKIP_TYPES = {"Du", "LP", "Any", "Hal", "Het", "HEV", "Z", "X"}
