@@ -1,10 +1,9 @@
 # -*- coding: utf-8 -*-
-"""wf report —— 扫描各子目录的 wf/，算功函数并出报表；顺带把 LOCPOT 打包。
+"""wf report —— 扫描各子目录的 wf/，算功函数并出 CSV/Markdown 报表。
 
 功函数 = E_vacuum(LOCPOT 平面平均真空平台) - E_Fermi(OUTCAR 的 E-fermi)
 """
 import re
-import tarfile
 from pathlib import Path
 
 import numpy as np
@@ -134,44 +133,12 @@ def vacuum_level(tdir: Path, axis_idx=2):
     return float(plat.mean()), f"平台 {a}-{b} of {length}"
 
 
-def archive_locpots(root: Path, series, out_name="LOCPOTs.tar.gz", log=print):
-    """把各子目录 wf/LOCPOT 打包到容器目录下的 out_name。
-
-    只打包不删除 —— 各 wf/LOCPOT 原文件保留。返回 (路径, 文件数, 原始字节数) 或 None。
-    """
-    targets = []
-    for d in series:
-        p = d / "wf" / "LOCPOT"
-        if p.exists() and p.stat().st_size > 0:
-            targets.append((p, f"{d.name}/wf/LOCPOT"))
-    if not targets:
-        log("  [!] 没有可归档的 LOCPOT")
-        return None
-
-    total = sum(p.stat().st_size for p, _ in targets)
-    out = root / out_name
-    try:
-        with tarfile.open(out, "w:gz") as tf:
-            for p, arc in targets:
-                tf.add(p, arcname=arc)
-    except OSError as exc:
-        log(f"  [!] 归档失败: {exc}")
-        return None
-    log(f"  [√] LOCPOT 归档: {out}")
-    log(f"      {len(targets)} 个文件，原始 {total/2**20:.0f} MB → "
-        f"压缩后 {out.stat().st_size/2**20:.0f} MB（原文件保留）")
-    return out, len(targets), total
-
-
 def run_wf_report_workflow(args=None):
     """wf report [容器目录] —— 汇总各子目录 wf/ 的功函数，生成报表。"""
     args = list(args or [])
     root = Path(".")
-    do_archive = True
     for a in args:
-        if a in ("--no-archive", "--no-pack"):
-            do_archive = False
-        elif not a.startswith("-"):
+        if not a.startswith("-"):
             root = Path(a)
 
     print("\n" + "=" * 92)
@@ -254,16 +221,6 @@ def run_wf_report_workflow(args=None):
                     f"{'' if ev is None else f'{ev:.4f}'} | "
                     f"{'' if wf_ is None else f'{wf_:.4f}'} | {note} |\n")
     print(f"[√] Markdown 报表: {md_path}")
-
-    # 把所有 wf/LOCPOT 打包到与报表同级的压缩包（只打包，不删除原文件）
-    if do_archive:
-        res = archive_locpots(root, series)
-        if res is not None:
-            out, cnt, total = res
-            with open(md_path, "a", encoding="utf-8") as f:
-                f.write(f"\n- LOCPOT 归档: `{out.name}`（{cnt} 个，压缩前 {total/2**20:.0f} MB）\n")
-    else:
-        print("  [i] 按 --no-archive，跳过 LOCPOT 归档")
 
     print("=" * 92)
     return 0 if len(ok) == len(rows) else 1

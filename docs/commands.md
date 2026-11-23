@@ -518,7 +518,8 @@ python vaspflow.py wf pack --depth=1           # 分子目录层级（POSCAR/MOD
 - `E_Fermi` ← `OUTCAR` 的 `E-fermi :`
 - `E_vacuum` ← `LOCPOT` 的**平面平均**在真空区的**平台值**（真空区 = 原子最高点之上，取其中段均值）
 - **功函数 = E_vacuum − E_Fermi**
-**产出**：容器目录下的 `wf_report.csv`（`config,E_fermi_eV,E_vac_eV,work_function_eV,note`）与 `wf_report.md`（带区间与平均值的表格），以及 **`LOCPOTs.tar.gz`**（把各子目录 `wf/LOCPOT` 打包到同一级，路径形如 `d2.00/wf/LOCPOT`）。**原 LOCPOT 文件保留不删**；`--no-archive` 可跳过打包。
+**产出**：容器目录下的 `wf_report.csv`（`config,E_fermi_eV,E_vac_eV,work_function_eV,note`）与 `wf_report.md`（带区间与平均值的表格）。
+**只出报表、不打包** —— 需要把各构型的 `LOCPOT` 收集起来时用 `wf pack --name=LOCPOT`（在体系根目录执行，保留完整层级）。
 **返回码**：全部成功 `0`，否则 `1`。
 ```bash
 cd ~/vasp/wf/CIF/Mo/001/H2O
