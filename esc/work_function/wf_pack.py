@@ -119,21 +119,24 @@ def run_wf_pack_workflow(args=None):
         print("[-] 没有任何一层的目录拥有共同文件")
         return 1
 
-    # 列出所有可用层级
+    # 列出所有可用层级，并把每层的共同文件名直接展示出来
     print(f"[*] 发现 {len(levels)} 个可打包的层级：")
     for d, dirs, common in levels:
         sample = ", ".join(_rel(root, x) for x in dirs[:2])
         if len(dirs) > 2:
             sample += f", … 共 {len(dirs)} 个"
-        print(f"      depth {d:<2d}  {len(dirs):>4d} 个目录  共同文件 {len(common):>2d} 个   {sample}")
+        print(f"\n    depth {d}  —  {len(dirs)} 个目录，共同文件 {len(common)} 个")
+        print(f"      路径示例: {sample}")
+        body = ", ".join(sorted(common))
+        if len(body) > 200:
+            body = body[:200] + " …"
+        print(f"      共同文件: {body}")
 
     if list_only:
-        print("\n[*] 各层级的共同文件（--list 只列出，不打包）：")
-        for d, dirs, common in levels:
-            rows = sorted(common)
-            print(f"\n  ── depth {d}（{len(dirs)} 个目录）: " + ", ".join(rows))
-        print("\n[i] 指定层级与文件即可打包，例如：")
-        print("      python vaspflow.py wf pack --depth=4 --name=LOCPOT")
+        print("\n[i] --list 只列出，未打包。指定层级与文件即可打包，例如：")
+        for d, _dirs, common in levels:
+            first = sorted(common)[0]
+            print(f"      python vaspflow.py wf pack --depth={d} --name={first}")
         print("=" * 92)
         return 0
 
