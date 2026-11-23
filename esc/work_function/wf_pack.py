@@ -21,25 +21,26 @@ def _safe_stat(p: Path):
 
 
 def collect_dirs(root: Path, depth: int):
-    """按层级收集目录。
+    """按层级收集目录（递归查找，不限定恰好几层）。
 
-    depth 1 -> <体系>/<子目录>/<分子名>/
-    depth 2 -> <体系>/<子目录>/<分子名>/d*/wf/
+    depth 1 -> 含结构文件的"分子"目录：<体系>/<子目录>/<分子名>/
+               （排除 d*/ 这类距离目录）
+    depth 2 -> 各距离目录里的 wf/：<体系>/<子目录>/<分子名>/d*/wf/
     """
-    dirs = []
     if depth == 2:
-        for d in sorted(root.glob("*/*/*")):
-            if not d.is_dir():
-                continue
-            for dd in sorted(d.glob("d*")):
-                wf = dd / "wf"
-                if wf.is_dir():
-                    dirs.append(wf)
-    else:
-        for d in sorted(root.glob("*/*/*")):
-            if d.is_dir():
-                dirs.append(d)
-    return dirs
+        return sorted({p for p in root.rglob("wf")
+                       if p.is_dir() and p.parent.name.lower().startswith("d")})
+    dirs = set()
+    for poscar in root.rglob("POSCAR"):
+        d = poscar.parent
+        if d == root:
+            continue
+        if d.name.lower().startswith("d"):     # d2.00/ 这类距离目录不算
+            continue
+        if d.name.lower() in ("wf", "dos", "elf", "bader", "parchg", "cohp"):
+            continue
+        dirs.add(d)
+    return sorted(dirs)
 
 
 def common_files(dirs):
