@@ -514,6 +514,13 @@ python vaspflow.py status H2O --csv > st.csv
 Al/d2.00/LOCPOT   Al/d2.10/LOCPOT   Mo/d2.00/LOCPOT   TiO2/d2.00/LOCPOT
 ```
 分子层（depth 3）则压平为 `<体系>/POSCAR`。重名时自动追加 `_2`、`_3`。原文件不删除。
+
+**报表合并（只对 csv 生效）**：如果打包的文件里有 `*.csv`（例如各体系的 `wf_report.csv`），打包后会询问是否额外整理成三张总表，写在**根目录**（原报表仍按原方式打包，互不影响）：
+- `wf_E_fermi.csv` —— 费米能级
+- `wf_E_vac.csv` —— 真空能级
+- `wf_work_function.csv` —— 功函数
+
+三张表格式统一为 `system,config,<量>,note`，`system` 取 `CIF` 下的一级文件夹名，便于跨体系对比/画图。`--merge-csv` 强制合并、`--no-merge-csv` 强制不合并。
 ```bash
 cd ~/vasp/wf/CIF
 python vaspflow.py wf pack --list                     # 看有哪些层级、各层有哪些共同文件

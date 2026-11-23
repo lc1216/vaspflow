@@ -9,6 +9,7 @@
 其中 <子目录> 不限定叫 001（可以是 001 / 001_v2 / 任意名字）。
 工具取**所有命中目录里文件名交集**（每个名字只列一次），让你选一个打包到根目录。
 """
+import csv
 import re
 import tarfile
 from pathlib import Path
@@ -121,6 +122,65 @@ def arcnames(root: Path, dirs, filename, sys_levels=1):
     return final
 
 
+WF_CSV_MAP = {
+    "E_fermi_eV": ("wf_E_fermi.csv", "E_fermi_eV"),
+    "E_vac_eV": ("wf_E_vac.csv", "E_vac_eV"),
+    "work_function_eV": ("wf_work_function.csv", "work_function_eV"),
+}
+
+
+def merge_wf_csv(root: Path, dirs, filename="wf_report.csv", log=print):
+    """把各体系的 wf_report.csv 合并成三张长表：费米能级 / 真空能级 / 功函数。
+
+    每张表用 `system,config,<量>,note` 四列，system 取 CIF 下的一级文件夹名。
+    返回写出的文件列表。
+    """
+    rows = {key: [] for key in WF_CSV_MAP}
+    found = 0
+    for d in dirs:
+        src = d / filename
+        if not src.exists():
+            continue
+        try:
+            rel = d.relative_to(root)
+            system = rel.parts[0] if rel.parts else "."
+        except ValueError:
+            system = d.parent.name
+        try:
+            with open(src, "r", encoding="utf-8", errors="ignore", newline="") as f:
+                reader = csv.DictReader(f)
+                if not reader.fieldnames:
+                    continue
+                for row in reader:
+                    cfg = (row.get("config") or "").strip()
+                    note = (row.get("note") or "").strip()
+                    for key, (_out, _col) in WF_CSV_MAP.items():
+                        val = (row.get(key) or "").strip()
+                        rows[key].append((system, cfg, val, note))
+            found += 1
+        except OSError:
+            continue
+
+    if not found:
+        log(f"  [!] 没有找到可合并的 {filename}")
+        return []
+
+    out_paths = []
+    for key, (out_name, col) in WF_CSV_MAP.items():
+        data = rows[key]
+        if not data:
+            continue
+        out = root / out_name
+        with open(out, "w", encoding="utf-8", newline="") as f:
+            w = csv.writer(f)
+            w.writerow(["system", "config", col, "note"])
+            for r in data:
+                w.writerow(r)
+        out_paths.append(out)
+        log(f"  [√] {out.name}  ({len(data)} 行，来自 {found} 个 {filename})")
+    return out_paths
+
+
 def _fmt(n):
     if n < 1024:
         return f"{n} B"
@@ -138,6 +198,7 @@ def run_wf_pack_workflow(args=None):
     depth = None
     name = None
     list_only = False
+    merge_csv = None
     out_name = None
     for a in args:
         if a.startswith("--depth="):
@@ -148,6 +209,10 @@ def run_wf_pack_workflow(args=None):
             out_name = a.split("=", 1)[1]
         elif a in ("--list", "--dry-run", "-l"):
             list_only = True
+        elif a == "--merge-csv":
+            merge_csv = True
+        elif a == "--no-merge-csv":
+            merge_csv = False
         elif not a.startswith("-"):
             root = Path(a)
 
@@ -271,6 +336,19 @@ def run_wf_pack_workflow(args=None):
 
     print(f"\n[√] 已打包: {out}")
     print(f"      {packed} 个文件，原始 {_fmt(total)} → 压缩后 {_fmt(out.stat().st_size)}")
+
+    # 选的是 wf_report.csv 这类报表 -> 可选整理成三张合并表（放在根目录）
+    csv_like = [fn for fn in chosen if fn.lower().endswith(".csv")]
+    do_merge = merge_csv
+    if csv_like and do_merge is None:
+        ans = input(f"\n  [?] 选中的 {', '.join(csv_like)} 是报表，是否同时整理成"
+                    f"费米能级/真空能级/功函数三张合并表？(y/n, 回车默认 y): ").strip().lower() or "y"
+        do_merge = (ans == "y")
+    if csv_like and do_merge:
+        print("\n[*] 合并报表：")
+        for fn in csv_like:
+            merge_wf_csv(root, dirs, fn)
+
     if missing_all:
         print(f"      [!] {len(missing_all)} 个路径缺少所选文件（已跳过）")
     print("  包内已去掉各目录相同的层级，只保留取值不同的部分（如 <体系>/d2.00/LOCPOT）。")
