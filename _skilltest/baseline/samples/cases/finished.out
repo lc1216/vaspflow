@@ -1,6 +1,0 @@
- DBCSR| CPU Multiplication driver ............................................. XSMM
- GLOBAL| Run type ............................................................. ENERGY
- SCF WAVEFUNCTION OPTIMIZATION
-  *** SCF run converged in    14 steps ***
- ENERGY| Total FORCE_EVAL ( QS ) energy [a.u.]:              -17.30512345678901
- PROGRAM ENDED AT 2026-01-01 00:00:00

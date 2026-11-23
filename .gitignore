@@ -4,4 +4,6 @@ __pycache__/
 *.log
 
 # samples/make_samples.py 的生成物（随时可重建）
-samples/cases/
+samples/cases/_skilltest/
+_*/
+*.tar.gz
