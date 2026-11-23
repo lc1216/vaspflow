@@ -520,7 +520,7 @@ Al/d2.00/LOCPOT   Al/d2.10/LOCPOT   Mo/d2.00/LOCPOT   TiO2/d2.00/LOCPOT
 - `wf_E_vac.csv` —— 真空能级
 - `wf_work_function.csv` —— 功函数
 
-三张表格式统一为 `system,config,<量>,note`，`system` 取 `CIF` 下的一级文件夹名，便于跨体系对比/画图。`--merge-csv` 强制合并、`--no-merge-csv` 强制不合并。
+三张表格式统一为 `system,config,<量>,note`，`system` 取 `CIF` 下的一级文件夹名，便于跨体系对比/画图。**这三张表同时会写进压缩包的根目录**（与各体系的原始报表并列），但也会在 `CIF` 下留一份明文副本。`--merge-csv` 强制合并、`--no-merge-csv` 强制不合并。
 ```bash
 cd ~/vasp/wf/CIF
 python vaspflow.py wf pack --list                     # 看有哪些层级、各层有哪些共同文件

@@ -65,7 +65,7 @@
 * `cohp [目录名]`       : 计算目录执行；默认子目录 `cohp/`
 * `wf [目录名]`         : 计算目录执行；默认输出 `wf/`（别名 `workfunction`）
 * `wf batch [容器]`     : 容器目录执行；为每个子目录装配 `wf/`（CONTCAR→POSCAR + 继承 INCAR/KPOINTS/POTCAR/脚本 + LVHAR/LVTOT/NSW=0/IBRION=-1 + 偶极修正）并批量提交（`--no-submit` / `--force`）
-* `wf pack [根目录]`    : 在体系根目录（如 `CIF`）逐层扫描，先列出所有"可打包的层级"（depth 1..5，如 分子层 / d*层 / wf层），选一层后列出该层所有目录都有的文件，选一个/多个打包到根目录；`--depth=N` 直接指定层级、`--name=X` 直接指定文件、`--list` 只列出全部层级与共同文件；打包 csv 报表时可选择合并出 `wf_E_fermi.csv` / `wf_E_vac.csv` / `wf_work_function.csv` 三张总表
+* `wf pack [根目录]`    : 在体系根目录（如 `CIF`）逐层扫描，先列出所有"可打包的层级"（depth 1..5，如 分子层 / d*层 / wf层），选一层后列出该层所有目录都有的文件，选一个/多个打包到根目录；`--depth=N` 直接指定层级、`--name=X` 直接指定文件、`--list` 只列出全部层级与共同文件；打包 csv 报表时可选择合并出 `wf_E_fermi.csv` / `wf_E_vac.csv` / `wf_work_function.csv` 三张总表（同时打进压缩包根目录）
 * `wf report [容器]`    : 汇总各子目录 `wf/` 的功函数（`LOCPOT` 平面平均真空能级 − `OUTCAR` 的 E-fermi），在容器目录生成 `wf_report.csv` / `wf_report.md`
 * `chgspin`             : 在带 `CHGCAR` 的目录执行，无参数、纯本地
 * `chgspin batch`       : 同 `bader batch`（已算完的不再重算）

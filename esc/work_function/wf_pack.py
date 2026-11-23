@@ -313,16 +313,36 @@ def run_wf_pack_workflow(args=None):
                 print("    没有有效选择，退出")
                 return 1
 
+    # 选的是 csv 报表 -> 先合并出三张总表（放在根目录），随后一起打进压缩包
+    csv_like = [fn for fn in chosen if fn.lower().endswith(".csv")]
+    do_merge = merge_csv
+    if csv_like and do_merge is None:
+        ans = input(f"\n  [?] 选中的 {', '.join(csv_like)} 是报表，是否同时整理成"
+                    f"费米能级/真空能级/功函数三张合并表（并一起打包）？"
+                    f"(y/n, 回车默认 y): ").strip().lower() or "y"
+        do_merge = (ans == "y")
+
+    extra_files = []
+    if csv_like and do_merge:
+        print("\n[*] 合并报表：")
+        for fn in csv_like:
+            extra_files.extend(merge_wf_csv(root, dirs, fn))
+    elif csv_like:
+        print("  [i] 按要求跳过合并")
+
     if out_name is None:
         base = "_".join(chosen) if len(chosen) <= 2 else f"{len(chosen)}files"
+        if extra_files:
+            base += "_merged"
         out_name = f"{base}_depth{depth}.tar.gz"
     out = root / out_name
 
     total, packed, missing_all = 0, 0, []
-    plan = {}                      # (目录下标, 文件名) -> 包内路径
+    plan = {}
     for fn in chosen:
         for idx, arc in enumerate(arcnames(root, dirs, fn)):
             plan[(idx, fn)] = arc
+
     with tarfile.open(out, "w:gz") as tf:
         for idx, d in enumerate(dirs):
             for fn in chosen:
@@ -333,22 +353,17 @@ def run_wf_pack_workflow(args=None):
                 tf.add(pth, arcname=str(plan[(idx, fn)]))
                 total += pth.stat().st_size
                 packed += 1
+        for e in extra_files:
+            if not e.exists():
+                continue
+            tf.add(e, arcname=e.name)          # 合并表放在包内根目录
+            total += e.stat().st_size
+            packed += 1
 
     print(f"\n[√] 已打包: {out}")
     print(f"      {packed} 个文件，原始 {_fmt(total)} → 压缩后 {_fmt(out.stat().st_size)}")
-
-    # 选的是 wf_report.csv 这类报表 -> 可选整理成三张合并表（放在根目录）
-    csv_like = [fn for fn in chosen if fn.lower().endswith(".csv")]
-    do_merge = merge_csv
-    if csv_like and do_merge is None:
-        ans = input(f"\n  [?] 选中的 {', '.join(csv_like)} 是报表，是否同时整理成"
-                    f"费米能级/真空能级/功函数三张合并表？(y/n, 回车默认 y): ").strip().lower() or "y"
-        do_merge = (ans == "y")
-    if csv_like and do_merge:
-        print("\n[*] 合并报表：")
-        for fn in csv_like:
-            merge_wf_csv(root, dirs, fn)
-
+    if extra_files:
+        print(f"      含 {len(extra_files)} 张合并表（{', '.join(e.name for e in extra_files)}），放在包内根目录")
     if missing_all:
         print(f"      [!] {len(missing_all)} 个路径缺少所选文件（已跳过）")
     print("  包内已去掉各目录相同的层级，只保留取值不同的部分（如 <体系>/d2.00/LOCPOT）。")
