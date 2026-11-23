@@ -152,6 +152,14 @@ WF_CSV_MAP = {
 }
 
 
+def _strip_d(cfg: str) -> str:
+    """d2.00 -> 2.00（只去掉紧跟在 d 后面的数字前缀）。"""
+    s = str(cfg).strip()
+    if len(s) > 1 and s[0] in "dD" and (s[1].isdigit() or s[1] == "."):
+        return s[1:]
+    return s
+
+
 def _config_key(cfg: str):
     """把 d2.00 / d2.10 / d3.60 这类名字按数值排序。"""
     m = re.match(r"^[dD]\s*([0-9]*\.?[0-9]+)", str(cfg).strip())
@@ -218,9 +226,9 @@ def merge_wf_csv(root: Path, dirs, filename="wf_report.csv", log=print):
         out = root / out_name
         with open(out, "w", encoding="utf-8", newline="") as f:
             w = csv.writer(f)
-            w.writerow(["config"] + cols)
+            w.writerow(["距离"] + cols)
             for cfg in rows_cfg:
-                w.writerow([cfg] + [data.get((s, cfg), "") for s in cols])
+                w.writerow([_strip_d(cfg)] + [data.get((s, cfg), "") for s in cols])
         out_paths.append(out)
         log(f"  [√] {out.name}  ({len(rows_cfg)} 行 × {len(cols)} 个体系)")
     return out_paths
