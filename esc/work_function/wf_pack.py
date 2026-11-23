@@ -129,14 +129,32 @@ WF_CSV_MAP = {
 }
 
 
-def merge_wf_csv(root: Path, dirs, filename="wf_report.csv", log=print):
-    """把各体系的 wf_report.csv 合并成三张长表：费米能级 / 真空能级 / 功函数。
+def _config_key(cfg: str):
+    """把 d2.00 / d2.10 / d3.60 这类名字按数值排序。"""
+    m = re.match(r"^[dD]\s*([0-9]*\.?[0-9]+)", str(cfg).strip())
+    if m:
+        try:
+            return (0, float(m.group(1)), str(cfg))
+        except ValueError:
+            pass
+    return (1, 0.0, str(cfg))
 
-    每张表用 `system,config,<量>,note` 四列，system 取 CIF 下的一级文件夹名。
+
+def merge_wf_csv(root: Path, dirs, filename="wf_report.csv", log=print):
+    """把各体系的 wf_report.csv 合并成三张**宽表**：第一列是构型（d2.00…），
+    之后每个体系占一列。
+
+        config,Al,Mo,Nb,Ta,Ti_c,Ti_h,TiO2,V
+        d2.00,-0.4919,-0.4106,...
+        d2.10,-0.5033,-0.3996,...
+
     返回写出的文件列表。
     """
-    rows = {key: [] for key in WF_CSV_MAP}
+    systems = []                 # 按目录顺序（已排序）收集体系名
+    values = {k: {} for k in WF_CSV_MAP}     # key -> {(system, config): value}
+    configs = set()
     found = 0
+
     for d in dirs:
         src = d / filename
         if not src.exists():
@@ -146,6 +164,8 @@ def merge_wf_csv(root: Path, dirs, filename="wf_report.csv", log=print):
             system = rel.parts[0] if rel.parts else "."
         except ValueError:
             system = d.parent.name
+        if system not in systems:
+            systems.append(system)
         try:
             with open(src, "r", encoding="utf-8", errors="ignore", newline="") as f:
                 reader = csv.DictReader(f)
@@ -153,10 +173,13 @@ def merge_wf_csv(root: Path, dirs, filename="wf_report.csv", log=print):
                     continue
                 for row in reader:
                     cfg = (row.get("config") or "").strip()
-                    note = (row.get("note") or "").strip()
-                    for key, (_out, _col) in WF_CSV_MAP.items():
+                    if not cfg:
+                        continue
+                    configs.add(cfg)
+                    for key in WF_CSV_MAP:
                         val = (row.get(key) or "").strip()
-                        rows[key].append((system, cfg, val, note))
+                        if val:
+                            values[key][(system, cfg)] = val
             found += 1
         except OSError:
             continue
@@ -165,19 +188,22 @@ def merge_wf_csv(root: Path, dirs, filename="wf_report.csv", log=print):
         log(f"  [!] 没有找到可合并的 {filename}")
         return []
 
+    cols = list(systems)
+    rows_cfg = sorted(configs, key=_config_key)
+
     out_paths = []
     for key, (out_name, col) in WF_CSV_MAP.items():
-        data = rows[key]
+        data = values[key]
         if not data:
             continue
         out = root / out_name
         with open(out, "w", encoding="utf-8", newline="") as f:
             w = csv.writer(f)
-            w.writerow(["system", "config", col, "note"])
-            for r in data:
-                w.writerow(r)
+            w.writerow(["config"] + cols)
+            for cfg in rows_cfg:
+                w.writerow([cfg] + [data.get((s, cfg), "") for s in cols])
         out_paths.append(out)
-        log(f"  [√] {out.name}  ({len(data)} 行，来自 {found} 个 {filename})")
+        log(f"  [√] {out.name}  ({len(rows_cfg)} 行 × {len(cols)} 个体系)")
     return out_paths
 
 
