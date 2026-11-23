@@ -20,27 +20,40 @@ def _safe_stat(p: Path):
         return None
 
 
-def collect_dirs(root: Path, depth: int):
-    """按层级收集目录（递归查找，不限定恰好几层）。
+def scan_levels(root: Path, max_depth=5, min_dirs=2):
+    """扫描出所有"可打包的层级"。
 
-    depth 1 -> 含结构文件的"分子"目录：<体系>/<子目录>/<分子名>/
-               （排除 d*/ 这类距离目录）
-    depth 2 -> 各距离目录里的 wf/：<体系>/<子目录>/<分子名>/d*/wf/
+    对 depth = 1..max_depth，取该层的所有目录，若它们有共同文件（且目录数 >= min_dirs），
+    就认为这一层是可打包的。例如 CIF 下：
+        depth 1  CIF/Al                 （8 个）
+        depth 2  CIF/Al/001             （体系/子目录）
+        depth 3  CIF/Al/001/H2O         （分子目录）
+        depth 4  CIF/Al/001/H2O/d2.00   （距离目录）← 常常就是你想打包的中间层
+        depth 5  .../d2.00/wf           （功函数目录）
+
+    返回 [(depth, dirs, common_files), ...]，按 depth 升序。
     """
-    if depth == 2:
-        return sorted({p for p in root.rglob("wf")
-                       if p.is_dir() and p.parent.name.lower().startswith("d")})
-    dirs = set()
-    for poscar in root.rglob("POSCAR"):
-        d = poscar.parent
-        if d == root:
+    out = []
+    for d in range(1, max_depth + 1):
+        pattern = "*/" * (d - 1) + "*"
+        try:
+            dirs = sorted(p for p in root.glob(pattern) if p.is_dir())
+        except OSError:
             continue
-        if d.name.lower().startswith("d"):     # d2.00/ 这类距离目录不算
+        if len(dirs) < min_dirs:
             continue
-        if d.name.lower() in ("wf", "dos", "elf", "bader", "parchg", "cohp"):
+        common = common_files(dirs)
+        if not common:
             continue
-        dirs.add(d)
-    return sorted(dirs)
+        out.append((d, dirs, common))
+    return out
+
+
+def _rel(root: Path, d: Path) -> str:
+    try:
+        return str(d.relative_to(root)) or "."
+    except ValueError:
+        return str(d)
 
 
 def common_files(dirs):
@@ -74,7 +87,7 @@ def _fmt(n):
 
 
 def run_wf_pack_workflow(args=None):
-    """wf pack [根目录] [--depth=1|2] [--name=LOCPOT] [--list] [--out=名字]"""
+    """wf pack [根目录] [--depth=N] [--name=LOCPOT] [--list] [--out=名字]"""
     args = list(args or [])
     root = Path(".")
     depth = None
@@ -101,43 +114,51 @@ def run_wf_pack_workflow(args=None):
         print(f"[-] 目录不存在: {root}")
         return 1
 
-    # 自动判断层级：有 d*/wf 就用 depth 2
+    levels = scan_levels(root, max_depth=5, min_dirs=2)
+    if not levels:
+        print("[-] 没有任何一层的目录拥有共同文件")
+        return 1
+
+    # 列出所有可用层级
+    print(f"[*] 发现 {len(levels)} 个可打包的层级：")
+    for d, dirs, common in levels:
+        sample = ", ".join(_rel(root, x) for x in dirs[:2])
+        if len(dirs) > 2:
+            sample += f", … 共 {len(dirs)} 个"
+        print(f"      depth {d:<2d}  {len(dirs):>4d} 个目录  共同文件 {len(common):>2d} 个   {sample}")
+
+    if list_only:
+        print("\n[*] 各层级的共同文件（--list 只列出，不打包）：")
+        for d, dirs, common in levels:
+            rows = sorted(common)
+            print(f"\n  ── depth {d}（{len(dirs)} 个目录）: " + ", ".join(rows))
+        print("\n[i] 指定层级与文件即可打包，例如：")
+        print("      python vaspflow.py wf pack --depth=4 --name=LOCPOT")
+        print("=" * 92)
+        return 0
+
+    # 选层级
     if depth is None:
-        d2 = collect_dirs(root, 2)
-        depth = 2 if d2 else 1
-        print(f"[*] 自动识别层级: depth {depth}"
-              f"（{'<体系>/<001>/<分子>/d*/wf' if depth == 2 else '<体系>/<001>/<分子>'}）")
-
-    dirs = collect_dirs(root, depth)
-    if not dirs:
-        print("[-] 没有匹配到任何目录")
-        print("    depth 1 期望: <体系>/<子目录>/<分子名>/")
-        print("    depth 2 期望: <体系>/<子目录>/<分子名>/d*/wf/")
+        pick = [l for l in levels if l[0] == depth]
+        raw = input(f"\n  [?] 选哪一层打包（输入 depth 值，回车默认最深层 {levels[-1][0]}）: ").strip() or str(levels[-1][0])
+        if not raw.isdigit():
+            print("    需要输入数字")
+            return 1
+        depth = int(raw)
+    chosen_level = next((l for l in levels if l[0] == depth), None)
+    if chosen_level is None:
+        print(f"[-] depth {depth} 这一层没有共同文件。可选的: {[l[0] for l in levels]}")
         return 1
+    _d, dirs, common = chosen_level
+    print(f"\n[*] 使用 depth {depth}：{len(dirs)} 个目录，共同文件 {len(common)} 个")
 
-    # 分组显示
-    groups = {}
-    for d in dirs:
-        rel = d.relative_to(root)
-        parts = rel.parts
-        key = parts[0] if parts else "."
-        groups.setdefault(key, []).append(d)
-    print(f"[*] 命中 {len(dirs)} 个目录，分布在 {len(groups)} 个体系：")
-    for k in sorted(groups):
-        print(f"      {k:<10s} {len(groups[k])} 个")
-
-    common = common_files(dirs)
-    if not common:
-        print("\n[-] 这些目录没有共同的文件")
-        return 1
-
-    # 统计每个共同文件的大小与覆盖情况
+    # 统计每个共同文件的大小与覆盖
     rows = []
     for fn in sorted(common):
         sizes, missing = 0, []
         for d in dirs:
-            p = d / fn
-            st = _safe_stat(p) if p.exists() else None
+            pth = d / fn
+            st = _safe_stat(pth) if pth.exists() else None
             if st is None:
                 missing.append(d)
             else:
@@ -145,26 +166,20 @@ def run_wf_pack_workflow(args=None):
         rows.append((fn, sizes, missing))
     rows.sort(key=lambda r: -r[1])
 
-    print(f"\n[*] 所有目录都存在的文件（共 {len(rows)} 个，每个名字只列一次）：")
-    print(f"  {'#':>3}  {'文件名':<28} {'合计大小':>12}  覆盖")
+    print(f"\n  {'#':>3}  {'文件名':<28} {'合计大小':>12}  覆盖")
     print(f"  {'-'*3}  {'-'*28} {'-'*12}  {'-'*10}")
     for i, (fn, sizes, missing) in enumerate(rows, 1):
         cov = f"{len(dirs)}/{len(dirs)}" if not missing else f"{len(dirs)-len(missing)}/{len(dirs)}"
         print(f"  {i:>3}  {fn:<28} {_fmt(sizes):>12}  {cov}")
 
-    if list_only:
-        print("\n[i] --list：只列出，未打包")
-        print("=" * 92)
-        return 0
-
-    # 选择
+    # 选文件
     if name:
         if name not in common:
-            print(f"\n[-] {name} 不是所有目录都有的文件")
+            print(f"\n[-] {name} 不是这一层所有目录都有的文件")
             return 1
         chosen = [name]
     else:
-        raw = input(f"\n  [?] 输入要打包的文件名（序号或名字，多个用空格分隔，'all' 打包全部）: ").strip()
+        raw = input(f"\n  [?] 要打包的文件（序号或名字，多个空格分隔，'all' 全部）: ").strip()
         if not raw:
             print("    未选择，退出")
             return 0
@@ -185,7 +200,6 @@ def run_wf_pack_workflow(args=None):
                 print("    没有有效选择，退出")
                 return 1
 
-    # 打包
     if out_name is None:
         base = "_".join(chosen) if len(chosen) <= 2 else f"{len(chosen)}files"
         out_name = f"{base}_depth{depth}.tar.gz"
@@ -195,20 +209,18 @@ def run_wf_pack_workflow(args=None):
     with tarfile.open(out, "w:gz") as tf:
         for d in dirs:
             for fn in chosen:
-                p = d / fn
-                if not p.exists():
-                    missing_all.append(str(p.relative_to(root)))
+                pth = d / fn
+                if not pth.exists():
+                    missing_all.append(str(pth.relative_to(root)))
                     continue
-                tf.add(p, arcname=str(p.relative_to(root)))
-                total += p.stat().st_size
+                tf.add(pth, arcname=str(pth.relative_to(root)))
+                total += pth.stat().st_size
                 packed += 1
 
     print(f"\n[√] 已打包: {out}")
     print(f"      {packed} 个文件，原始 {_fmt(total)} → 压缩后 {_fmt(out.stat().st_size)}")
     if missing_all:
-        print(f"      [!] {len(missing_all)} 个路径缺少所选文件（已跳过）：")
-        for m in missing_all[:5]:
-            print(f"          {m}")
+        print(f"      [!] {len(missing_all)} 个路径缺少所选文件（已跳过）")
     print("  原文件保留未删除。")
     print("=" * 92)
     return 0
