@@ -9,6 +9,7 @@
 其中 <子目录> 不限定叫 001（可以是 001 / 001_v2 / 任意名字）。
 工具取**所有命中目录里文件名交集**（每个名字只列一次），让你选一个打包到根目录。
 """
+import re
 import tarfile
 from pathlib import Path
 
@@ -74,6 +75,50 @@ def common_files(dirs):
             return set()
     return common or set()
 
+
+
+def arcnames(root: Path, dirs, filename, sys_levels=1):
+    """生成包内路径：只保留"CIF 下的一级文件夹名" + 距离层（d2.00 这类），其余层级压平。
+
+    例如 153 个目录
+        Al/001/H2O/d2.00/wf, Al/001/H2O/d2.10/wf, Mo/001_v2/H2O/d2.00/wf, ...
+    打包 LOCPOT 后得到
+        Al/d2.00/LOCPOT, Al/d2.10/LOCPOT, Mo/d2.00/LOCPOT, ...
+    —— `001` / `001_v2` / `H2O` / `wf` 这些中间层都丢掉；同一体系同一距离不会重名。
+    若仍重名（例如同一体系下有多个分子目录且都没有 d* 层），自动补充更多层级并加 _2、_3 后缀。
+    """
+    rels = [d.relative_to(root).parts for d in dirs]
+    if not rels:
+        return []
+
+    def build(levels_keep, keep_dstar):
+        res = []
+        for r in rels:
+            parts = list(r[:sys_levels])
+            rest = r[sys_levels:]
+            if keep_dstar:
+                parts += [x for x in rest if re.match(r"^[dD]\d", x)]
+            else:
+                parts += [r[i] for i in levels_keep if i >= sys_levels]
+            res.append(Path(*parts) / filename if parts else Path(filename))
+        return res
+
+    # 先试：一级体系名 + d*
+    out = build([], True)
+    if len(set(out)) == len(out):
+        return out
+
+    # 重名 -> 保留所有取值不同的列
+    depth = min(len(r) for r in rels)
+    varying = [i for i in range(depth) if len({r[i] for r in rels}) > 1]
+    out = build([i for i in varying if i >= sys_levels], False)
+
+    seen, final = {}, []
+    for pth in out:
+        n = seen.get(pth, 0) + 1
+        seen[pth] = n
+        final.append(pth if n == 1 else pth.with_name(f"{pth.stem}_{n}{pth.suffix}"))
+    return final
 
 
 def _fmt(n):
@@ -209,14 +254,18 @@ def run_wf_pack_workflow(args=None):
     out = root / out_name
 
     total, packed, missing_all = 0, 0, []
+    plan = {}                      # (目录下标, 文件名) -> 包内路径
+    for fn in chosen:
+        for idx, arc in enumerate(arcnames(root, dirs, fn)):
+            plan[(idx, fn)] = arc
     with tarfile.open(out, "w:gz") as tf:
-        for d in dirs:
+        for idx, d in enumerate(dirs):
             for fn in chosen:
                 pth = d / fn
                 if not pth.exists():
                     missing_all.append(str(pth.relative_to(root)))
                     continue
-                tf.add(pth, arcname=str(pth.relative_to(root)))
+                tf.add(pth, arcname=str(plan[(idx, fn)]))
                 total += pth.stat().st_size
                 packed += 1
 
@@ -224,6 +273,7 @@ def run_wf_pack_workflow(args=None):
     print(f"      {packed} 个文件，原始 {_fmt(total)} → 压缩后 {_fmt(out.stat().st_size)}")
     if missing_all:
         print(f"      [!] {len(missing_all)} 个路径缺少所选文件（已跳过）")
+    print("  包内已去掉各目录相同的层级，只保留取值不同的部分（如 <体系>/d2.00/LOCPOT）。")
     print("  原文件保留未删除。")
     print("=" * 92)
     return 0
