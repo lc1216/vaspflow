@@ -78,6 +78,28 @@ def common_files(dirs):
 
 
 
+def unique_labels(root: Path, dirs, max_parts=3):
+    """给每个目录取"最短唯一前缀"作为标签。
+
+    例如同时存在 TiO2/001/H2O 与 TiO2/001_v2/H2O 时：
+        Al/001/H2O      -> Al
+        TiO2/001/H2O    -> TiO2/001
+        TiO2/001_v2/H2O -> TiO2/001_v2
+    这样 001 与 001_v2 不会被合并成同一个 TiO2。
+    """
+    rels = [d.relative_to(root).parts for d in dirs]
+    labels = []
+    for i, r in enumerate(rels):
+        label = None
+        for k in range(1, min(len(r), max_parts) + 1):
+            cand = "/".join(r[:k])
+            if all(j == i or "/".join(rr[:k]) != cand for j, rr in enumerate(rels)):
+                label = cand
+                break
+        labels.append(label if label else "/".join(r))
+    return labels
+
+
 def arcnames(root: Path, dirs, filename, sys_levels=1):
     """生成包内路径：只保留"CIF 下的一级文件夹名" + 距离层（d2.00 这类），其余层级压平。
 
@@ -91,16 +113,17 @@ def arcnames(root: Path, dirs, filename, sys_levels=1):
     rels = [d.relative_to(root).parts for d in dirs]
     if not rels:
         return []
+    labels = unique_labels(root, dirs)
 
     def build(levels_keep, keep_dstar):
         res = []
-        for r in rels:
-            parts = list(r[:sys_levels])
-            rest = r[sys_levels:]
+        for r, lab in zip(rels, labels):
+            parts = Path(lab).parts if lab else ()
+            rest = r[len(parts):]
             if keep_dstar:
-                parts += [x for x in rest if re.match(r"^[dD]\d", x)]
+                parts = tuple(parts) + tuple(x for x in rest if re.match(r"^[dD]\d", x))
             else:
-                parts += [r[i] for i in levels_keep if i >= sys_levels]
+                parts = tuple(parts) + tuple(r[i] for i in levels_keep if i >= len(parts))
             res.append(Path(*parts) / filename if parts else Path(filename))
         return res
 
@@ -155,15 +178,11 @@ def merge_wf_csv(root: Path, dirs, filename="wf_report.csv", log=print):
     configs = set()
     found = 0
 
-    for d in dirs:
+    labels = unique_labels(root, dirs)
+    for d, system in zip(dirs, labels):
         src = d / filename
         if not src.exists():
             continue
-        try:
-            rel = d.relative_to(root)
-            system = rel.parts[0] if rel.parts else "."
-        except ValueError:
-            system = d.parent.name
         if system not in systems:
             systems.append(system)
         try:
