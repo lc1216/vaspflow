@@ -597,6 +597,7 @@ python vaspflow.py wf report                 # 生成 wf_report.csv / .md
 
 ### `chg [目录]` · 别名 `chgprof` / `chg_plot` —— 平面平均电荷密度剖面
 **执行**：在含 `CHGCAR` 的目录（画单份），或在含一系列子目录的目录（批量）。
+**批量模式先选层级**：`d*/CHGCAR` 与 `d*/wf/CHGCAR` 都会命中，所以会先列出每个 depth 有多少个目录、样例路径，再让你选一层（回车默认**最浅**层，通常是真正的计算目录），`--depth=N` 可直接指定、`--list` 只看不处理。
 **作用**：沿真空轴对 CHGCAR 做平面平均，得到 `ρ(z)`：
 
     rho(z) = (1/NxNy) Σ_xy rho(x,y,z)

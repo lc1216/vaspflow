@@ -150,6 +150,25 @@ def _find_chgcar(root: Path, max_depth=6):
     return sorted(out)
 
 
+def scan_depth_levels(root: Path, max_depth=6):
+    """把含 CHGCAR 的目录按相对深度分组，返回 [(depth, [dirs], [样例路径])]。"""
+    levels = {}
+    base = len(root.parts)
+    for pth in root.rglob("CHGCAR"):
+        if not pth.is_file():
+            continue
+        d = pth.parent
+        depth = len(d.parts) - base
+        if depth > max_depth:
+            continue
+        levels.setdefault(depth, set()).add(d)
+    out = []
+    for depth in sorted(levels):
+        dirs = sorted(levels[depth])
+        out.append((depth, dirs))
+    return out
+
+
 def run_chg_plot_workflow(args=None):
     """chg [目录] [--out=名字] [--integrate] [--dpi=300]"""
     args = list(args or [])
@@ -157,6 +176,8 @@ def run_chg_plot_workflow(args=None):
     out_name = "chg_profile"
     integrate = False
     dpi = 300
+    depth_sel = None
+    list_only = False
     for a in args:
         if a.startswith("--out="):
             out_name = a.split("=", 1)[1]
@@ -164,6 +185,10 @@ def run_chg_plot_workflow(args=None):
             dpi = int(a.split("=", 1)[1])
         elif a in ("--integrate", "--sum"):
             integrate = True
+        elif a.startswith("--depth="):
+            depth_sel = int(a.split("=", 1)[1])
+        elif a in ("--list", "-l"):
+            list_only = True
         elif not a.startswith("-"):
             root = Path(a)
 
@@ -182,11 +207,35 @@ def run_chg_plot_workflow(args=None):
         print("=" * 92)
         return 0
 
-    # ---- 批量 ----
-    dirs = _find_chgcar(root)
-    if not dirs:
+    # ---- 批量：先看层级，再选 ----
+    levels = scan_depth_levels(root)
+    if not levels:
         print("[-] 当前目录没有 CHGCAR，也没找到含 CHGCAR 的子目录")
         return 1
+
+    print(f"[*] 发现 {len(levels)} 个含 CHGCAR 的层级：")
+    for depth, ds in levels:
+        sample = ", ".join(str(x.relative_to(root)) for x in ds[:2])
+        if len(ds) > 2:
+            sample += f", … 共 {len(ds)} 个"
+        print(f"      depth {depth:<2d}  {len(ds):>3d} 个目录   {sample}")
+
+    if list_only:
+        print("\n[i] --list 只列出层级，未处理。指定 --depth=N 即可跳过选择。")
+        print("=" * 92)
+        return 0
+
+    if depth_sel is None:
+        raw = input(f"\n  [?] 处理哪一层（输入 depth 值，回车默认最浅层 {levels[0][0]}）: ").strip() or str(levels[0][0])
+        if not raw.isdigit():
+            print("    需要输入数字")
+            return 1
+        depth_sel = int(raw)
+    chosen = next((l for l in levels if l[0] == depth_sel), None)
+    if chosen is None:
+        print(f"[-] depth {depth_sel} 没有 CHGCAR。可选的: {[l[0] for l in levels]}")
+        return 1
+    dirs = chosen[1]
 
     labels = unique_labels(root, dirs)
     print(f"[*] 找到 {len(dirs)} 个 CHGCAR，逐个处理：")
@@ -268,7 +317,12 @@ def run_chg_plot_workflow(args=None):
     arc = root / f"{out_name}_all.tar.gz"
     with tarfile.open(arc, "w:gz") as tf:
         for lab, m in all_made:
-            tf.add(m, arcname=f"{lab}/{m.name}")
+            # 用文件所在的相对路径作前缀：d2.00/ 与 d2.00/wf/ 不会撞名
+            try:
+                rel_dir = m.parent.relative_to(root)
+            except ValueError:
+                rel_dir = Path(m.parent.name)
+            tf.add(m, arcname=str(rel_dir / m.name))
         for m in merged:
             if m.exists():
                 tf.add(m, arcname=m.name)
