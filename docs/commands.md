@@ -545,7 +545,8 @@ python vaspflow.py wf pack                            # 交互选层级与文件
 - 竖直虚线：各原子层的 z 位置
 - 双箭头标注 `Φ`
 **产出**：`wf_potential.csv`（`z_Angstrom, V_avg_eV, V_minus_Ef_eV`）与 `wf_potential.png`（需要 matplotlib；缺失时只出 csv 并提示）。
-**参数**：`--shift=none` 不减 `E_F`；`--out=名字`；`--dpi=300`。
+**参数**：`--both` 同时画 `V_avg`（灰）与 `V_avg − E_f`（黑），像 csv 里那样两条并排；`--shift=none` 图里只画绝对势（不减 `E_F`）；`--out=名字`；`--dpi=300`。
+**csv 内容与参数无关**：始终三列 `z_Angstrom, V_avg_eV, V_minus_Ef_eV`，两条曲线都在里面（二者只差一个常数 `E_Fermi`）。
 
 **两种模式（自动判断）**
 

@@ -19,7 +19,8 @@ from .wf_pack import unique_labels
 from .wf import detect_vacuum_axis, read_poscar_geometry
 
 
-def plot_one(tdir: Path, out_name="wf_potential", shift="fermi", dpi=300, log=print):
+def plot_one(tdir: Path, out_name="wf_potential", shift="fermi", dpi=300,
+              both=False, log=print):
     """在一个 wf/ 目录里画图，返回 (状态字符串, 生成的文���列表)。已有文件会被覆盖。"""
     if not (tdir / "LOCPOT").exists():
         return "缺少 LOCPOT", []
@@ -48,11 +49,13 @@ def plot_one(tdir: Path, out_name="wf_potential", shift="fermi", dpi=300, log=pr
     v = prof - e_fermi if shift == "fermi" else prof.copy()
     made = []
     csv_path = tdir / f"{out_name}.csv"
+    # csv 两列数据始终都写：第二列是绝对势，第三列是减去费米能级后的势。
+    # --shift 只影响图里画哪一条，不影响 csv 内容。
     with open(csv_path, "w", encoding="utf-8", newline="") as f:
         w = csv.writer(f)
         w.writerow(["z_Angstrom", "V_avg_eV", "V_minus_Ef_eV"])
-        for zi, vi, si in zip(z, prof, v):
-            w.writerow([f"{zi:.6f}", f"{vi:.6f}", f"{si:.6f}"])
+        for zi, vi in zip(z, prof):
+            w.writerow([f"{zi:.6f}", f"{vi:.6f}", f"{vi - e_fermi:.6f}"])
     made.append(csv_path)
 
     try:
@@ -64,7 +67,12 @@ def plot_one(tdir: Path, out_name="wf_potential", shift="fermi", dpi=300, log=pr
         return "ok（仅 csv）", made
 
     fig, ax = plt.subplots(figsize=(6.4, 4.8), dpi=dpi)
-    ax.plot(z, v, "k-", lw=1.6)
+    if both:
+        # 两条都画：绝对势（灰）与减掉费米能级后的势（黑）
+        ax.plot(z, prof, color="0.45", lw=1.2, label="V_avg")
+        ax.plot(z, v, "k-", lw=1.6, label=r"V_avg $-$ $E_f$")
+    else:
+        ax.plot(z, v, "k-", lw=1.6)
     ef_line = 0.0 if shift == "fermi" else e_fermi
     ax.axhline(ef_line, color="red", ls="--", lw=1.2, label=r"$E_f$")
     plate = e_vac - (e_fermi if shift == "fermi" else 0.0)
@@ -126,6 +134,7 @@ def run_wf_plot_workflow(args=None):
     out_name = "wf_potential"
     shift = "fermi"
     dpi = 300
+    both = False
     for a in args:
         if a.startswith("--out="):
             out_name = a.split("=", 1)[1]
@@ -133,6 +142,8 @@ def run_wf_plot_workflow(args=None):
             dpi = int(a.split("=", 1)[1])
         elif a.startswith("--shift="):
             shift = a.split("=", 1)[1].lower()
+        elif a in ("--both", "--two"):
+            both = True
         elif not a.startswith("-"):
             root = Path(a)
 
@@ -142,7 +153,7 @@ def run_wf_plot_workflow(args=None):
 
     # ---- 单目录模式 ----
     if (root / "LOCPOT").exists():
-        status, made = plot_one(root, out_name, shift, dpi)
+        status, made = plot_one(root, out_name, shift, dpi, both)
         if status != "ok" and not status.startswith("ok"):
             print(f"[-] {status}")
             return 1
@@ -166,7 +177,7 @@ def run_wf_plot_workflow(args=None):
     done, skipped, all_made = [], [], []
     for d, lab in zip(wf_dirs, labels):
         overwrite = (d / f"{out_name}.png").exists() or (d / f"{out_name}.csv").exists()
-        status, made = plot_one(d, out_name, shift, dpi)
+        status, made = plot_one(d, out_name, shift, dpi, both)
         tag = "（覆盖已有）" if overwrite else ""
         if made:
             print(f"  [√] {lab}{tag}")
