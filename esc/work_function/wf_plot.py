@@ -9,18 +9,120 @@
   - wf_potential.png   功函数示意图（需要 matplotlib；没有则只出 csv 并给提示）
 """
 import csv
+import tarfile
 from pathlib import Path
 
 import numpy as np
 
 from .wf_report import _read_fermi, planar_profile, vacuum_level
+from .wf_pack import unique_labels
 from .wf import detect_vacuum_axis, read_poscar_geometry
 
 
+def plot_one(tdir: Path, out_name="wf_potential", shift="fermi", dpi=300, log=print):
+    """在一个 wf/ 目录里画图，返回 (状态字符串, 生成的文���列表)。已有文件会被覆盖。"""
+    if not (tdir / "LOCPOT").exists():
+        return "缺少 LOCPOT", []
+    if not (tdir / "OUTCAR").exists():
+        return "缺少 OUTCAR", []
+    if not (tdir / "POSCAR").exists():
+        return "缺少 POSCAR", []
+
+    cell, _el, _ct, cart = read_poscar_geometry(tdir / "POSCAR")
+    axis_idx, axis_name = 2, "Z"
+    if cell is not None and cart is not None:
+        axis_idx, axis_name, _gap = detect_vacuum_axis(cell, cart)
+
+    got = planar_profile(tdir, axis_idx)
+    if got is None:
+        return "LOCPOT/POSCAR 解析失败", []
+    z, prof, zmax, L, zatom = got
+
+    e_fermi = _read_fermi(tdir / "OUTCAR")
+    if e_fermi is None:
+        return "OUTCAR 无 E-fermi（未算完）", []
+    e_vac, note = vacuum_level(tdir, axis_idx)
+    if e_vac is None:
+        return f"真空能级提取失败: {note}", []
+
+    v = prof - e_fermi if shift == "fermi" else prof.copy()
+    made = []
+    csv_path = tdir / f"{out_name}.csv"
+    with open(csv_path, "w", encoding="utf-8", newline="") as f:
+        w = csv.writer(f)
+        w.writerow(["z_Angstrom", "V_avg_eV", "V_minus_Ef_eV"])
+        for zi, vi, si in zip(z, prof, v):
+            w.writerow([f"{zi:.6f}", f"{vi:.6f}", f"{si:.6f}"])
+    made.append(csv_path)
+
+    try:
+        import matplotlib
+        matplotlib.use("Agg")
+        import matplotlib.pyplot as plt
+    except Exception:
+        log(f"      {tdir}  功函数 = {e_vac - e_fermi:.4f} eV（无 matplotlib，只出 csv）")
+        return "ok（仅 csv）", made
+
+    fig, ax = plt.subplots(figsize=(6.4, 4.8), dpi=dpi)
+    ax.plot(z, v, "k-", lw=1.6)
+    ef_line = 0.0 if shift == "fermi" else e_fermi
+    ax.axhline(ef_line, color="red", ls="--", lw=1.2, label=r"$E_f$")
+    plate = e_vac - (e_fermi if shift == "fermi" else 0.0)
+    ax.axhline(plate, color="gray", ls=":", lw=1.0)
+    groups = []
+    for zz in np.sort(zatom):
+        if groups and abs(zz - groups[-1][0]) < 0.6:
+            groups[-1].append(zz)
+        else:
+            groups.append([zz])
+    for g in groups:
+        ax.axvline(float(np.mean(g)), color="k", ls="--", lw=0.6, alpha=0.35)
+    xa = L * 0.82
+    ax.annotate("", xy=(xa, plate), xytext=(xa, ef_line),
+                arrowprops=dict(arrowstyle="<->", color="k", lw=1.2))
+    ax.text(xa - L * 0.02, (plate + ef_line) / 2,
+            f"$\\Phi$ = {e_vac - e_fermi:.3f} eV", ha="right", va="center", fontsize=10)
+    ax.text(L * 0.55, plate + (plate - ef_line) * 0.10, "Vacuum",
+            ha="center", va="bottom", fontsize=10, style="italic")
+    ax.set_xlabel(f"{axis_name.upper()} (Å)", fontsize=11)
+    ax.set_ylabel("Planar averaged potential (eV)", fontsize=11)
+    ax.set_xlim(0, L)
+    ax.tick_params(direction="in", top=True, right=True)
+    ax.legend(loc="lower right", frameon=False, fontsize=9)
+    fig.tight_layout()
+    png = tdir / f"{out_name}.png"
+    fig.savefig(png, dpi=dpi, bbox_inches="tight")
+    plt.close(fig)
+    made.append(png)
+
+    log(f"      {tdir}  功函数 = {e_vac - e_fermi:.4f} eV")
+    return "ok", made
+
+
+
+
+def _find_wf_dirs(root: Path, max_depth=6):
+    """在 root 下找所有含 LOCPOT 的 wf/ 目录（限制深度，避免扫全盘）。"""
+    out = []
+    base = len(root.parts)
+    for pth in root.rglob("wf"):
+        if not pth.is_dir():
+            continue
+        if len(pth.parts) - base > max_depth:
+            continue
+        if (pth / "LOCPOT").exists():
+            out.append(pth)
+    return sorted(out)
+
+
 def run_wf_plot_workflow(args=None):
-    """wf plot [目录] [--out=名字] [--shift=fermi|none] [--dpi=300]"""
+    """wf plot [目录] [--out=名字] [--shift=fermi|none] [--dpi=300]
+
+    - 目录里有 LOCPOT/OUTCAR/POSCAR -> 直接画这一份
+    - 目录下有一系列 */wf（或 */*/wf） -> 逐个画，然后把生成的结果打包到当前目录
+    """
     args = list(args or [])
-    tdir = Path(".")
+    root = Path(".")
     out_name = "wf_potential"
     shift = "fermi"
     dpi = 300
@@ -32,114 +134,64 @@ def run_wf_plot_workflow(args=None):
         elif a.startswith("--shift="):
             shift = a.split("=", 1)[1].lower()
         elif not a.startswith("-"):
-            tdir = Path(a)
+            root = Path(a)
 
     print("\n" + "=" * 92)
-    print(f" 📈 VASPFLOW WF PLOT: 平面平均静电势  ➡️  {tdir.resolve()}")
+    print(f" 📈 VASPFLOW WF PLOT: 平面平均静电势  ➡️  {root.resolve()}")
     print("=" * 92)
 
-    # 允许传上层目录（自动进 wf/）
-    if not (tdir / "LOCPOT").exists() and (tdir / "wf" / "LOCPOT").exists():
-        tdir = tdir / "wf"
-        print(f"[*] 自动进入 {tdir.name}/")
-
-    if not (tdir / "LOCPOT").exists():
-        print("[-] 找不到 LOCPOT（需要 LVHAR=.TRUE. 且作业已算完）")
-        return 1
-
-    cell, _el, _ct, cart = read_poscar_geometry(tdir / "POSCAR")
-    axis_idx = 2
-    if cell is not None and cart is not None:
-        axis_idx, axis_name, _gap = detect_vacuum_axis(cell, cart)
-    else:
-        axis_name = "Z"
-
-    got = planar_profile(tdir, axis_idx)
-    if got is None:
-        print("[-] LOCPOT / POSCAR 解析失败")
-        return 1
-    z, prof, zmax, L, zatom = got
-
-    e_fermi = _read_fermi(tdir / "OUTCAR")
-    if e_fermi is None:
-        print("[-] OUTCAR 里没有 E-fermi，作业可能没算完")
-        return 1
-
-    e_vac, note = vacuum_level(tdir, axis_idx)
-    if e_vac is None:
-        print(f"[-] 真空能级提取失败: {note}")
-        return 1
-
-    print(f"[*] 真空轴 {axis_name.upper()}   晶胞 {L:.3f} Å   原子 z 上限 {zmax:.3f} Å")
-    print(f"[*] E_Fermi = {e_fermi:.4f} eV")
-    print(f"[*] E_vac   = {e_vac:.4f} eV   （{note}）")
-    print(f"[*] 功函数  = {e_vac - e_fermi:.4f} eV")
-
-    # 输出曲线数据
-    v = prof - e_fermi if shift == "fermi" else prof.copy()
-    csv_path = tdir / f"{out_name}.csv"
-    with open(csv_path, "w", encoding="utf-8", newline="") as f:
-        w = csv.writer(f)
-        w.writerow(["z_Angstrom", "V_avg_eV", "V_minus_Ef_eV"])
-        for zi, vi, si in zip(z, prof, v):
-            w.writerow([f"{zi:.6f}", f"{vi:.6f}", f"{si:.6f}"])
-    print(f"\n[√] 曲线数据: {csv_path}")
-
-    # 画图
-    try:
-        import matplotlib
-        matplotlib.use("Agg")
-        import matplotlib.pyplot as plt
-    except Exception as exc:
-        print(f"[!] 没有 matplotlib（{exc.__class__.__name__}），跳过出图。")
-        print("    可以直接用 csv 画：x=z_Angstrom, y=V_minus_Ef_eV")
+    # ---- 单目录模式 ----
+    if (root / "LOCPOT").exists():
+        status, made = plot_one(root, out_name, shift, dpi)
+        if status != "ok" and not status.startswith("ok"):
+            print(f"[-] {status}")
+            return 1
+        for m in made:
+            print(f"[√] {m}")
+        if not any(m.suffix == ".png" for m in made):
+            print("[i] 只生成了 csv（缺 matplotlib）")
         print("=" * 92)
         return 0
 
-    fig, ax = plt.subplots(figsize=(6.4, 4.8), dpi=dpi)
-    ax.plot(z, v, "k-", lw=1.6)
+    # ---- 批量模式 ----
+    wf_dirs = _find_wf_dirs(root)
+    if not wf_dirs:
+        print("[-] 当前目录既没有 LOCPOT，也没找到任何含 LOCPOT 的 wf/ 子目录")
+        print("    单目录模式需要: LOCPOT + OUTCAR + POSCAR")
+        return 1
 
-    # 费米能级参考线（shift=fermi 时就是 y=0）
-    ef_line = 0.0 if shift == "fermi" else e_fermi
-    ax.axhline(ef_line, color="red", ls="--", lw=1.2, label=r"$E_f$")
+    labels = unique_labels(root, [d.parent for d in wf_dirs]) if wf_dirs else []
+    print(f"[*] 找到 {len(wf_dirs)} 个 wf 目录，逐个绘图：")
 
-    # 真空能级平台
-    ax.axhline(e_vac - (e_fermi if shift == "fermi" else 0.0),
-               color="gray", ls=":", lw=1.0)
-
-    # 原子层位置（竖直虚线）
-    zs = np.sort(zatom)
-    groups = []
-    for zz in zs:
-        if groups and abs(zz - groups[-1][0]) < 0.6:
-            groups[-1].append(zz)
+    done, skipped, all_made = [], [], []
+    for d, lab in zip(wf_dirs, labels):
+        overwrite = (d / f"{out_name}.png").exists() or (d / f"{out_name}.csv").exists()
+        status, made = plot_one(d, out_name, shift, dpi)
+        tag = "（覆盖已有）" if overwrite else ""
+        if made:
+            print(f"  [√] {lab}{tag}")
+            done.append((lab, d))
+            all_made.extend((lab, m) for m in made)
         else:
-            groups.append([zz])
-    for g in groups:
-        ax.axvline(float(np.mean(g)), color="k", ls="--", lw=0.6, alpha=0.35)
+            print(f"  [!] {lab}: {status}")
+            skipped.append((lab, status))
 
-    # 功函数箭头 + 标注
-    plate = e_vac - (e_fermi if shift == "fermi" else 0.0)
-    xa = L * 0.82
-    ax.annotate("", xy=(xa, plate), xytext=(xa, ef_line),
-                arrowprops=dict(arrowstyle="<->", color="k", lw=1.2))
-    ax.text(xa - L * 0.02, (plate + ef_line) / 2,
-            f"$\\Phi$ = {e_vac - e_fermi:.3f} eV",
-            ha="right", va="center", fontsize=10)
+    print(f"\n  成功 {len(done)} / {len(wf_dirs)}")
+    if skipped:
+        for lab, why in skipped[:10]:
+            print(f"      ✗ {lab}: {why}")
+    if not all_made:
+        print("[-] 没有任何结果可打包")
+        return 1
 
-    ax.text(L * 0.55, plate + (plate - ef_line) * 0.10, "Vacuum",
-            ha="center", va="bottom", fontsize=10, style="italic")
-
-    ax.set_xlabel(f"{axis_name.upper()} (Å)", fontsize=11)
-    ax.set_ylabel("Planar averaged potential (eV)", fontsize=11)
-    ax.set_xlim(0, L)
-    ax.tick_params(direction="in", top=True, right=True)
-    ax.legend(loc="lower right", frameon=False, fontsize=9)
-    fig.tight_layout()
-
-    png = tdir / f"{out_name}.png"
-    fig.savefig(png, dpi=dpi, bbox_inches="tight")
-    plt.close(fig)
-    print(f"[√] 图像: {png}")
+    # ---- 打包到执行目录 ----
+    arc = root / f"{out_name}_all.tar.gz"
+    with tarfile.open(arc, "w:gz") as tf:
+        for lab, m in all_made:
+            tf.add(m, arcname=f"{lab}/{m.name}")
+    print(f"\n[√] 已打包: {arc}")
+    print(f"      {len(all_made)} 个文件（每个 wf 的 {out_name}.csv/.png），"
+          f"压缩后 {arc.stat().st_size / 1024 ** 2:.1f} MB")
+    print("      各 wf 内的结果文件保留未删除。")
     print("=" * 92)
-    return 0
+    return 0 if not skipped else 0

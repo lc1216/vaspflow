@@ -546,6 +546,18 @@ python vaspflow.py wf pack                            # 交互选层级与文件
 - 双箭头标注 `Φ`
 **产出**：`wf_potential.csv`（`z_Angstrom, V_avg_eV, V_minus_Ef_eV`）与 `wf_potential.png`（需要 matplotlib；缺失时只出 csv 并提示）。
 **参数**：`--shift=none` 不减 `E_F`；`--out=名字`；`--dpi=300`。
+
+**两种模式（自动判断）**
+
+| 运行位置 | 行为 |
+|---|---|
+| `wf/` 里（有 `LOCPOT`+`OUTCAR`+`POSCAR`）| 只画这一份，产出 `wf_potential.csv` / `.png` |
+| 含一系列 `*/wf` 的目录（如 `H2O/`、`CIF/`）| 递归找所有含 `LOCPOT` 的 `wf/`，逐个画；然后把**生成的** `wf_potential.csv/.png` 打包成 `wf_potential_all.tar.gz` 放在**执行目录** |
+
+- 各 `wf/` 内的结果文件**保留不删**，压缩包里只放生成的 csv/png（不含 LOCPOT/OUTCAR 等原始文件）
+- 包内路径为「最短唯一前缀 / 文件名」，如 `d2.00/wf_potential.png`、`TiO2/001_v2/d2.00/wf_potential.png`
+- **重复执行会覆盖**同名结果（并提示「覆盖已有」）
+- 缺 `LOCPOT`/`OUTCAR`/`POSCAR` 或没有 `E-fermi` 的 `wf/` 会被跳过并列出
 ```bash
 cd ~/vasp/wf/CIF/Al/001/H2O/d2.00
 python vaspflow.py wf plot            # 自动进 wf/
