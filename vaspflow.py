@@ -190,6 +190,8 @@ def main():
             esc.run_wf_report_workflow(args[1:])
         elif args and args[0] == 'pack':
             esc.run_wf_pack_workflow(args[1:])
+        elif args and args[0] == 'plot':
+            esc.run_wf_plot_workflow(args[1:])
         else:
             esc.run_wf_workflow(args)
 
