@@ -8,6 +8,7 @@ from .esc_core import (
     get_inherited_algo,
 )
 from .dos import run_dos_workflow, run_dos_90_workflow
+from .chg_profile import run_chg_plot_workflow
 from .parchg import run_parchg_workflow, run_fband_workflow
 from .cohp import run_cohp_workflow, LobsterinGenerator
 from .cfs import run_cfs_workflow
@@ -27,6 +28,7 @@ from .work_function import (run_wf_workflow, run_wf_batch_workflow,
                              run_wf_plot_workflow)
 
 __all__ = [
+    'run_chg_plot_workflow',
     'run_bader_workflow',
     'run_bader_vtst_workflow',
     'run_post_workflow',

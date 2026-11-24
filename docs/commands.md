@@ -595,6 +595,25 @@ python vaspflow.py wf report                 # 生成 wf_report.csv / .md
 **执行**：默认输出目录 **`wf/`**。
 **作用**：表面静电势与功函数计算。自动定位真空层法向轴，开启 `LVHAR`/`LVTOT` 及对应方向的 `IDIPOL` 偶极矩修正。
 
+### `chg [目录]` · 别名 `chgprof` / `chg_plot` —— 平面平均电荷密度剖面
+**执行**：在含 `CHGCAR` 的目录（画单份），或在含一系列子目录的目录（批量）。
+**作用**：沿真空轴对 CHGCAR 做平面平均，得到 `ρ(z)`：
+
+    rho(z) = (1/NxNy) Σ_xy rho(x,y,z)
+
+⚠️ **CHGCAR 里存的是 `rho × V_cell`**（VASP 约定），所以代码会除以晶胞体积才是 e/Å³；这一点与 `LOCPOT`（直接是 eV）不同。
+
+**产出**（每个目录）：`chg_profile.csv`（`z_Angstrom, density_e_per_A3, layer_charge_e_per_A`）与 `chg_profile.png`（横轴密度、纵轴 z，灰色点线标出原子最高点，竖直虚线为原子层）。
+**批量模式**额外产出：`chg_profile_merged.csv`（第一列 z，之后每个子目录一列）、`chg_profile_merged.png`（叠加图），并把所有结果打包成 `chg_profile_all.tar.gz` 放在执行目录；各子目录内的结果保留、重复执行覆盖。
+**参数**：`--integrate` 让图画积分电荷（e/Å）而非密度；`--out=名字`；`--dpi=300`。
+```bash
+cd ~/vasp/wf/CIF/Mo/001/H2O/d2.00
+python vaspflow.py chg                 # 单份
+
+cd ~/vasp/wf/CIF/Mo/001/H2O
+python vaspflow.py chg                 # 批量：各 d*/CHGCAR
+```
+
 ### `chgspin`
 **执行**：在**带 `CHGCAR`** 的计算目录执行，无参数、**纯本地**（不提交任何作业）。
 **作用**：流式扫描并剥离 `CHGCAR`，无损提取三维自旋密度区块。

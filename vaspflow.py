@@ -144,6 +144,9 @@ def main():
     elif cmd == 'bader_vtst':
         esc.run_bader_vtst_workflow(args)
 
+    elif cmd in ['chg', 'chgprof', 'chg_plot']:
+        esc.run_chg_plot_workflow(args)
+
     elif cmd == 'chgspin':
         esc.run_chgspin(args)
 

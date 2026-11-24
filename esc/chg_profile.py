@@ -1,0 +1,279 @@
+# -*- coding: utf-8 -*-
+"""chg —— 从 CHGCAR 提取沿真空轴的平面平均电荷密度曲线。
+
+    rho(z) = (1/NxNy) * sum_xy rho(x,y,z)
+
+注意 CHGCAR 里存的是 **rho × V_cell**（VASP 的约定），所以要除以晶胞体积才是 e/Å³。
+真空能级那套（LOCPOT）的数值是 eV，不需要除体积 —— 两者格式相同但物理量不同。
+
+用法
+    chg [目录]              目录里有 CHGCAR -> 画这一份
+                            目录下有一系列 */CHGCAR -> 逐个画 + 叠加数据 + 打包
+    --integrate             输出每个薄层的积分电荷（e/Å）而不是平均密度
+"""
+import csv
+import re
+import tarfile
+from pathlib import Path
+
+import numpy as np
+
+from .work_function.wf_report import read_locpot as read_grid   # 同一套网格文件格式
+from .work_function.wf_pack import unique_labels
+from .work_function.wf import detect_vacuum_axis, read_poscar_geometry
+
+
+def read_chgcar(path: Path):
+    """读 CHGCAR，返回 ((nx,ny,nz), data, cell, V)。data 里是 rho*V。"""
+    parsed = read_grid(path)
+    if parsed is None:
+        return None
+    (nx, ny, nz), data, cell = parsed
+    vol = float(abs(np.linalg.det(cell)))
+    if vol <= 1e-9:
+        return None
+    return (nx, ny, nz), data, cell, vol
+
+
+def chg_profile(chgcar: Path, poscar: Path, axis_idx=None):
+    """返回 (z Å, rho e/Å³, 原子最高点, 晶胞长度, 各原子坐标)。"""
+    got = read_chgcar(chgcar)
+    if got is None:
+        return None
+    (nx, ny, nz), data, cell_c, vol = got
+    vol_grid = data.reshape(nz, ny, nx)          # x 最快，最后 z
+
+    if axis_idx is None:
+        cell_p, _el, _ct, cart = read_poscar_geometry(poscar)
+        if cell_p is None or cart is None:
+            return None
+        axis_idx, _name, _gap = detect_vacuum_axis(cell_p, cart)
+        cell_p = np.asarray(cell_p, dtype=float)
+    else:
+        cell_p, _el, _ct, cart = read_poscar_geometry(poscar)
+        if cell_p is None or cart is None:
+            return None
+        cell_p = np.asarray(cell_p, dtype=float)
+
+    if axis_idx == 2:
+        prof = vol_grid.mean(axis=(1, 2)); length = nz
+    elif axis_idx == 1:
+        prof = vol_grid.mean(axis=(0, 2)); length = ny
+    else:
+        prof = vol_grid.mean(axis=(0, 1)); length = nx
+
+    rho = prof / vol                              # e/Å³
+    L = float(np.linalg.norm(cell_p[axis_idx]))
+    zmax = float(np.asarray(cart)[:, axis_idx].max())
+    z = np.linspace(0.0, L, length, endpoint=False)
+    return z, rho, zmax, L, np.asarray(cart)[:, axis_idx]
+
+
+def plot_one(chgcar: Path, poscar: Path, out_name="chg_profile", integrate=False,
+             dpi=300, log=print):
+    """画一个 CHGCAR 的曲线，返回 (状态, 生成文件列表)。已有同名文件会被覆盖。"""
+    if not chgcar.exists():
+        return "缺少 CHGCAR", []
+    if not poscar.exists():
+        return "缺少 POSCAR", []
+    got = chg_profile(chgcar, poscar)
+    if got is None:
+        return "CHGCAR/POSCAR 解析失败", []
+    z, rho, zmax, L, zatom = got
+
+    cell_p, _el, _ct, cart = read_poscar_geometry(poscar)
+    axis_idx, axis_name = 2, "Z"
+    if cell_p is not None and cart is not None:
+        axis_idx, axis_name, _gap = detect_vacuum_axis(cell_p, cart)
+
+    # 网格步长（用于把"平均密度"换成"每层积分电荷"）
+    dz = L / len(z)
+    area = abs(np.linalg.det(np.asarray(cell_p, dtype=float))) / L
+    if integrate:
+        y = rho * area * dz          # e/Å（每 Å 厚的电荷）
+        ylabel = r"Charge per layer (e/Å)"
+    else:
+        y = rho
+        ylabel = r"Density (e/Å$^3$)"
+
+    made = []
+    csv_path = chgcar.parent / f"{out_name}.csv"
+    with open(csv_path, "w", encoding="utf-8", newline="") as f:
+        w = csv.writer(f)
+        w.writerow(["z_Angstrom", "density_e_per_A3", "layer_charge_e_per_A"])
+        for zi, ri in zip(z, rho):
+            w.writerow([f"{zi:.6f}", f"{ri:.8f}", f"{ri * area * dz:.8f}"])
+    made.append(csv_path)
+
+    try:
+        import matplotlib
+        matplotlib.use("Agg")
+        import matplotlib.pyplot as plt
+    except Exception:
+        log(f"      {chgcar.parent}  峰值密度 {rho.max():.5f} e/Å³（无 matplotlib，只出 csv）")
+        return "ok（仅 csv）", made
+
+    fig, ax = plt.subplots(figsize=(4.8, 6.0), dpi=dpi)
+    ax.plot(y, z, "k-", lw=1.4)                 # 与文献一致：横轴密度、纵轴 z
+    ax.axhline(zmax, color="gray", ls=":", lw=0.8)
+    groups = []
+    for zz in np.sort(zatom):
+        if groups and abs(zz - groups[-1][0]) < 0.6:
+            groups[-1].append(zz)
+        else:
+            groups.append([zz])
+    for g in groups:
+        ax.axhline(float(np.mean(g)), color="k", ls="--", lw=0.5, alpha=0.30)
+    ax.set_ylabel(f"{axis_name.upper()} coordinate (Å)", fontsize=11)
+    ax.set_xlabel(ylabel, fontsize=11)
+    ax.set_ylim(0, L)
+    ax.tick_params(direction="in", top=True, right=True)
+    fig.tight_layout()
+    png = chgcar.parent / f"{out_name}.png"
+    fig.savefig(png, dpi=dpi, bbox_inches="tight")
+    plt.close(fig)
+    made.append(png)
+    log(f"      {chgcar.parent}  峰值密度 {rho.max():.5f} e/Å³")
+    return "ok", made
+
+
+def _find_chgcar(root: Path, max_depth=6):
+    """找 root 下的 CHGCAR（不含 wf/ 之类子目录里的）。"""
+    out = []
+    base = len(root.parts)
+    for pth in root.rglob("CHGCAR"):
+        if not pth.is_file():
+            continue
+        if len(pth.parts) - base > max_depth:
+            continue
+        out.append(pth.parent)
+    return sorted(out)
+
+
+def run_chg_plot_workflow(args=None):
+    """chg [目录] [--out=名字] [--integrate] [--dpi=300]"""
+    args = list(args or [])
+    root = Path(".")
+    out_name = "chg_profile"
+    integrate = False
+    dpi = 300
+    for a in args:
+        if a.startswith("--out="):
+            out_name = a.split("=", 1)[1]
+        elif a.startswith("--dpi="):
+            dpi = int(a.split("=", 1)[1])
+        elif a in ("--integrate", "--sum"):
+            integrate = True
+        elif not a.startswith("-"):
+            root = Path(a)
+
+    print("\n" + "=" * 92)
+    print(f" 🧪 VASPFLOW CHG: 平面平均电荷密度剖面  ➡️  {root.resolve()}")
+    print("=" * 92)
+
+    # ---- 单目录 ----
+    if (root / "CHGCAR").exists():
+        status, made = plot_one(root / "CHGCAR", root / "POSCAR", out_name, integrate, dpi)
+        if status not in ("ok", "ok（仅 csv）"):
+            print(f"[-] {status}")
+            return 1
+        for m in made:
+            print(f"[√] {m}")
+        print("=" * 92)
+        return 0
+
+    # ---- 批量 ----
+    dirs = _find_chgcar(root)
+    if not dirs:
+        print("[-] 当前目录没有 CHGCAR，也没找到含 CHGCAR 的子目录")
+        return 1
+
+    labels = unique_labels(root, dirs)
+    print(f"[*] 找到 {len(dirs)} 个 CHGCAR，逐个处理：")
+    done, skipped, all_made = [], [], []
+    for d, lab in zip(dirs, labels):
+        overwrite = (d / f"{out_name}.csv").exists() or (d / f"{out_name}.png").exists()
+        status, made = plot_one(d / "CHGCAR", d / "POSCAR", out_name, integrate, dpi)
+        tag = "（覆盖已有）" if overwrite else ""
+        if made:
+            print(f"  [√] {lab}{tag}")
+            done.append((lab, d))
+            all_made.extend((lab, m) for m in made)
+        else:
+            print(f"  [!] {lab}: {status}")
+            skipped.append((lab, status))
+
+    print(f"\n  成功 {len(done)} / {len(dirs)}")
+    for lab, why in skipped[:10]:
+        print(f"      ✗ {lab}: {why}")
+
+    # ---- 叠加数据 ----
+    merged = []
+    series = []
+    for lab, d in done:
+        p = d / f"{out_name}.csv"
+        if not p.exists():
+            continue
+        try:
+            arr = np.loadtxt(p, delimiter=",", skiprows=1)
+        except Exception:
+            continue
+        if arr.ndim == 1:
+            arr = arr[None, :]
+        if arr.shape[1] < 2:
+            continue
+        series.append((lab, arr[:, 0], arr[:, 1]))
+    if series:
+        ref = max(series, key=lambda s: len(s[1]))
+        z_ref = ref[1]
+        mat = np.column_stack([np.interp(z_ref, s[1], s[2]) for s in series])
+        labels2 = [s[0] for s in series]
+        out_csv = root / f"{out_name}_merged.csv"
+        with open(out_csv, "w", encoding="utf-8", newline="") as f:
+            w = csv.writer(f)
+            w.writerow(["z_Angstrom"] + labels2)
+            for i in range(len(z_ref)):
+                w.writerow([f"{z_ref[i]:.6f}"] + [f"{mat[i, j]:.8f}" for j in range(len(labels2))])
+        merged.append(out_csv)
+        print(f"\n[√] 叠加数据: {out_csv.name}（{len(z_ref)} 个 z 点 × {len(labels2)} 条曲线）")
+
+        try:
+            import matplotlib
+            matplotlib.use("Agg")
+            import matplotlib.pyplot as plt
+            cmap = plt.get_cmap("viridis")
+            fig, ax = plt.subplots(figsize=(5.2, 6.4), dpi=dpi)
+            for j, lab in enumerate(labels2):
+                ax.plot(mat[:, j], z_ref, lw=0.9,
+                        color=cmap(j / max(len(labels2) - 1, 1)), label=lab)
+            ax.set_xlabel("Density (e/Å$^3$)", fontsize=11)
+            ax.set_ylabel("Z coordinate (Å)", fontsize=11)
+            ax.tick_params(direction="in", top=True, right=True)
+            if len(labels2) <= 20:
+                ax.legend(fontsize=6, ncol=2, frameon=False, loc="lower right")
+            fig.tight_layout()
+            png = root / f"{out_name}_merged.png"
+            fig.savefig(png, dpi=dpi, bbox_inches="tight")
+            plt.close(fig)
+            merged.append(png)
+            print(f"[√] 叠加图: {png.name}")
+        except Exception:
+            pass
+
+    if not all_made:
+        print("[-] 没有任何结果可打包")
+        return 1
+
+    # ---- 打包 ----
+    arc = root / f"{out_name}_all.tar.gz"
+    with tarfile.open(arc, "w:gz") as tf:
+        for lab, m in all_made:
+            tf.add(m, arcname=f"{lab}/{m.name}")
+        for m in merged:
+            if m.exists():
+                tf.add(m, arcname=m.name)
+    print(f"\n[√] 已打包: {arc}")
+    print(f"      {len(all_made)} 个文件（每份的 csv/png）+ {len(merged)} 个叠加文件")
+    print("      各目录内的结果保留未删除。")
+    print("=" * 92)
+    return 0
