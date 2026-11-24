@@ -559,6 +559,16 @@ python vaspflow.py wf pack                            # 交互选层级与文件
 - 包内路径为「最短唯一前缀 / 文件名」，如 `d2.00/wf_potential.png`、`TiO2/001_v2/d2.00/wf_potential.png`
 - **重复执行会覆盖**同名结果（并提示「覆盖已有」）
 - 缺 `LOCPOT`/`OUTCAR`/`POSCAR` 或没有 `E-fermi` 的 `wf/` 会被跳过并列出
+
+**批量模式额外产出（放在执行目录）**
+
+| 文件 | 内容 |
+|---|---|
+| `wf_potential_merged_raw.csv` | 第一列 `z_Angstrom`，之后每个 `d*` 占一列，值为**未扣**费米能级的绝对势 |
+| `wf_potential_merged_shifted.csv` | 同上，但每条曲线各自减去自己的 `E_Fermi` |
+| `wf_potential_merged.png` | 所有曲线叠加图（viridis 色带，红色虚线为 `E_f`）|
+
+这几份文件既留在执行目录，也会打进 `wf_potential_all.tar.gz` 的**根目录**；各 `wf/` 里的单条 `wf_potential.csv/.png` 仍然保留。
 ```bash
 cd ~/vasp/wf/CIF/Al/001/H2O/d2.00
 python vaspflow.py wf plot            # 自动进 wf/

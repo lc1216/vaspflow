@@ -195,11 +195,81 @@ def run_wf_plot_workflow(args=None):
         print("[-] 没有任何结果可打包")
         return 1
 
+    # ---- 叠加数据与叠加图 ----
+    merged_files = []
+    series = []
+    for lab, d in done:
+        csv_path = d / f"{out_name}.csv"
+        if not csv_path.exists():
+            continue
+        try:
+            arr = np.loadtxt(csv_path, delimiter=",", skiprows=1)
+        except Exception:
+            continue
+        if arr.ndim == 1:
+            arr = arr[None, :]
+        if arr.shape[1] < 3:
+            continue
+        series.append((lab, arr[:, 0], arr[:, 1], arr[:, 2]))
+
+    if series:
+        # 以最长的 z 网格为基准（各 d* 的晶胞通常相同，此时就是原生网格）
+        ref = max(series, key=lambda s: len(s[1]))
+        z_ref = ref[1]
+        raw_mat = np.column_stack([np.interp(z_ref, s[1], s[2]) for s in series])
+        shifted_mat = np.column_stack([np.interp(z_ref, s[1], s[3]) for s in series])
+        labels = [s[0] for s in series]
+
+        raw_csv = root / f"{out_name}_merged_raw.csv"
+        shf_csv = root / f"{out_name}_merged_shifted.csv"
+        with open(raw_csv, "w", encoding="utf-8", newline="") as f:
+            w = csv.writer(f)
+            w.writerow(["z_Angstrom"] + labels)
+            for i in range(len(z_ref)):
+                w.writerow([f"{z_ref[i]:.6f}"] + [f"{raw_mat[i, j]:.6f}" for j in range(len(labels))])
+        with open(shf_csv, "w", encoding="utf-8", newline="") as f:
+            w = csv.writer(f)
+            w.writerow(["z_Angstrom"] + labels)
+            for i in range(len(z_ref)):
+                w.writerow([f"{z_ref[i]:.6f}"] + [f"{shifted_mat[i, j]:.6f}" for j in range(len(labels))])
+        merged_files.extend([raw_csv, shf_csv])
+        print(f"\n[√] 叠加数据: {raw_csv.name}（未扣费米能级）")
+        print(f"[√] 叠加数据: {shf_csv.name}（已扣费米能级）")
+        print(f"      {len(z_ref)} 个 z 点 × {len(labels)} 条曲线")
+
+        # 叠加图
+        try:
+            import matplotlib
+            matplotlib.use("Agg")
+            import matplotlib.pyplot as plt
+            cmap = plt.get_cmap("viridis")
+            fig, ax = plt.subplots(figsize=(7.2, 5.0), dpi=dpi)
+            for j, lab in enumerate(labels):
+                ax.plot(z_ref, shifted_mat[:, j], lw=1.0,
+                        color=cmap(j / max(len(labels) - 1, 1)), label=lab)
+            ax.axhline(0.0, color="red", ls="--", lw=1.0)
+            ax.set_xlabel("Z (Å)", fontsize=11)
+            ax.set_ylabel(r"$V_{avg} - E_f$ (eV)", fontsize=11)
+            ax.tick_params(direction="in", top=True, right=True)
+            if len(labels) <= 20:
+                ax.legend(fontsize=6, ncol=2, frameon=False, loc="lower right")
+            fig.tight_layout()
+            png = root / f"{out_name}_merged.png"
+            fig.savefig(png, dpi=dpi, bbox_inches="tight")
+            plt.close(fig)
+            merged_files.append(png)
+            print(f"[√] 叠加图: {png.name}")
+        except Exception:
+            pass
+
     # ---- 打包到执行目录 ----
     arc = root / f"{out_name}_all.tar.gz"
     with tarfile.open(arc, "w:gz") as tf:
         for lab, m in all_made:
             tf.add(m, arcname=f"{lab}/{m.name}")
+        for m in merged_files:
+            if m.exists():
+                tf.add(m, arcname=m.name)          # 叠加数据/图放在包内根目录
     print(f"\n[√] 已打包: {arc}")
     print(f"      {len(all_made)} 个文件（每个 wf 的 {out_name}.csv/.png），"
           f"压缩后 {arc.stat().st_size / 1024 ** 2:.1f} MB")
