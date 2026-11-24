@@ -98,13 +98,12 @@ def read_locpot(locpot: Path):
     return (nx, ny, nz), data, cell
 
 
-def vacuum_level(tdir: Path, axis_idx=2):
-    """从 LOCPOT 提取真空能级（平面平均在真空中段的平台值）。"""
-    loc = tdir / "LOCPOT"
-    parsed = read_locpot(loc)
+def planar_profile(tdir: Path, axis_idx=2):
+    """返回 (z 坐标数组 Å, 平面平均势数组 eV, 原子最高点 zmax, 晶胞长度 L)。"""
+    parsed = read_locpot(tdir / "LOCPOT")
     if parsed is None:
-        return None, "LOCPOT 读取失败"
-    (nx, ny, nz), data, cell = parsed
+        return None
+    (nx, ny, nz), data, _cell = parsed
     vol = data.reshape(nz, ny, nx)       # VASP 写入顺序：x 最快，其次 y，最后 z
     if axis_idx == 2:
         prof = vol.mean(axis=(1, 2)); length = nz
@@ -113,12 +112,22 @@ def vacuum_level(tdir: Path, axis_idx=2):
     else:
         prof = vol.mean(axis=(0, 1)); length = nx
 
-    pos = tdir / "POSCAR"
-    cell2, _el, _ct, cart = read_poscar_geometry(pos)
+    cell2, _el, _ct, cart = read_poscar_geometry(tdir / "POSCAR")
     if cart is None or cell2 is None:
-        return None, "POSCAR 读取失败"
-    zmax = float(cart[:, axis_idx].max())
+        return None
     L = float(np.linalg.norm(cell2[axis_idx]))
+    zmax = float(cart[:, axis_idx].max())
+    z = np.linspace(0.0, L, length, endpoint=False)
+    return z, prof, zmax, L, cart[:, axis_idx]
+
+
+def vacuum_level(tdir: Path, axis_idx=2):
+    """从 LOCPOT 提取真空能级（平面平均在真空中段的平台值）。"""
+    got = planar_profile(tdir, axis_idx)
+    if got is None:
+        return None, "LOCPOT 或 POSCAR 读取失败"
+    _z, prof, zmax, L, _zatom = got
+    length = len(prof)
     # 真空区间在原子最高点之上；取其上 20%~80% 作为平台
     lo = min(max(zmax + 0.15 * (L - zmax), 0.0), L)
     hi = L

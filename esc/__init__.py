@@ -23,7 +23,8 @@ from .batch import (
 )
 
 from .work_function import (run_wf_workflow, run_wf_batch_workflow,
-                             run_wf_report_workflow, run_wf_pack_workflow)
+                             run_wf_report_workflow, run_wf_pack_workflow,
+                             run_wf_plot_workflow)
 
 __all__ = [
     'run_bader_workflow',
@@ -45,6 +46,7 @@ __all__ = [
     'run_wf_batch_workflow',
     'run_wf_report_workflow',
     'run_wf_pack_workflow',
+    'run_wf_plot_workflow',
     'run_dbc_workflow',
     'run_rsh_workflow',
     'run_bca_workflow',

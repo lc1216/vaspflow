@@ -536,6 +536,22 @@ python vaspflow.py wf pack --depth=5 --name=LOCPOT    # 打 wf 层的 LOCPOT
 python vaspflow.py wf pack                            # 交互选层级与文件（回车默认最深层）
 ```
 
+#### `wf plot [目录]` —— 平面平均静电势曲线
+**执行**：在 `wf/` 目录（或它的上级，会自动进入 `wf/`）执行。
+**作用**：把 `LOCPOT` 沿真空轴做平面平均得到 `V_avg(z)`，再减去 `OUTCAR` 的 `E_Fermi`，画出标准的功函数示意图：
+- 黑实线：`V_avg(z) − E_Fermi`
+- 红色虚线：`E_f`（= 0，因为已减去费米能级）
+- 灰色点线：真空能级平台
+- 竖直虚线：各原子层的 z 位置
+- 双箭头标注 `Φ`
+**产出**：`wf_potential.csv`（`z_Angstrom, V_avg_eV, V_minus_Ef_eV`）与 `wf_potential.png`（需要 matplotlib；缺失时只出 csv 并提示）。
+**参数**：`--shift=none` 不减 `E_F`；`--out=名字`；`--dpi=300`。
+```bash
+cd ~/vasp/wf/CIF/Al/001/H2O/d2.00
+python vaspflow.py wf plot            # 自动进 wf/
+# 得到 wf/wf_potential.png 与 wf/wf_potential.csv
+```
+
 #### `wf report [容器目录]` —— 功函数汇总报表
 **执行**：在同一容器目录执行（`wf batch` 的作业算完后）。
 **作用**：逐个读取 `<子目录>/wf/`：
