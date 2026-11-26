@@ -32,8 +32,8 @@ from pathlib import Path
 import numpy as np
 
 from core import smart_modify_incar
-from .work_function.wf_report import read_locpot as read_grid
-from .work_function.wf import read_poscar_geometry
+from ..work_function.wf_report import read_locpot as read_grid
+from ..work_function.wf import read_poscar_geometry
 
 
 def _poscar_text(cell, elements, counts, cart, comment="CDD part"):

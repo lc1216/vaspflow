@@ -52,6 +52,11 @@
 * `neb_traj`            : 在 NEB 根目录执行，无参数（别名 `traj`）
 * `sym_energy [目录名]` : 在 `sym/` 这类母容器执行，汇总各掺杂/缺陷子目录自由能、指出能量最低构型；CONTCAR 与报告一起打包成 `CONTCARs_results.tar.gz`（别名 `symen` / `defect_energy`）
 ---
+## 🧪 CHARGE 模块（电荷密度）
+* `chg [目录]`          : 从 CHGCAR 提取沿真空轴的平面平均电荷密度曲线；有 CHGCAR 就单份，含一系列子目录则先选层级再逐个画 + 叠加数据 + 打包（别名 `chgprof` / `chg_plot`）
+* `cdd [目录名]`        : 单目录装配差分电荷密度计算环境（静态单点，输出 CHGCAR）
+* `cdd batch [容器]`    : 三分量差分（整体 − 基底 − 分子），自动选层批量建目录/提交/自动差分（别名 `cdd3` / `cdd_delta` / `cdd_sub`）
+
 ## 🔬 ESC 模块
 * `bader [目录名]`      : 在带 `CHGCAR` 的算完目录执行；默认子目录 `bader/`
 * `bader batch`         : 在 `defect/` 内、其同级（自动进入 `defect/`）、或 `bader batch <文件夹名> [--label=列名] [--force]`；已算完的子目录自动跳过、不重算

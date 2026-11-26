@@ -4,12 +4,10 @@ from .esc_core import (
     run_post_workflow,
     run_chgspin,
     run_mag_workflow,
-    run_cdd_workflow,
     get_inherited_algo,
 )
 from .dos import run_dos_workflow, run_dos_90_workflow
-from .chg_profile import run_chg_plot_workflow
-from .cdd_delta import run_cdd3_workflow
+from .charge_density import (run_chg_plot_workflow, run_cdd_workflow, run_cdd3_workflow)
 from .parchg import run_parchg_workflow, run_fband_workflow
 from .cohp import run_cohp_workflow, LobsterinGenerator
 from .cfs import run_cfs_workflow

@@ -595,6 +595,8 @@ python vaspflow.py wf report                 # 生成 wf_report.csv / .md
 **执行**：默认输出目录 **`wf/`**。
 **作用**：表面静电势与功函数计算。自动定位真空层法向轴，开启 `LVHAR`/`LVTOT` 及对应方向的 `IDIPOL` 偶极矩修正。
 
+> 以下三个命令的代码在 `esc/charge_density/`（`chg_profile.py` / `cdd.py` / `cdd_delta.py`）。
+
 ### `cdd batch [容器]` · 别名 `cdd3` / `cdd_delta` / `cdd_sub` —— 三分量电荷密度差分
 **执行**：在 `d**` 的上两级（如 `Mo/001/H2O/`）执行，按层级选择 `d**` 层。
 **作用**：对每个 `d**` 目录
