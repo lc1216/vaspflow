@@ -59,33 +59,47 @@
 * `cdd [目录名]`        : 单目录装配差分电荷密度计算环境（静态单点 `NSW=0 IBRION=-1`，输出 `CHGCAR`）；默认子目录 `cdd/`
 * `cdd batch [容器]`    : 三分量差分 `整体 − 基底 − 分子`。自动取最浅层（就是 `d**` 那层），在每个里建 `cdd/CONTCAR1`（干净基底，取自上层母版 `CONTCAR`）与 `cdd/CONTCAR2`（只含分子，同晶胞），各写 POSCAR/INCAR/KPOINTS/POTCAR/脚本并批量提交单点；提交后可选择启动后台监视，每份的两张 `CHGCAR` 一算完就自动做差分；也可手动 `--diff --wait` 轮询。结果写到 `cdd/CHGCAR`（`--depth=N` / `--list` / `--no-submit`）（别名 `cdd3` / `cdd_delta` / `cdd_sub`）
 
-### 其他
+### bader（电荷 / 磁性）
 * `bader [目录名]`      : 在带 `CHGCAR` 的算完目录执行；默认子目录 `bader/`
 * `bader batch`         : 在 `defect/` 内、其同级（自动进入 `defect/`）、或 `bader batch <文件夹名> [--label=列名] [--force]`；已算完的子目录自动跳过、不重算
 * `bader_vtst [目录名]` : 在带 `CHGCAR` 的算完目录执行；默认子目录 `bader_vtst/`
 * `bader_vtst batch`    : 同 `bader batch`（已算完的不再提交作业）
-* `elf [目录名]`        : 在算完目录执行；默认子目录 `elf/`
-* `elf batch`           : 同 `bader batch`（已算完的不再提交作业）
+* `chgspin`             : 在带 `CHGCAR` 的目录执行，无参数、纯本地
+* `chgspin batch`       : 同 `bader batch`（已算完的不再重算）
+* `mag [目录名]`        : 计算目录执行（磁矩统计）
+
+### dos（态密度）
 * `dos [目录名]`        : 单目录执行；或在母容器目录执行以批量处理其下各子目录
 * `dos batch [目录名]`  : 批量分析容器（目录名缺省 defect）下各已收敛子目录；已算完且有 PDOS 的自动跳过（`--force` 重算）
 * `dos_90 [目录名]`     : 计算目录执行，交互配置能窗与轨道（别名 `dos90` / `wannier_dos`）
+
+### elf（电子局域函数）
+* `elf [目录名]`        : 在算完目录执行；默认子目录 `elf/`
+* `elf batch`           : 同 `bader batch`（已算完的不再提交作业）
+
+### cohp（投影晶体轨道哈密顿布居）
 * `cohp [目录名]`       : 计算目录执行；默认子目录 `cohp/`
-* `wf [目录名]`         : 计算目录执行；默认输出 `wf/`（别名 `workfunction`）
-* `wf batch [容器]`     : 容器目录执行；为每个子目录装配 `wf/`（CONTCAR→POSCAR + 继承 INCAR/KPOINTS/POTCAR/脚本 + LVHAR/LVTOT/NSW=0/IBRION=-1 + 偶极修正）并批量提交（`--no-submit` / `--force`）
-* `wf pack [根目录]`    : 在体系根目录（如 `CIF`）逐层扫描，先列出所有"可打包的层级"（depth 1..5，如 分子层 / d*层 / wf层），选一层后列出该层所有目录都有的文件，选一个/多个打包到根目录；`--depth=N` 直接指定层级、`--name=X` 直接指定文件、`--list` 只列出全部层级与共同文件；打包 csv 报表时可选择合并出 `wf_E_fermi.csv` / `wf_E_vac.csv` / `wf_work_function.csv` 三张总表（同时打进压缩包根目录）
-* `wf plot [目录]`      : **有 LOCPOT 就单目录画**；在含一系列 `*/wf` 的目录执行则**逐个 wf 画**，并额外生成**叠加数据** `wf_potential_merged_raw.csv`（未扣费米能级）与 `wf_potential_merged_shifted.csv`（已扣）+ 叠加图 `wf_potential_merged.png`，再把所有结果打包成 `wf_potential_all.tar.gz` 放在执行目录（各 wf 内结果保留、重复执行覆盖）。输出 `wf_potential.csv` / `.png`（`--both` 同时画绝对势与减 E_F 后的势；`--shift=none` 只画绝对势；`--out=` `--dpi=`）
-* `wf report [容器]`    : 汇总各子目录 `wf/` 的功函数（`LOCPOT` 平面平均真空能级 − `OUTCAR` 的 E-fermi），在容器目录生成 `wf_report.csv` / `wf_report.md`
-* `chgspin`             : 在带 `CHGCAR` 的目录执行，无参数、纯本地
-* `chgspin batch`       : 同 `bader batch`（已算完的不再重算）
-* `mag [目录名]`        : 计算目录执行
+* `rsh`                 : 在带 LOBSTER 输出的目录执行，交互给配对与 `R_cut`（别名 `hamiltonian` / `hopping`）
+
+### 能带 / 电荷分析
 * `parchg`              : 在含 `EIGENVAL` 的目录执行，交互选通道与 vbm/cbm
 * `parchg batch`        : `python vaspflow.py parchg batch`，容器为当前目录
 * `f-band [文件夹名]`   : `python vaspflow.py f-band [文件夹名]`（别名 `fband` / `forbidden_band`）
 * `cfs`                 : 计算目录执行，交互接受或指定 `n_d,HS/LS`（别名 `10dq`）
 * `pbc`                 : 在带 `POSCAR`+`DOSCAR` 的目录执行，交互选目标（别名 `pband` / `p_band`）
 * `dbc`                 : 在带 `POSCAR`+`DOSCAR` 的目录执行，交互输入过渡金属（别名 `dband` / `d_band`）
-* `rsh`                 : 在带 LOBSTER 输出的目录执行，交互给配对与 `R_cut`（别名 `hamiltonian` / `hopping`）
 * `bca`                 : 在带 `POSCAR`+`DOSCAR` 的目录执行，交互输入 TM 与配体（别名 `band_coupling` / `coupling`）
+---
+## 🌀 WF 模块（功函数）
+
+### 计算
+* `wf [目录名]`         : 计算目录执行；默认输出 `wf/`（别名 `workfunction`）
+* `wf batch [容器]`     : 容器目录执行；为每个子目录装配 `wf/`（CONTCAR→POSCAR + 继承 INCAR/KPOINTS/POTCAR/脚本 + LVHAR/LVTOT/NSW=0/IBRION=-1 + 偶极修正）并批量提交（`--no-submit` / `--force`）
+
+### 分析与打包
+* `wf report [容器]`    : 汇总各子目录 `wf/` 的功函数（`LOCPOT` 平面平均真空能级 − `OUTCAR` 的 E-fermi），在容器目录生成 `wf_report.csv` / `wf_report.md`
+* `wf plot [目录]`      : 有 `LOCPOT` 就单目录画；在含一系列 `*/wf` 的目录执行则逐个 wf 画，并额外生成叠加数据 `wf_potential_merged_raw.csv`（未扣费米能级）与 `wf_potential_merged_shifted.csv`（已扣）+ 叠加图，再打包成 `wf_potential_all.tar.gz`（各 wf 内结果保留、重复执行覆盖）。输出 `wf_potential.csv` / `.png`（`--both` 同时画绝对势与减 E_F 后的势；`--shift=none` 只画绝对势；`--out=` `--dpi=`）
+* `wf pack [根目录]`    : 在体系根目录（如 `CIF`）逐层扫描，先列出所有"可打包的层级"（depth 1..5），选一层后列出该层所有目录都有的文件，选一个/多个打包到根目录；`--depth=N`、`--name=X`、`--list` 只列出；打包 csv 报表时可选择合并出 `wf_E_fermi.csv` / `wf_E_vac.csv` / `wf_work_function.csv` 三张总表（同时打进压缩包根目录）
 ---
 ## 🎵 FREQ 模块
 * `freq [目录名]`       : 计算目录执行，交互选择固定/放开模式（别名 `frequency`）
