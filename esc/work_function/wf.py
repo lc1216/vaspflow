@@ -162,6 +162,10 @@ def run_wf_workflow(args=None):
         # 报 "Only one functional can be specified with the GGA or METAGGA tag"
         'GGA_COMPAT',
     ]
+    if _gga == 'PS':
+        # 同理：IVDW(DFT-D3) 的参数是按 PBE 拟合的，和 GGA=PS 共存也会触发同一报错。
+        # 功函数是静态单点，几何已由带 D3 的弛豫确定，这里去掉色散项不影响结果。
+        to_disable.append('IVDW')
     smart_modify_incar(dest_incar, overrides, to_disable=to_disable)
     print(f"  [√] 功函数专用 INCAR 配置就绪 (已激活 LVHAR/LVTOT 及 {vac_axis_name.upper()} 轴偶极修正)")
 

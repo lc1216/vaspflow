@@ -85,12 +85,16 @@ def setup_one_wf(src_dir: Path, target: str = "wf", gga: str = None, log=print):
     incar = tdir / "INCAR"
     if not incar.exists():
         incar.touch()
-    smart_modify_incar(incar, overrides, to_disable=[
+    _disable = [
         "ISIF", "EDIFFG", "POTIM", "SPRING", "IMAGES",
         "LCLIMB", "ICHAIN", "IOPT", "MDALGO", "SMASS", "TEBEG", "TEEND",
         # VASP 按前缀读 GGA，GGA_COMPAT 会被当成第二个泛函标签而直接退出
         "GGA_COMPAT",
-    ])
+    ]
+    if gga == "PS":
+        # IVDW(D3) 参数按 PBE 拟合，与 GGA=PS 共存同样会报 "Only one functional"
+        _disable.append("IVDW")
+    smart_modify_incar(incar, overrides, to_disable=_disable)
     # 标注弛豫是否收敛 —— 不收敛也照样算功函数（用 CONTCAR 的几何），只是提示一下
     try:
         st = inspect_calc_dir(src_dir)["state"]
