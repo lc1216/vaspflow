@@ -52,12 +52,14 @@
 * `neb_traj`            : 在 NEB 根目录执行，无参数（别名 `traj`）
 * `sym_energy [目录名]` : 在 `sym/` 这类母容器执行，汇总各掺杂/缺陷子目录自由能、指出能量最低构型；CONTCAR 与报告一起打包成 `CONTCARs_results.tar.gz`（别名 `symen` / `defect_energy`）
 ---
-## 🧪 CHARGE 模块（电荷密度）
-* `chg [目录]`          : 从 CHGCAR 提取沿真空轴的平面平均电荷密度曲线；有 CHGCAR 就单份，含一系列子目录则先选层级再逐个画 + 叠加数据 + 打包（别名 `chgprof` / `chg_plot`）
-* `cdd [目录名]`        : 单目录装配差分电荷密度计算环境（静态单点，输出 CHGCAR）
-* `cdd batch [容器]`    : 三分量差分（整体 − 基底 − 分子），自动选层批量建目录/提交/自动差分（别名 `cdd3` / `cdd_delta` / `cdd_sub`）
-
 ## 🔬 ESC 模块
+
+### 电荷密度（chg / cdd）
+* `chg [目录]`          : 从 `CHGCAR` 提取沿真空轴的平面平均电荷密度曲线（横轴密度 e/Å³、纵轴 z）。有 `CHGCAR` 就画单份；含一系列子目录时先列出可选层级（如 `d*/` 与 `d*/wf/`），选一层后逐个画，并生成叠加数据 `chg_profile_merged.csv` 与 `chg_profile_all.tar.gz`（`--depth=N` 跳过选择、`--list` 只看层级、`--integrate` 换成每层积分电荷）（别名 `chgprof` / `chg_plot`）
+* `cdd [目录名]`        : 单目录装配差分电荷密度计算环境（静态单点 `NSW=0 IBRION=-1`，输出 `CHGCAR`）；默认子目录 `cdd/`
+* `cdd batch [容器]`    : 三分量差分 `整体 − 基底 − 分子`。自动取最浅层（就是 `d**` 那层），在每个里建 `cdd/CONTCAR1`（干净基底，取自上层母版 `CONTCAR`）与 `cdd/CONTCAR2`（只含分子，同晶胞），各写 POSCAR/INCAR/KPOINTS/POTCAR/脚本并批量提交单点；提交后可选择启动后台监视，每份的两张 `CHGCAR` 一算完就自动做差分；也可手动 `--diff --wait` 轮询。结果写到 `cdd/CHGCAR`（`--depth=N` / `--list` / `--no-submit`）（别名 `cdd3` / `cdd_delta` / `cdd_sub`）
+
+### 其他
 * `bader [目录名]`      : 在带 `CHGCAR` 的算完目录执行；默认子目录 `bader/`
 * `bader batch`         : 在 `defect/` 内、其同级（自动进入 `defect/`）、或 `bader batch <文件夹名> [--label=列名] [--force]`；已算完的子目录自动跳过、不重算
 * `bader_vtst [目录名]` : 在带 `CHGCAR` 的算完目录执行；默认子目录 `bader_vtst/`
@@ -73,15 +75,12 @@
 * `wf pack [根目录]`    : 在体系根目录（如 `CIF`）逐层扫描，先列出所有"可打包的层级"（depth 1..5，如 分子层 / d*层 / wf层），选一层后列出该层所有目录都有的文件，选一个/多个打包到根目录；`--depth=N` 直接指定层级、`--name=X` 直接指定文件、`--list` 只列出全部层级与共同文件；打包 csv 报表时可选择合并出 `wf_E_fermi.csv` / `wf_E_vac.csv` / `wf_work_function.csv` 三张总表（同时打进压缩包根目录）
 * `wf plot [目录]`      : **有 LOCPOT 就单目录画**；在含一系列 `*/wf` 的目录执行则**逐个 wf 画**，并额外生成**叠加数据** `wf_potential_merged_raw.csv`（未扣费米能级）与 `wf_potential_merged_shifted.csv`（已扣）+ 叠加图 `wf_potential_merged.png`，再把所有结果打包成 `wf_potential_all.tar.gz` 放在执行目录（各 wf 内结果保留、重复执行覆盖）。输出 `wf_potential.csv` / `.png`（`--both` 同时画绝对势与减 E_F 后的势；`--shift=none` 只画绝对势；`--out=` `--dpi=`）
 * `wf report [容器]`    : 汇总各子目录 `wf/` 的功函数（`LOCPOT` 平面平均真空能级 − `OUTCAR` 的 E-fermi），在容器目录生成 `wf_report.csv` / `wf_report.md`
-* `cdd batch [容器]`         : 三分量电荷密度差分。按层级选 `d**`，在每个里建 `cdd/CONTCAR1`（干净基底，取自上层母版 CONTCAR）与 `cdd/CONTCAR2`（只含分子，同晶胞），各写 POSCAR/INCAR/KPOINTS/POTCAR/脚本并**批量提交单点**（层级自动取最浅层）；提交后可选择**启动后台监视**，每份的两张 CHGCAR 一算完就自动做差分；也可手动 `--diff --wait` 轮询。做 `整体 − 基底 − 分子` 得到 `cdd/CHGCAR`。`--depth=N`、`--list`、`--no-submit`（别名 `cdd_delta` / `cdd_sub`）
-* `chg [目录]`          : 从 CHGCAR 提取沿真空轴的**平面平均电荷密度**曲线（横轴密度 e/Å³、纵轴 z）；有 CHGCAR 就画单份；含一系列子目录时**先列出可选的层级**（depth 1/2/…，如 `d*/` 与 `d*/wf/`），选一层后逐个画 + 生成叠加数据 `chg_profile_merged.csv` + 打包 `chg_profile_all.tar.gz`；`--depth=N` 跳过选择、`--list` 只看层级、`--integrate` 换成每层积分电荷（e/Å）（别名 `chgprof` / `chg_plot`）
 * `chgspin`             : 在带 `CHGCAR` 的目录执行，无参数、纯本地
 * `chgspin batch`       : 同 `bader batch`（已算完的不再重算）
 * `mag [目录名]`        : 计算目录执行
 * `parchg`              : 在含 `EIGENVAL` 的目录执行，交互选通道与 vbm/cbm
 * `parchg batch`        : `python vaspflow.py parchg batch`，容器为当前目录
 * `f-band [文件夹名]`   : `python vaspflow.py f-band [文件夹名]`（别名 `fband` / `forbidden_band`）
-* `cdd [文件夹名]`      : `python vaspflow.py cdd [文件夹名]`
 * `cfs`                 : 计算目录执行，交互接受或指定 `n_d,HS/LS`（别名 `10dq`）
 * `pbc`                 : 在带 `POSCAR`+`DOSCAR` 的目录执行，交互选目标（别名 `pband` / `p_band`）
 * `dbc`                 : 在带 `POSCAR`+`DOSCAR` 的目录执行，交互输入过渡金属（别名 `dband` / `d_band`）
