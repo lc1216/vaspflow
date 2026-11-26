@@ -88,6 +88,8 @@ def setup_one_wf(src_dir: Path, target: str = "wf", gga: str = None, log=print):
     smart_modify_incar(incar, overrides, to_disable=[
         "ISIF", "EDIFFG", "POTIM", "SPRING", "IMAGES",
         "LCLIMB", "ICHAIN", "IOPT", "MDALGO", "SMASS", "TEBEG", "TEEND",
+        # VASP 按前缀读 GGA，GGA_COMPAT 会被当成第二个泛函标签而直接退出
+        "GGA_COMPAT",
     ])
     # 标注弛豫是否收敛 —— 不收敛也照样算功函数（用 CONTCAR 的几何），只是提示一下
     try:

@@ -510,6 +510,13 @@ python vaspflow.py wf batch --gga=PS               # 批量统一 PBEsol
 python vaspflow.py wf --gga=PE --no-ask            # 显式回到 PBE
 ```
 
+⚠️ **`GGA_COMPAT` 必须去掉** —— VASP 的 `XC_FOCK_READER` 按前缀读 `GGA`，`GGA_COMPAT` 会被当成**第二个**泛函标签，直接报
+```
+XC_FOCK_READER: Only one functional can be specified with the GGA or METAGGA tag.
+  ---->  I REFUSE TO CONTINUE WITH THIS SICK JOB ... BYE!!! <----
+```
+所以写 `GGA` 时脚本会自动把母版里的 `GGA_COMPAT` 注释成 `#GGA_COMPAT = ... # Disabled by VASPFLOW`。
+
 **PBEsol 的输出目录是 `wf_sol/`**（PBE 仍是 `wf/`），这样两套结果共存、互不覆盖。`wf batch` 同理：整批用 `--gga=PS` 时每个构型下生成 `wf_sol/`。`wf report` 会在 `wf/` 与 `wf_sol/` 都存在时让你选（`--dir=wf_sol` / `--sol` / `--pbe` 可直接指定），`wf plot` 两者都会扫到。
 
 ⚠️ **POTCAR 不需要换** —— PBEsol 用的还是 `potpaw_PBE` 里的 `PAW_PBE` 势，只是 INCAR 里加 `GGA = PS`。但要注意：**母版弛豫用的泛函必须和功函数一致**，否则 `E_Fermi` 与电荷密度不是同一个泛函下的结果。

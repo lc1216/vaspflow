@@ -157,7 +157,10 @@ def run_wf_workflow(args=None):
     # 移除结构弛豫标签与动力学标签
     to_disable = [
         'ISIF', 'EDIFFG', 'POTIM', 'SPRING', 'IMAGES',
-        'LCLIMB', 'ICHAIN', 'IOPT', 'MDALGO', 'SMASS', 'TEBEG', 'TEEND'
+        'LCLIMB', 'ICHAIN', 'IOPT', 'MDALGO', 'SMASS', 'TEBEG', 'TEEND',
+        # VASP 的 XC_FOCK_READER 按前缀读 GGA，GGA_COMPAT 会被当成第二个泛函标签，
+        # 报 "Only one functional can be specified with the GGA or METAGGA tag"
+        'GGA_COMPAT',
     ]
     smart_modify_incar(dest_incar, overrides, to_disable=to_disable)
     print(f"  [√] 功函数专用 INCAR 配置就绪 (已激活 LVHAR/LVTOT 及 {vac_axis_name.upper()} 轴偶极修正)")
