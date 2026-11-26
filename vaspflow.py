@@ -157,7 +157,11 @@ def main():
         esc.run_cdd3_workflow(args)
 
     elif cmd == 'cdd':
-        esc.run_cdd_workflow(args)
+        # cdd batch ... -> 三分量差分批处理；否则保持原来的单目录 cdd
+        if args and args[0] in ('batch', 'all'):
+            esc.run_cdd3_workflow(args[1:])
+        else:
+            esc.run_cdd_workflow(args)
 
     elif cmd == 'elf':
         esc.run_post_workflow(cmd, args)

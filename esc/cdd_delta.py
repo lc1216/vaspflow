@@ -68,9 +68,13 @@ def _per_atom(elements, counts):
 
 
 def _ancestor_slab(calc_dir: Path, n_atoms_total: int):
-    """向上找最近一个"原子数更少的 CONTCAR"，作为干净基底。"""
-    cur = calc_dir.parent
-    for _ in range(5):
+    """向上找最近一个"原子数更少的 CONTCAR"，作为干净基底。
+
+    注意用 resolve() 转成绝对路径：scan_levels 给出的是相对路径（如 d2.00），
+    而 Path(".").parent 仍是 Path(".")，会在原地打转。
+    """
+    cur = Path(calc_dir).resolve().parent
+    for _ in range(6):
         for name in ("CONTCAR", "POSCAR"):
             p = cur / name
             if not p.exists() or p.stat().st_size == 0:
@@ -252,7 +256,11 @@ def scan_levels(root: Path, name="CONTCAR", max_depth=6):
 
 
 def run_cdd3_workflow(args=None):
-    """cdd3 [容器] [--depth=N] [--diff] [--list] [--no-submit]"""
+    """cdd batch [容器] [--depth=N] [--diff] [--list] [--no-submit] [--wait]
+
+    阶段一（不带 --diff）：按层级建 cdd/CONTCAR1、cdd/CONTCAR2 并提交单点计算。
+    阶段二（--diff）：每个结构的两份 CHGCAR 都齐了就做差分；--wait 时轮询直到全部完成。
+    """
     from ui import TaskSubmitter  # noqa: F401
 
     args = list(args or [])
@@ -261,8 +269,13 @@ def run_cdd3_workflow(args=None):
     do_diff = False
     list_only = False
     submit = True
+    wait = False
     for a in args:
-        if a.startswith("--depth="):
+        if a in ("batch", "all"):
+            continue
+        if a in ("--wait", "--watch"):
+            wait = True
+        elif a.startswith("--depth="):
             depth_sel = int(a.split("=", 1)[1])
         elif a in ("--diff", "--difference"):
             do_diff = True
@@ -274,7 +287,7 @@ def run_cdd3_workflow(args=None):
             root = Path(a)
 
     print("\n" + "=" * 92)
-    print(f" 🧬 VASPFLOW CDD3: 三分量电荷密度差分  ➡️  {root.resolve()}")
+    print(f" 🧬 VASPFLOW CDD: 三分量电荷密度差分  ➡️  {root.resolve()}")
     print("=" * 92)
 
     levels = scan_levels(root, "CONTCAR")
@@ -287,43 +300,105 @@ def run_cdd3_workflow(args=None):
         if len(ds) > 2:
             sample += f", … 共 {len(ds)} 个"
         print(f"      depth {depth:<2d}  {len(ds):>3d} 个目录   {sample}")
+
     if list_only:
         print("=" * 92)
         return 0
 
     if depth_sel is None:
-        raw = input(f"\n  [?] 处理哪一层（depth，回车默认 {levels[0][0]}）: ").strip() or str(levels[0][0])
-        depth_sel = int(raw) if raw.isdigit() else levels[0][0]
+        depth_sel = levels[0][0]
+        print(f"\n[*] 自动使用最浅层 depth {depth_sel}")
     chosen = next((l for l in levels if l[0] == depth_sel), None)
     if chosen is None:
-        print(f"[-] depth {depth_sel} 不存在")
+        print(f"[-] depth {depth_sel} 不存在。可选的: {[l[0] for l in levels]}")
         return 1
     dirs = chosen[1]
-    print(f"\n[*] 使用 depth {depth_sel}：{len(dirs)} 个目录")
+    print(f"[*] 使用 depth {depth_sel}：{len(dirs)} 个目录")
 
+    # ---------- 阶段二：差分 ----------
     if do_diff:
-        print("\n[*] 差分模式：读取三份 CHGCAR 并相减")
-        ok, bad = 0, []
-        for d in dirs:
-            status, dmax = diff_one(d)
-            if status.startswith("ok"):
-                print(f"  [√] {d.name}/cdd/CHGCAR   {status}  最大 |Δρ| = {dmax:.4e} e/Å³")
-                ok += 1
-            else:
-                print(f"  [!] {d.name}: {status}")
-                bad.append((d.name, status))
-        print(f"\n  成功 {ok} / {len(dirs)}")
-        print("=" * 92)
-        return 0 if ok == len(dirs) else 1
+        return _diff_loop(dirs, wait=wait)
 
+    # ---------- 阶段一：建目录 + 提交 ----------
     built = []
     for d in dirs:
         got = build_one(d, submit=submit)
         if got is not None:
             built.append(got)
     print(f"\n[√] 准备了 {len(built)} 个 cdd 目录")
-    if submit and built:
-        print("    作业提交后，等 CONTCAR1/CONTCAR2 的 CHGCAR 生成，再执行：")
-        print(f"        python vaspflow.py cdd3 --depth={depth_sel} --diff")
+
+    if built and submit:
+        ans = input("\n  [?] 是否启动后台监视，每个结构的两份 CHGCAR 算完就自动做差分？"
+                    "(y/n, 回车默认 y): ").strip().lower() or "y"
+        if ans == "y":
+            _spawn_watcher(depth_sel)
+        else:
+            print("    作业算完后手动执行：")
+            print(f"        python vaspflow.py cdd batch --diff --depth={depth_sel} --wait")
+    elif built:
+        print("    （--no-submit：未提交。算完后执行："
+              f"python vaspflow.py cdd batch --diff --depth={depth_sel} --wait）")
     print("=" * 92)
     return 0 if built else 1
+
+
+def _diff_loop(dirs, wait=False, interval=60):
+    """对每个目录做差分；--wait 时轮询未完成的（每 interval 秒）。"""
+    import time
+
+    pending = list(dirs)
+    done, failed = [], {}
+    round_no = 0
+    while True:
+        round_no += 1
+        print(f"\n[*] 第 {round_no} 轮差分：待处理 {len(pending)} 个")
+        still = []
+        for d in pending:
+            status, dmax = diff_one(d, log=lambda *a, **k: None)
+            if status.startswith("ok"):
+                print(f"  [√] {d.name}/cdd/CHGCAR   {status}  最大 |Δρ| = {dmax:.4e} e/Å³")
+                done.append(d.name)
+            else:
+                failed[d.name] = status
+                still.append(d)
+                print(f"  [·] {d.name}: {status}")
+        pending = still
+        if not pending or not wait:
+            break
+        print(f"      还有 {len(pending)} 个未完成，{interval} 秒后重试（Ctrl-C 退出）")
+        try:
+            time.sleep(interval)
+        except KeyboardInterrupt:
+            print("\n  已中断")
+            break
+
+    print(f"\n  完成 {len(done)} / {len(dirs)}")
+    if pending:
+        print(f"  未完成 {len(pending)} 个：")
+        for d in pending[:10]:
+            print(f"      {d.name}: {failed.get(d.name, '')}")
+    print("=" * 92)
+    return 0 if not pending else 1
+
+
+def _spawn_watcher(depth_sel):
+    """后台启动 cdd batch --diff --wait，日志写到 cdd_watch.log。"""
+    import subprocess as sp
+    import sys as _sys
+
+    log_dir = Path(".")
+    log = log_dir / "cdd_watch.log"
+    cmd = [_sys.executable, str(Path(_sys.argv[0]).resolve()), "cdd", "batch",
+           "--diff", "--wait", f"--depth={depth_sel}"]
+    try:
+        f = open(log, "a", encoding="utf-8")
+        f.write(f"\n=== {__import__('time').strftime('%Y-%m-%d %H:%M:%S')} start watcher ===\n")
+        f.flush()
+        sp.Popen(cmd, cwd=str(log_dir), stdout=f, stderr=sp.STDOUT,
+                 start_new_session=True)
+        print(f"  [√] 后台监视已启动（{cmd[0]} cdd batch --diff --wait --depth={depth_sel}）")
+        print(f"      日志: {log.resolve()}")
+        print(f"      查看进度: tail -f {log.name}")
+    except Exception as exc:
+        print(f"  [!] 启动后台监视失败: {exc}")
+        print(f"      可手动执行: python vaspflow.py cdd batch --diff --wait --depth={depth_sel}")
