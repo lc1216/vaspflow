@@ -493,6 +493,24 @@ python vaspflow.py status H2O --csv > st.csv
 - `INCAR` 注入 `NSW=0`、`IBRION=-1`、`LVHAR=.TRUE.`、`LVTOT=.TRUE.`、`LDIPOL=.TRUE.` + `IDIPOL=真空轴`，并移除弛豫标签（`ISIF`/`EDIFFG`/`POTIM` 等）
 - 没有 `POTCAR` 时在该目录跑 `vaspkit 103` 生成
 **参数**：`--no-submit` 只装配不提交；`--force` 重做已有 `LOCPOT` 的目录（默认跳过已完成的）。
+
+#### 泛函选择（`wf` 与 `wf batch` 共用）
+两个命令都会先问一次用哪种交换关联泛函，写进 `wf/INCAR` 的 `GGA`：
+
+| 选项 | INCAR | 说明 |
+|---|---|---|
+| `1`（默认）| `GGA = PE` | PBE，母版常用 |
+| `2` | **`GGA = PS`** | **PBEsol**，固体晶格常数更准 |
+
+`wf` 问一次；`wf batch` 只问一次、整批统一。也可用命令行跳过：
+
+```bash
+python vaspflow.py wf --gga=PS --no-ask            # 单目录，直接用 PBEsol
+python vaspflow.py wf batch --gga=PS               # 批量统一 PBEsol
+python vaspflow.py wf --gga=PE --no-ask            # 显式回到 PBE
+```
+
+⚠️ **POTCAR 不需要换** —— PBEsol 用的还是 `potpaw_PBE` 里的 `PAW_PBE` 势，只是 INCAR 里加 `GGA = PS`。但要注意：**母版弛豫用的泛函必须和功函数一致**，否则 `E_Fermi` 与电荷密度不是同一个泛函下的结果。
 **不要求弛豫收敛**：只要子目录里有 `CONTCAR`（非空）就用它的几何算功函数，哪怕母计算标为「结束但未收敛」。输出里会标注 `弛豫未收敛（仍用 CONTCAR 的几何算功函数）`，报表的备注列也会带上 `弛豫未收敛`。只有既没有 `CONTCAR` 也没有 `POSCAR` 的目录才会被跳过。
 **说明**：`LDIPOL` 默认开启（与单目录 `wf` 一致）。若做对称平板、希望用未修正的真空能级，可在生成后把 `wf/INCAR` 里的 `LDIPOL` 关掉再算。
 

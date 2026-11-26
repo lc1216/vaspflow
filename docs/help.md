@@ -89,8 +89,8 @@
 * `bca`                 : 含 `POSCAR`+`DOSCAR` 的目录执行（别名 `band_coupling` / `coupling`）
 
 ### 功函数（wf）
-* `wf [目录名]`         : 计算目录执行（需 `CONTCAR`/`POSCAR`）；产出 `wf/`（别名 `workfunction`）
-* `wf batch [容器]`     : 容器下需有 `<...>/CONTCAR`；产出 `<子目录>/wf/`
+* `wf [目录名]`         : 计算目录执行（需 `CONTCAR`/`POSCAR`）；交互选泛函 PBE/PBEsol（`--gga=PE|PS` 可跳过）；产出 `wf/`（别名 `workfunction`）
+* `wf batch [容器]`     : 容器下需有 `<...>/CONTCAR`；交互选泛函（整批统一，`--gga=PE|PS` 可跳过）；产出 `<子目录>/wf/`
 * `wf report [容器]`    : 容器下需有 `<子目录>/wf/OUTCAR`+`LOCPOT`；产出 `wf_report.csv` / `wf_report.md`
 * `wf plot [目录]`      : 有 `LOCPOT` 就单目录画；否则扫描其下 `*/wf`，逐个画并打包 `wf_potential_all.tar.gz`
 * `wf pack [根目录]`    : 体系根目录执行（如 `CIF/`）；逐层扫描共同文件并打包（`--depth=N` / `--name=X` / `--list`）

@@ -12,6 +12,34 @@ from ..esc_core import get_inherited_algo
 from ui import TaskSubmitter
 
 
+GGA_CHOICES = {
+    "1": ("PE", "PBE（默认）"),
+    "2": ("PS", "PBEsol"),
+}
+
+
+def ask_gga(default="PE", interactive=True):
+    """问泛函：PBE (GGA=PE) 还是 PBEsol (GGA=PS)。返回 "PE" / "PS"。"""
+    if not interactive:
+        return default
+    print("\n[*] 交换关联泛函 ——")
+    print("      [1] PBE     GGA = PE（默认，母版常用）")
+    print("      [2] PBEsol  GGA = PS（固体晶格常数更准，常用土壤/氧化物）")
+    raw = input(f"  [?] 选择泛函 (1/2, 回车默认 "
+                f"{'1' if default == 'PE' else '2'}): ").strip()
+    if not raw:
+        return default
+    if raw in GGA_CHOICES:
+        gga, name = GGA_CHOICES[raw]
+    else:
+        gga, name = raw.upper(), raw.upper()
+    if gga not in ("PE", "PS"):
+        print(f"  [!] 无法识别 {raw}，沿用 {default}")
+        return default
+    print(f"      [√] {name if gga in ('PE','PS') else gga}（GGA = {gga}）")
+    return gga
+
+
 def detect_vacuum_axis(cell, coords_cart):
     """自动扫描 x, y, z 轴，识别最大连续无原子空隙所在的真空层指向轴"""
     axis_names = ['x', 'y', 'z']
@@ -38,6 +66,17 @@ def detect_vacuum_axis(cell, coords_cart):
 def run_wf_workflow(args=None):
     """🚀 VASPFLOW MODE: 表面功函数 (Work Function) 静态计算环境自动化装配"""
     base_dir = Path(".")
+    raw_args = list(args or [])
+    gga_sel = None
+    kept = []
+    for a in raw_args:
+        if a.startswith("--gga="):
+            gga_sel = a.split("=", 1)[1].upper()
+        elif a == "--no-ask":
+            gga_sel = gga_sel or "PE"
+        else:
+            kept.append(a)
+    args = kept
     target_folder = args[0] if (args and len(args) > 0) else "wf"
     target_dir = base_dir / target_folder
 
@@ -91,6 +130,15 @@ def run_wf_workflow(args=None):
         'LDIPOL': ".TRUE.",     # 开启表面偶极矩修正
         'IDIPOL': vac_axis_idx + 1  # 对应真空层轴 (1:x, 2:y, 3:z)
     }
+
+    # 交换关联泛函：命令行 --gga=PE/PS 优先，否则交互问一次
+    _gga = gga_sel if gga_sel in ('PE', 'PS') else ask_gga('PE', interactive=True)
+    if gga_sel is not None and gga_sel not in ('PE', 'PS'):
+        print(f"  [!] --gga 只支持 PE / PS（收到 {gga_sel}），沿用 PE")
+        _gga = 'PE'
+    overrides['GGA'] = _gga
+    print(f"  [+] 交换关联泛函: GGA = {_gga}"
+          + ("  (PBEsol)" if _gga == 'PS' else "  (PBE)"))
 
     # 继承精细 FFT 空间网格
     grid = get_fft_grid_from_outcar(".")

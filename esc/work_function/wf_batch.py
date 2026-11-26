@@ -8,7 +8,7 @@ import subprocess
 from pathlib import Path
 
 from core import get_fft_grid_from_outcar, smart_modify_incar
-from .wf import read_poscar_geometry, detect_vacuum_axis
+from .wf import read_poscar_geometry, detect_vacuum_axis, ask_gga
 from .wf_report import _read_fermi, _structure_of, _find_series
 from conv.status import inspect_dir as inspect_calc_dir, STATE_OK
 from ui import TaskSubmitter
@@ -29,7 +29,7 @@ def _inherited_algo(d: Path):
     return "Normal"
 
 
-def setup_one_wf(src_dir: Path, target: str = "wf", log=print):
+def setup_one_wf(src_dir: Path, target: str = "wf", gga: str = None, log=print):
     """在 src_dir 下装配 target/ 目录，返回 target_dir 或 None。"""
     src = _structure_of(src_dir)
     if src is None:
@@ -70,6 +70,9 @@ def setup_one_wf(src_dir: Path, target: str = "wf", log=print):
         "LDIPOL": ".TRUE.",
         "IDIPOL": axis_idx + 1,
     }
+    # 交换关联泛函：PBEsol 需要 GGA = PS，PBE 显式写 PE（覆盖母版可能残留的 PS）
+    if gga in ("PE", "PS"):
+        overrides["GGA"] = gga
     grid = get_fft_grid_from_outcar(str(src_dir))
     if grid:
         overrides.update(grid)
@@ -110,11 +113,16 @@ def run_wf_batch_workflow(args=None):
     root = Path(".")
     force = False
     no_submit = False
+    gga_sel = None
     for a in args:
         if a == "--force":
             force = True
         elif a == "--no-submit":
             no_submit = True
+        elif a.startswith("--gga="):
+            gga_sel = a.split("=", 1)[1].upper()
+        elif a == "--no-ask":
+            gga_sel = gga_sel or "PE"
         elif not a.startswith("-"):
             root = Path(a)
 
@@ -126,7 +134,15 @@ def run_wf_batch_workflow(args=None):
     if not series:
         print("[-] 没有找到含 CONTCAR/POSCAR 的子目录")
         return 1
-    print(f"[*] 发现 {len(series)} 个构型目录\n")
+    print(f"[*] 发现 {len(series)} 个构型目录")
+
+    # 泛函只问一次，整批统一
+    if gga_sel is None:
+        gga_sel = ask_gga("PE", interactive=True)
+    elif gga_sel not in ("PE", "PS"):
+        print(f"[-] --gga 只支持 PE / PS（收到 {gga_sel}）")
+        return 1
+    print(f"[*] 泛函: GGA = {gga_sel}\n")
 
     made, skipped = [], []
     for d in series:
@@ -140,7 +156,7 @@ def run_wf_batch_workflow(args=None):
                 shutil.rmtree(tdir)
             except OSError as exc:
                 print(f"  [!] {d.name}: 清理旧 wf/ 失败: {exc}")
-        got = setup_one_wf(d, "wf")
+        got = setup_one_wf(d, "wf", gga=gga_sel)
         if got is not None:
             made.append(d)
 
