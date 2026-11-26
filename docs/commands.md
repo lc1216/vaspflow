@@ -510,6 +510,8 @@ python vaspflow.py wf batch --gga=PS               # 批量统一 PBEsol
 python vaspflow.py wf --gga=PE --no-ask            # 显式回到 PBE
 ```
 
+**PBEsol 的输出目录是 `wf_sol/`**（PBE 仍是 `wf/`），这样两套结果共存、互不覆盖。`wf batch` 同理：整批用 `--gga=PS` 时每个构型下生成 `wf_sol/`。`wf report` 会在 `wf/` 与 `wf_sol/` 都存在时让你选（`--dir=wf_sol` / `--sol` / `--pbe` 可直接指定），`wf plot` 两者都会扫到。
+
 ⚠️ **POTCAR 不需要换** —— PBEsol 用的还是 `potpaw_PBE` 里的 `PAW_PBE` 势，只是 INCAR 里加 `GGA = PS`。但要注意：**母版弛豫用的泛函必须和功函数一致**，否则 `E_Fermi` 与电荷密度不是同一个泛函下的结果。
 **不要求弛豫收敛**：只要子目录里有 `CONTCAR`（非空）就用它的几何算功函数，哪怕母计算标为「结束但未收敛」。输出里会标注 `弛豫未收敛（仍用 CONTCAR 的几何算功函数）`，报表的备注列也会带上 `弛豫未收敛`。只有既没有 `CONTCAR` 也没有 `POSCAR` 的目录才会被跳过。
 **说明**：`LDIPOL` 默认开启（与单目录 `wf` 一致）。若做对称平板、希望用未修正的真空能级，可在生成后把 `wf/INCAR` 里的 `LDIPOL` 关掉再算。

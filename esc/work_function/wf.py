@@ -78,9 +78,18 @@ def run_wf_workflow(args=None):
             kept.append(a)
     args = kept
     target_folder = args[0] if (args and len(args) > 0) else "wf"
-    target_dir = base_dir / target_folder
 
     print("\n" + "=" * 90)
+    # 泛函先定：PBEsol 时目录名用 wf_sol（与 PBE 的 wf/ 分开，便于 report 选择）
+    _gga = gga_sel if gga_sel in ('PE', 'PS') else ask_gga('PE', interactive=True)
+    if gga_sel is not None and gga_sel not in ('PE', 'PS'):
+        print(f"  [!] --gga 只支持 PE / PS（收到 {gga_sel}），沿用 PE")
+        _gga = 'PE'
+    if _gga == 'PS' and target_folder == 'wf' and not (len(kept) > 0 and kept[0] != 'wf'):
+        target_folder = 'wf_sol'
+        print(f"[*] 使用 PBEsol -> 输出目录改为 ./{target_folder}/")
+    target_dir = base_dir / target_folder        # 目录名可能刚被改成 wf_sol，必须重算
+
     print(f" ⚡ VASPFLOW WF: 表面功函数与静电势分析环境构建 ➡️ [ 目标域: ./{target_folder}/ ]")
     print("=" * 90)
 
@@ -131,11 +140,6 @@ def run_wf_workflow(args=None):
         'IDIPOL': vac_axis_idx + 1  # 对应真空层轴 (1:x, 2:y, 3:z)
     }
 
-    # 交换关联泛函：命令行 --gga=PE/PS 优先，否则交互问一次
-    _gga = gga_sel if gga_sel in ('PE', 'PS') else ask_gga('PE', interactive=True)
-    if gga_sel is not None and gga_sel not in ('PE', 'PS'):
-        print(f"  [!] --gga 只支持 PE / PS（收到 {gga_sel}），沿用 PE")
-        _gga = 'PE'
     overrides['GGA'] = _gga
     print(f"  [+] 交换关联泛函: GGA = {_gga}"
           + ("  (PBEsol)" if _gga == 'PS' else "  (PBE)"))

@@ -30,7 +30,12 @@ def _inherited_algo(d: Path):
 
 
 def setup_one_wf(src_dir: Path, target: str = "wf", gga: str = None, log=print):
-    """在 src_dir 下装配 target/ 目录，返回 target_dir 或 None。"""
+    """在 src_dir 下装配 target/ 目录，返回 target_dir 或 None。
+
+    PBEsol（GGA=PS）时目录名用 wf_sol，与 PBE 的 wf/ 分开。
+    """
+    if gga == "PS" and target == "wf":
+        target = "wf_sol"
     src = _structure_of(src_dir)
     if src is None:
         log(f"  [-] {src_dir.name}: 没有 CONTCAR / POSCAR，跳过")
@@ -142,11 +147,15 @@ def run_wf_batch_workflow(args=None):
     elif gga_sel not in ("PE", "PS"):
         print(f"[-] --gga 只支持 PE / PS（收到 {gga_sel}）")
         return 1
-    print(f"[*] 泛函: GGA = {gga_sel}\n")
+    print(f"[*] 泛函: GGA = {gga_sel}")
+    _target = "wf_sol" if gga_sel == "PS" else "wf"
+    if _target != "wf":
+        print(f"[*] 使用 PBEsol -> 目录名用 {_target}/（与 PBE 的 wf/ 分开）")
+    print()
 
     made, skipped = [], []
     for d in series:
-        tdir = d / "wf"
+        tdir = d / _target
         if tdir.exists() and _wf_done(tdir) and not force:
             skipped.append((d, "wf/ 已有 LOCPOT 与 E-fermi"))
             print(f"  [=] {d.name}: 已完成，跳过（--force 可重做）")
@@ -156,7 +165,7 @@ def run_wf_batch_workflow(args=None):
                 shutil.rmtree(tdir)
             except OSError as exc:
                 print(f"  [!] {d.name}: 清理旧 wf/ 失败: {exc}")
-        got = setup_one_wf(d, "wf", gga=gga_sel)
+        got = setup_one_wf(d, _target, gga=gga_sel)
         if got is not None:
             made.append(d)
 
@@ -180,11 +189,11 @@ def run_wf_batch_workflow(args=None):
         if ans == "y":
             submitted = 0
             for d in made:
-                scr = d / "wf" / "vasp_slurm.sh"
+                scr = d / _target / "vasp_slurm.sh"
                 if not scr.exists():
                     print(f"  [!] {d.name}: 缺少 vasp_slurm.sh，跳过")
                     continue
-                jid = TaskSubmitter.submit_job(d / "wf", "vasp_slurm.sh",
+                jid = TaskSubmitter.submit_job(d / _target, "vasp_slurm.sh",
                                                 desc=f"WF {d.name}")
                 print(f"      {d.name:<14s} -> Job {jid}")
                 submitted += 1

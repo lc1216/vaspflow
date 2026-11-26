@@ -113,7 +113,7 @@ def _find_wf_dirs(root: Path, max_depth=6):
     """在 root 下找所有含 LOCPOT 的 wf/ 目录（限制深度，避免扫全盘）。"""
     out = []
     base = len(root.parts)
-    for pth in root.rglob("wf"):
+    for pth in list(root.rglob("wf")) + list(root.rglob("wf_sol")):
         if not pth.is_dir():
             continue
         if len(pth.parts) - base > max_depth:

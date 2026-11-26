@@ -146,8 +146,15 @@ def run_wf_report_workflow(args=None):
     """wf report [容器目录] —— 汇总各子目录 wf/ 的功函数，生成报表。"""
     args = list(args or [])
     root = Path(".")
+    dir_name = None
     for a in args:
-        if not a.startswith("-"):
+        if a.startswith("--dir="):
+            dir_name = a.split("=", 1)[1].strip().rstrip("/")
+        elif a == "--sol":
+            dir_name = "wf_sol"
+        elif a == "--pbe":
+            dir_name = "wf"
+        elif not a.startswith("-"):
             root = Path(a)
 
     print("\n" + "=" * 92)
@@ -159,9 +166,25 @@ def run_wf_report_workflow(args=None):
         print("[-] 没有找到含 CONTCAR/POSCAR 的子目录")
         return 1
 
+    # 子目录名：wf（PBE）还是 wf_sol（PBEsol）—— 都存在时让用户选
+    if dir_name is None:
+        has_wf = any((d / "wf").is_dir() for d in series)
+        has_sol = any((d / "wf_sol").is_dir() for d in series)
+        if has_wf and has_sol:
+            print("\n[*] 发现两种功函数目录：")
+            print("      [1] wf      PBE")
+            print("      [2] wf_sol  PBEsol")
+            raw = input("  [?] 汇总哪一种 (1/2, 回车默认 1): ").strip() or "1"
+            dir_name = "wf_sol" if raw == "2" else "wf"
+        elif has_sol:
+            dir_name = "wf_sol"
+        else:
+            dir_name = "wf"
+    print(f"[*] 汇总目录: <构型>/{dir_name}/")
+
     rows = []
     for d in series:
-        tdir = d / "wf"
+        tdir = d / dir_name
         if not tdir.exists():
             rows.append((d.name, None, None, None, "未做 wf 计算"))
             continue
