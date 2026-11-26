@@ -595,6 +595,33 @@ python vaspflow.py wf report                 # 生成 wf_report.csv / .md
 **执行**：默认输出目录 **`wf/`**。
 **作用**：表面静电势与功函数计算。自动定位真空层法向轴，开启 `LVHAR`/`LVTOT` 及对应方向的 `IDIPOL` 偶极矩修正。
 
+### `cdd3 [容器]` · 别名 `cdd_delta` / `cdd_sub` —— 三分量电荷密度差分
+**执行**：在 `d**` 的上两级（如 `Mo/001/H2O/`）执行，按层级选择 `d**` 层。
+**作用**：对每个 `d**` 目录
+
+    d2.00/
+    ├── CONTCAR            弛豫后的整体（基底 + 分子），复用它的 CHGCAR
+    └── cdd/
+        ├── CONTCAR1/POSCAR  干净基底（取上层最近的、原子数更少的 CONTCAR）
+        ├── CONTCAR2/POSCAR  只保留分子原子，**晶胞与整体完全相同**
+        ├── CONTCAR1/CHGCAR  单点算完
+        ├── CONTCAR2/CHGCAR  单点算完
+        └── CHGCAR           = 整体 − CONTCAR1 − CONTCAR2
+
+**两步**：
+1. 直接运行 → 建目录、写 `POSCAR`/`INCAR`/`KPOINTS`/`POTCAR`/`vasp_slurm.sh`，并提交两个单点（`NSW=0 IBRION=-1 LCHARG=.TRUE. ISTART=0 ICHARG=2`，去掉 ISIF/EDIFFG/LDIPOL）
+2. 两个 `CHGCAR` 算完后 `--diff` → 逐点相减写成 `cdd/CHGCAR`（可直接拖进 VESTA），并打印**积分自检**（应 ≈ 0）和最大 |Δρ|
+
+**关键约束**：三个结构的**晶胞必须相同**、INCAR 的 `ENCUT/PREC/NGXF` 一致，否则 FFT 网格对不上。脚本会检查并明确报错。
+**参数**：`--depth=N` 跳过层级选择、`--list` 只看层级、`--no-submit` 只生成不提交。
+```bash
+cd ~/vasp/wf/CIF/Mo/001/H2O
+python vaspflow.py cdd3 --list          # 看有哪些层级
+python vaspflow.py cdd3 --depth=1       # 建目录并提交
+# 等作业完成
+python vaspflow.py cdd3 --depth=1 --diff
+```
+
 ### `chg [目录]` · 别名 `chgprof` / `chg_plot` —— 平面平均电荷密度剖面
 **执行**：在含 `CHGCAR` 的目录（画单份），或在含一系列子目录的目录（批量）。
 **批量模式先选层级**：`d*/CHGCAR` 与 `d*/wf/CHGCAR` 都会命中，所以会先列出每个 depth 有多少个目录、样例路径，再让你选一层（回车默认**最浅**层，通常是真正的计算目录），`--depth=N` 可直接指定、`--list` 只看不处理。

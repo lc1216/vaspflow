@@ -153,6 +153,9 @@ def main():
     elif cmd == 'mag':
         esc.run_mag_workflow(args)
 
+    elif cmd in ['cdd3', 'cdd_delta', 'cdd_sub']:
+        esc.run_cdd3_workflow(args)
+
     elif cmd == 'cdd':
         esc.run_cdd_workflow(args)
 
