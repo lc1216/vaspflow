@@ -8,7 +8,8 @@ import subprocess
 from pathlib import Path
 
 from core import get_fft_grid_from_outcar, smart_modify_incar
-from .wf import read_poscar_geometry, detect_vacuum_axis, ask_gga
+from .wf import (read_poscar_geometry, detect_vacuum_axis, ask_gga,
+                 strip_paren_descriptions)
 from .wf_report import _read_fermi, _structure_of, _find_series
 from conv.status import inspect_dir as inspect_calc_dir, STATE_OK
 from ui import TaskSubmitter
@@ -95,6 +96,7 @@ def setup_one_wf(src_dir: Path, target: str = "wf", gga: str = None, log=print):
         # IVDW(D3) 参数按 PBE 拟合，与 GGA=PS 共存同样会报 "Only one functional"
         _disable.append("IVDW")
     smart_modify_incar(incar, overrides, to_disable=_disable)
+    strip_paren_descriptions(incar)
     # 标注弛豫是否收敛 —— 不收敛也照样算功函数（用 CONTCAR 的几何），只是提示一下
     try:
         st = inspect_calc_dir(src_dir)["state"]

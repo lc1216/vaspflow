@@ -519,6 +519,12 @@ XC_FOCK_READER: Only one functional can be specified with the GGA or METAGGA tag
 
 ⚠️ **`IVDW`（DFT-D3）也要去掉** —— D3 的参数是按 PBE 拟合的，和 `GGA = PS` 共存会触发同一条报错。选 PBEsol 时脚本会自动把 `IVDW` 注释掉；PBE 时保留。功函数是静态单点，几何已经由带 D3 的弛豫确定，去掉色散项不影响功函数。
 
+⚠️ **描述里的 `GGA` 也要清掉** —— VASP 的 `XC_FOCK_READER` 是对整行做子串搜索，母版里这行
+```
+ISYM = 0   (Symmetry: 0=none, 2=GGA, 3=hybrids)
+```
+注释中的 `2=GGA` 也会被当成第二个 functional。所以写 `GGA` 时脚本会把所有生效行末尾的 `(...)` 描述删掉（VASP 本来也不读它们）。
+
 **PBEsol 的输出目录是 `wf_sol/`**（PBE 仍是 `wf/`），这样两套结果共存、互不覆盖。`wf batch` 同理：整批用 `--gga=PS` 时每个构型下生成 `wf_sol/`。`wf report` 会在 `wf/` 与 `wf_sol/` 都存在时让你选（`--dir=wf_sol` / `--sol` / `--pbe` 可直接指定），`wf plot` 两者都会扫到。
 
 ⚠️ **POTCAR 不需要换** —— PBEsol 用的还是 `potpaw_PBE` 里的 `PAW_PBE` 势，只是 INCAR 里加 `GGA = PS`。但要注意：**母版弛豫用的泛函必须和功函数一致**，否则 `E_Fermi` 与电荷密度不是同一个泛函下的结果。

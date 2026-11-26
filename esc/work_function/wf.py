@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 import os
+import re
 import sys
 import shutil
 import subprocess
@@ -38,6 +39,31 @@ def ask_gga(default="PE", interactive=True):
         return default
     print(f"      [√] {name if gga in ('PE','PS') else gga}（GGA = {gga}）")
     return gga
+
+
+def strip_paren_descriptions(incar_path):
+    """去掉 INCAR 生效行末尾的 (...) 描述。
+
+    VASP 的 XC_FOCK_READER 对整行做 GGA 子串搜索，像
+        ISYM = 0    (Symmetry: 0=none, 2=GGA, 3=hybrids)
+    注释部分的 "GGA" 会被当成第二个 functional，触发
+        XC_FOCK_READER: Only one functional can be specified with the GGA or METAGGA tag
+    VASP 本来也不读这些描述，删掉无副作用。
+    """
+    p = Path(incar_path)
+    if not p.exists():
+        return
+    lines = []
+    for ln in p.read_text(encoding="utf-8", errors="ignore").splitlines():
+        s = ln.strip()
+        if not s or s.startswith("#") or s.startswith("!") or "=" not in s:
+            lines.append(ln)
+            continue
+        key, val = s.split("=", 1)
+        val = val.split("#", 1)[0]
+        val = re.sub(r"\([^)]*\)", "", val).strip()
+        lines.append(f"{key.strip()} = {val}" if val else f"{key.strip()} =")
+    p.write_text(chr(10).join(lines) + chr(10), encoding="utf-8")
 
 
 def detect_vacuum_axis(cell, coords_cart):
@@ -167,6 +193,7 @@ def run_wf_workflow(args=None):
         # 功函数是静态单点，几何已由带 D3 的弛豫确定，这里去掉色散项不影响结果。
         to_disable.append('IVDW')
     smart_modify_incar(dest_incar, overrides, to_disable=to_disable)
+    strip_paren_descriptions(dest_incar)   # 避免 ISYM 等行的注释里 "GGA" 被 VASP 误读
     print(f"  [√] 功函数专用 INCAR 配置就绪 (已激活 LVHAR/LVTOT 及 {vac_axis_name.upper()} 轴偶极修正)")
 
     print("\n" + "=" * 90)
