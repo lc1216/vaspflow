@@ -177,6 +177,7 @@ def run_chg_plot_workflow(args=None):
     integrate = False
     dpi = 300
     depth_sel = None
+    name_sel = None
     list_only = False
     for a in args:
         if a.startswith("--out="):
@@ -189,6 +190,8 @@ def run_chg_plot_workflow(args=None):
             depth_sel = int(a.split("=", 1)[1])
         elif a in ("--list", "-l"):
             list_only = True
+        elif a.startswith("--name="):
+            name_sel = a.split("=", 1)[1]
         elif not a.startswith("-"):
             root = Path(a)
 
@@ -235,7 +238,47 @@ def run_chg_plot_workflow(args=None):
     if chosen is None:
         print(f"[-] depth {depth_sel} 没有 CHGCAR。可选的: {[l[0] for l in levels]}")
         return 1
-    dirs = chosen[1]
+    dirs_all = chosen[1]
+
+    # 同一层里可能有多种"文件夹类型"（d*/wf 与 d*/cdd 之类），再让你选一次。
+    # 注意 d2.00 / d2.10 只是数字不同，属于同一类 —— 把数字归一化成 # 再分组。
+    def _kind(name: str) -> str:
+        return re.sub(r"\d+", "#", name)
+
+    by_kind = {}
+    for d in dirs_all:
+        by_kind.setdefault(_kind(d.name), []).append(d)
+    kinds = sorted(by_kind, key=lambda k: (-len(by_kind[k]), k))
+
+    if len(kinds) > 1:
+        print(f"\n[*] depth {depth_sel} 里有 {len(kinds)} 类文件夹：")
+        for i, k in enumerate(kinds, 1):
+            members = by_kind[k]
+            sample = ", ".join(str(x.relative_to(root)) for x in members[:2])
+            if len(members) > 2:
+                sample += f", … 共 {len(members)} 个"
+            print(f"      [{i}] {k:<14s} {len(members):>3d} 个   {sample}")
+        if name_sel is None:
+            raw = input(f"  [?] 处理哪一类（序号或类型名，回车默认 {kinds[0]}，输入 all 处理全部）: ").strip() or kinds[0]
+            if raw.lower() == "all":
+                name_sel = "all"
+            elif raw.isdigit() and 1 <= int(raw) <= len(kinds):
+                name_sel = kinds[int(raw) - 1]
+            else:
+                name_sel = _kind(raw)
+        else:
+            name_sel = _kind(name_sel)
+        if name_sel != "all" and name_sel not in by_kind:
+            print(f"[-] depth {depth_sel} 下没有这类文件夹。可选: {kinds} 或 all")
+            return 1
+        dirs = dirs_all if name_sel == "all" else by_kind[name_sel]
+        print(f"  [√] 处理: {name_sel}"
+              f"（{'全部 ' + str(len(dirs)) + ' 个' if name_sel == 'all' else str(len(dirs)) + ' 个目录'}）")
+    else:
+        dirs = dirs_all
+        if name_sel not in (None, "all") and _kind(name_sel) != kinds[0]:
+            print(f"[-] depth {depth_sel} 下只有 {kinds[0]} 这一类，没有 {name_sel}")
+            return 1
 
     labels = unique_labels(root, dirs)
     print(f"[*] 找到 {len(dirs)} 个 CHGCAR，逐个处理：")

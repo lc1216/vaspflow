@@ -53,7 +53,7 @@
 ## 🔬 ESC 模块
 
 ### 电荷密度（chg / cdd）
-* `chg [目录]`          : 目录内有 `CHGCAR` + `POSCAR` 就画单份；否则扫描其下子目录，先列层级再选（`--depth=N` / `--list`）（别名 `chgprof` / `chg_plot`）
+* `chg [目录]`          : 目录内有 `CHGCAR` + `POSCAR` 就画单份；否则扫描其下子目录，先选层级、再选文件夹类型（`d*/wf` vs `d*/cdd` 等）（`--depth=N` / `--name=wf` / `--list`）（别名 `chgprof` / `chg_plot`）
 * `cdd [目录名]`        : 含 `CONTCAR`/`POSCAR` 的计算目录执行；产出 `cdd/`（可用目录名改写）
 * `cdd batch [容器]`    : 容器下需有 `<...>/d**/CONTCAR`，自动取最浅层；在每个 `d**` 内建 `cdd/CONTCAR1`、`cdd/CONTCAR2`（别名 `cdd3` / `cdd_delta` / `cdd_sub`）
 
