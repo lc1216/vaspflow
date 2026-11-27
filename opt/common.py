@@ -159,6 +159,19 @@ def deploy_single_cell_calc(target_dir, base_dir, spin_choice, user_inputs, pare
     # 4. 解析目标 POSCAR 结构
     p_elements, p_counts, p_has_tm, _, p_only_metals = parse_poscar(target_dir / "POSCAR")
 
+    # 4.5) 离子弛豫算法：问一次并缓存到 user_inputs['ibrion']，
+    #      defect_opt 那种循环调用 deploy_single_cell_calc 的流程只问一次。
+    #      必须在 overrides 之前算出来。
+    if 'ibrion' not in user_inputs:
+        user_inputs['ibrion'] = ask_ibrion(
+            default=suggest_ibrion(user_inputs.get('isif')),
+            isif=user_inputs.get('isif'),
+        )
+    try:
+        _ibrion_val = int(user_inputs['ibrion'])
+    except (TypeError, ValueError):
+        _ibrion_val = int(suggest_ibrion(user_inputs.get('isif')))
+
     # 5. 组装动力学覆盖参数
     overrides = {
         'IBRION': _ibrion_val,
@@ -181,15 +194,6 @@ def deploy_single_cell_calc(target_dir, base_dir, spin_choice, user_inputs, pare
         for k in extra_keys:
             if k in user_inputs:
                 overrides[k.upper()] = user_inputs[k]
-
-    # 离子弛豫算法：问一次并缓存到 user_inputs['ibrion']，
-    # defect_opt 那种循环调用 deploy_single_cell_calc 的流程只问一次
-    if 'ibrion' not in user_inputs:
-        user_inputs['ibrion'] = ask_ibrion(
-            default=suggest_ibrion(user_inputs.get('isif')),
-            isif=user_inputs.get('isif'),
-        )
-    _ibrion_val = int(user_inputs['ibrion'])
 
     to_disable = []
 
