@@ -92,7 +92,7 @@
 * `wf [目录名]`         : 计算目录执行（需 `CONTCAR`/`POSCAR`）；交互选泛函（`--gga=PE|PS` 可跳过）；产出 `wf/`，选 PBEsol 时改为 `wf_sol/`（别名 `workfunction`）
 * `wf batch [容器]`     : 容器下需有 `<...>/CONTCAR`；交互选泛函（整批统一，`--gga=PE|PS` 可跳过）；产出 `<子目录>/wf/`，PBEsol 时为 `wf_sol/`
 * `wf report [容器]`    : 容器下需有 `<子目录>/wf` 或 `wf_sol`（两者都有时交互选，`--dir=wf_sol` 可指定）；产出 `wf_report.csv` / `wf_report.md`
-* `wf plot [目录]`      : 有 `LOCPOT` 就单目录画；否则扫描其下 `*/wf` 与 `*/wf_sol`，逐个画并打包 `wf_potential_all.tar.gz`
+* `wf plot [目录]`      : 有 `LOCPOT` 就单目录画；否则扫描其下 `*/wf` 与 `*/wf_*`，出现多种目录时交互选一类（`--dir=wf_sol` / `--all` 可跳过），逐个画并打包
 * `wf pack [根目录]`    : 体系根目录执行（如 `CIF/`）；逐层扫描共同文件并打包（`--depth=N` / `--name=X` / `--list`）
 ---
 ## 🎵 FREQ 模块
