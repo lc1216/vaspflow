@@ -113,7 +113,7 @@ def _find_wf_dirs(root: Path, max_depth=6):
     """在 root 下找所有含 LOCPOT 的 wf/ 目录（限制深度，避免扫全盘）。"""
     out = []
     base = len(root.parts)
-    for pth in list(root.rglob("wf")) + list(root.rglob("wf_sol")):
+    for pth in list(root.rglob("wf")) + list(root.rglob("wf_*")):
         if not pth.is_dir():
             continue
         if len(pth.parts) - base > max_depth:
@@ -135,6 +135,7 @@ def run_wf_plot_workflow(args=None):
     shift = "fermi"
     dpi = 300
     both = False
+    dir_sel = None
     for a in args:
         if a.startswith("--out="):
             out_name = a.split("=", 1)[1]
@@ -144,6 +145,10 @@ def run_wf_plot_workflow(args=None):
             shift = a.split("=", 1)[1].lower()
         elif a in ("--both", "--two"):
             both = True
+        elif a.startswith("--dir="):
+            dir_sel = a.split("=", 1)[1].strip().rstrip("/")
+        elif a == "--all":
+            dir_sel = "all"
         elif not a.startswith("-"):
             root = Path(a)
 
@@ -171,8 +176,41 @@ def run_wf_plot_workflow(args=None):
         print("    单目录模式需要: LOCPOT + OUTCAR + POSCAR")
         return 1
 
+    # 按目录名分组（wf / wf_sol / wf_xxx …）
+    by_kind = {}
+    for d in wf_dirs:
+        by_kind.setdefault(d.name, []).append(d)
+
+    if len(by_kind) > 1:
+        print(f"[*] 找到 {len(wf_dirs)} 个功函数目录，分 {len(by_kind)} 类：")
+        kinds = sorted(by_kind, key=lambda k: (-len(by_kind[k]), k))
+        for i, k in enumerate(kinds, 1):
+            members = by_kind[k]
+            sample = ", ".join(str(x.parent.relative_to(root)) for x in members[:2])
+            if len(members) > 2:
+                sample += f", … 共 {len(members)} 个"
+            print(f"      [{i}] {k:<10s} {len(members):>3d} 个   {sample}")
+        if dir_sel is None:
+            raw = input(f"  [?] 画哪一类（序号或目录名，回车默认 {kinds[0]}，输入 all 绘制全部）: ").strip() or kinds[0]
+            if raw.lower() == "all":
+                dir_sel = "all"
+            elif raw.isdigit() and 1 <= int(raw) <= len(kinds):
+                dir_sel = kinds[int(raw) - 1]
+            else:
+                dir_sel = raw
+        if dir_sel != "all" and dir_sel not in by_kind:
+            print(f"[-] 没有名为 {dir_sel} 的功函数目录。可选: {kinds} 或 all")
+            return 1
+        wf_dirs = wf_dirs if dir_sel == "all" else by_kind[dir_sel]
+        print(f"  [√] 绘制: {dir_sel}"
+              f"（{'全部 ' + str(len(wf_dirs)) + ' 个' if dir_sel == 'all' else str(len(wf_dirs)) + ' 个' }）")
+        # 输出名带类别后缀，避免和另一类的结果混淆
+        if dir_sel != "wf":
+            if out_name == "wf_potential":
+                out_name = f"wf_potential_{dir_sel}"
+    print(f"\n[*] 共 {len(wf_dirs)} 个目录，逐个绘图：")
+
     labels = unique_labels(root, [d.parent for d in wf_dirs]) if wf_dirs else []
-    print(f"[*] 找到 {len(wf_dirs)} 个 wf 目录，逐个绘图：")
 
     done, skipped, all_made = [], [], []
     for d, lab in zip(wf_dirs, labels):

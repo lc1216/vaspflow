@@ -593,6 +593,7 @@ python vaspflow.py wf pack                            # 交互选层级与文件
 - 各 `wf/` 内的结果文件**保留不删**，压缩包里只放生成的 csv/png（不含 LOCPOT/OUTCAR 等原始文件）
 - 包内路径为「最短唯一前缀 / 文件名」，如 `d2.00/wf_potential.png`、`TiO2/001_v2/d2.00/wf_potential.png`
 - **重复执行会覆盖**同名结果（并提示「覆盖已有」）
+- **多种功函数目录**：同一构型下若同时存在 `wf/` 与 `wf_sol/`（甚至 `wf_xxx/`），会先按目录名分组让你选一类（回车默认数量最多的那类，`all` 绘制全部）；`--dir=wf_sol` 直接指定。选了 `wf_sol` 时输出名自动带后缀（`wf_potential_wf_sol.csv/.png`、`wf_potential_wf_sol_all.tar.gz`），不会和 `wf/` 的结果混淆
 - 缺 `LOCPOT`/`OUTCAR`/`POSCAR` 或没有 `E-fermi` 的 `wf/` 会被跳过并列出
 
 **批量模式额外产出（放在执行目录）**
