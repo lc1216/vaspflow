@@ -102,56 +102,60 @@ def atom_labels(elements, counts, mask=None):
     return labels
 
 
-def classify_slab_and_molecule(cart, elements, counts, axis_idx=2, layer_tol=0.5,
-                               isolate_gap=1.5):
+def classify_slab_and_molecule(cart, elements, counts, axis_idx=2, layer_tol=0.5):
     """把原子分成基底与分子。
 
-    规则：
-    1. 沿真空轴分层；
-    2. 基底元素 = **最底层若干层**的元素并集；
-    3. 基底顶层：只在"与底部连续成块"的层里找 —— 若某一层与下面一层之间的
-       间隙超过 `isolate_gap`，它已属于吸附物，不再参与基底顶层判定；
-       候选层里取原子数不少于总数 5% 的最后一层。
-    4. 基底原子 = 元素属于基底元素 **且** z 不高于"基底顶层 + layer_tol"。
+    判据（不依赖固定的层间距，bcc/台阶面的大层间距也能正确处理）：
 
-    这样即使分子与基底共元素（H2O/TiO2 的 O），只要吸附物整体浮在基底之上
-    （与基底顶层有 > isolate_gap 的间隙），它的 O 也会正确归到分子里。
+    1. 沿真空轴分层；
+    2. **体相元素** = 层覆盖数 >= max(2, ceil(一半层数)) 的元素 ——
+       基底的每个元素都会反复出现在很多层里，而吸附物只出现在顶部一两层。
+       这样 H2O/TiO2 里的 H、V(110)+H2O 里的 O/H 都不会被当成基底元素。
+    3. **基底顶层** = 最高的那一层，它同时满足
+         * 层内原子数 >= max(2, 5% 总原子数)（单原子/双原子薄层不算晶面）
+         * 层内"体相元素"占比 >= 60%
+       于是吸附物自己形成的小层（如水 O 那层只有 1 个原子）不会被误当成基底顶层。
+    4. 基底原子 = 元素属于体相元素 **且** z 不高于"基底顶层 + layer_tol"。
+
     返回 dict(slab_mask, mol_mask, slab_elements, mol_atoms, z_surface, layers)。
     """
     cart = np.asarray(cart, dtype=float)
     per_atom = expand_elements(elements, counts)
     z = cart[:, axis_idx]
     groups = detect_layer_groups(z, tol=layer_tol)
+    n_layers = max(1, len(groups))
+    n_atom = len(per_atom)
 
-    # 基底元素：取**底部若干层（默认 3 层）的元素并集**。
-    # 只看最底层是不够的 —— 像 TiO2(001) 的底层是纯 O 层，若按"最底层元素"
-    # 判定，16 个 Ti 会全被当成分子（实测基底只剩 32 个 O、分子 19 个原子）。
-    n_base = min(3, len(groups))
-    slab_elements = sorted({per_atom[i] for gi in range(n_base) for i in groups[gi][2]})
-
-    # 与底部连续成块的层（遇到 > isolate_gap 的间隙就断开）
-    block_hi = groups[0][1] if groups else float(np.max(z))
-    for k in range(1, len(groups)):
-        gap = groups[k][0] - groups[k - 1][1]
-        if gap > isolate_gap:
-            break
-        block_hi = groups[k][1]
-
-    # 基底顶层：只在成块层里、且"含有基底元素"的层中找，取原子数不低于总数 5% 的最后一层。
-    # 只看基底元素是关键 —— 否则像 Mo + H2O 这种体系，分子的 H 层（原子数也够阈值）
-    # 会被当成"基底顶面"，导致参考面跑到分子上方、距离算成负数。
-    threshold = max(1, int(0.05 * len(per_atom)))
-    z_surface = float(block_hi)
+    # 每个元素出现在多少个层里
+    coverage = {}
     for _lo, _hi, idxs in groups:
-        if _lo > block_hi + 1e-9:
-            break
-        sub_idxs = [i for i in idxs if per_atom[i] in slab_elements]
-        if len(sub_idxs) >= threshold:
-            z_surface = float(np.mean(z[sub_idxs]))
+        for el in {per_atom[i] for i in idxs}:
+            coverage[el] = coverage.get(el, 0) + 1
 
-    slab_mask = np.zeros(len(per_atom), dtype=bool)
+    need = max(2, int(np.ceil(0.5 * n_layers)))
+    bulk_elements = sorted(el for el, c in coverage.items() if c >= need)
+    if not bulk_elements:
+        # 层数很少（比如只有 1-2 层）时退化回"最底层元素"
+        n_base = min(3, n_layers)
+        bulk_elements = sorted({per_atom[i] for gi in range(n_base) for i in groups[gi][2]})
+
+    # 基底顶层
+    min_layer_atoms = max(2, int(0.05 * n_atom))
+    z_surface = None
+    for _lo, _hi, idxs in groups:
+        if len(idxs) < min_layer_atoms:
+            continue
+        bulk_frac = sum(1 for i in idxs if per_atom[i] in bulk_elements) / float(len(idxs))
+        if bulk_frac >= 0.6:
+            z_surface = float(np.mean([z[i] for i in idxs if per_atom[i] in bulk_elements]))
+    if z_surface is None:
+        # 没有任何一层够"体相"标准：退化用体相元素的最高 z
+        zs = [z[i] for i, el in enumerate(per_atom) if el in bulk_elements]
+        z_surface = float(max(zs)) if zs else float(np.max(z))
+
+    slab_mask = np.zeros(n_atom, dtype=bool)
     for i, el in enumerate(per_atom):
-        if el in slab_elements and z[i] <= z_surface + layer_tol:
+        if el in bulk_elements and z[i] <= z_surface + layer_tol:
             slab_mask[i] = True
     mol_mask = ~slab_mask
 
@@ -160,18 +164,18 @@ def classify_slab_and_molecule(cart, elements, counts, axis_idx=2, layer_tol=0.5
     #   分子 -> O1, H1, H2
     slab_labels = atom_labels(elements, counts, mask=slab_mask)
     mol_labels = atom_labels(elements, counts, mask=mol_mask)
-    mol_atoms = [(i, mol_labels[i], per_atom[i]) for i in range(len(per_atom)) if mol_mask[i]]
+    mol_atoms = [(i, mol_labels[i], per_atom[i]) for i in range(n_atom) if mol_mask[i]]
     return {
         "slab_mask": slab_mask,
         "mol_mask": mol_mask,
-        "slab_elements": slab_elements,
+        "slab_elements": bulk_elements,
         "slab_labels": slab_labels,
         "mol_labels": mol_labels,
         "mol_atoms": mol_atoms,
         "z_surface": z_surface,
         "layers": groups,
         "per_atom": per_atom,
-        "block_hi": block_hi,
+        "coverage": coverage,
     }
 
 
