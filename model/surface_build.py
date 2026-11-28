@@ -2,7 +2,7 @@
 """model surf —— 从 CONTCAR 切表面（任意 Miller 指数），扩胞、选暴露层、加真空、平移。
 
 流程：
-    读当前目录 CONTCAR  ->  输入 (hkl)  ->  切面并转到 xy 面
+    读当前目录 CONTCAR  ->  输入 (hkl)  ->  切面并转到 xy 面（产物写进子目录）
     ->  显示一个堆垛周期内各层的元素种类与原子数
     ->  选厚度（单位：周期，可给 1.5 / 1.2 这类小数）
     ->  面内扩胞（2x2 …）
@@ -200,7 +200,17 @@ def ask_hkl(prompt, default=(1, 0, 0)):
 
 # ---------------------------------------------------------------- 主流程
 def run_model_surf_workflow(args=None):
-    """model surf —— 切表面模型。"""
+    """model surf —— 切表面模型。
+
+    产物写进按「切面 + 层数（+ 扩胞）」命名的子目录（如 110_6L / 111_4L_2x2），
+    当前目录只新增这一个文件夹，不覆盖已有 POSCAR/INCAR 等文件。
+    --out=名字 可以自定义目录名。
+    """
+    out_name = None
+    for a in list(args or []):
+        if a.startswith("--out="):
+            out_name = a.split("=", 1)[1].strip() or None
+
     src = Path("CONTCAR") if (Path("CONTCAR").exists()
                               and Path("CONTCAR").stat().st_size > 0) else Path("POSCAR")
     if not src.exists():
@@ -380,13 +390,25 @@ def run_model_surf_workflow(args=None):
                 row_el.append(el)
     frac = np.array(rows, dtype=float)
 
+    # ---- 建子目录：<hkl>_<层数>L[_<na>x<nb>]，所有产物都写进去，不动当前目录 ----
+    hkl_str = f"{hkl_red[0]}{hkl_red[1]}{hkl_red[2]}"
+    dir_name = f"{hkl_str}_{n_layers_total}L"
+    if na > 1 or nb > 1:
+        dir_name += f"_{na}x{nb}"
+    if out_name:
+        dir_name = out_name
+    out_dir = Path(dir_name)
+    if out_dir.exists() and not out_dir.is_dir():
+        print(f"[-] 已存在同名文件 {out_dir}，换个 --out= 名字")
+        return 1
+    out_dir.mkdir(parents=True, exist_ok=True)
+
     # ---- 写 POSCAR ----
-    pos = Path("POSCAR")
+    pos = out_dir / "POSCAR"
     if pos.exists() and pos.stat().st_size > 0:
-        Path("POSCAR.before_model").write_text(
+        (out_dir / "POSCAR.before_model").write_text(
             pos.read_text(encoding="utf-8", errors="ignore"), encoding="utf-8")
-    lines = [f"surface ({hkl_red[0]}{hkl_red[1]}{hkl_red[2]}) {na}x{nb} "
-             f"{n_layers_total}L c={total_c:g}", "1.0"]
+    lines = [f"surface ({hkl_str}) {na}x{nb} {n_layers_total}L c={total_c:g}", "1.0"]
     for row in new_cell:
         lines.append("  " + "  ".join(f"{v:.10f}" for v in row))
     lines.append("  " + "  ".join(order))
@@ -397,8 +419,8 @@ def run_model_surf_workflow(args=None):
     pos.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
     info = [
-        f"source       = {src.name}",
-        f"miller       = ({hkl_red[0]}{hkl_red[1]}{hkl_red[2]})",
+        f"source       = {src.resolve()}",
+        f"miller       = ({hkl_str})",
         f"d_reproc     = {d0:.4f} A",
         f"layer_gap    = {layer_gap:.4f} A",
         f"period_layers= {P}",
@@ -412,11 +434,12 @@ def run_model_surf_workflow(args=None):
         f"n_atoms      = {len(row_el)}",
         f"composition  = {composition_str(row_el)}",
     ]
-    Path("SURF_INFO.txt").write_text("\n".join(info) + "\n", encoding="utf-8")
+    (out_dir / "SURF_INFO.txt").write_text("\n".join(info) + "\n", encoding="utf-8")
 
-    print(f"\n[√] 已写出 POSCAR（{len(row_el)} 个原子，{composition_str(row_el)}）")
-    print(f"    切面 ({hkl_red[0]}{hkl_red[1]}{hkl_red[2]}) 已转到 xy 面，c 轴沿法向")
+    print(f"\n[√] 已写出 {out_dir}/POSCAR（{len(row_el)} 个原子，{composition_str(row_el)}）")
+    print(f"    切面 ({hkl_str}) 已转到 xy 面，c 轴沿法向")
     print(f"    切面厚 {slab_thick:.3f} Å + 真空 {vacuum:.3f} Å = c {total_c:.3f} Å")
-    print("    明细: SURF_INFO.txt")
+    print(f"    明细: {out_dir}/SURF_INFO.txt")
+    print(f"    当前目录未被修改（只新增了 {out_dir}/）")
     print("=" * 92)
     return 0
