@@ -102,15 +102,20 @@ def atom_labels(elements, counts, mask=None):
     return labels
 
 
-def classify_slab_and_molecule(cart, elements, counts, axis_idx=2, layer_tol=0.5):
+def classify_slab_and_molecule(cart, elements, counts, axis_idx=2, layer_tol=0.5,
+                               isolate_gap=1.5):
     """把原子分成基底与分子。
 
     规则：
     1. 沿真空轴分层；
-    2. 基底元素 = **最底层**原子的元素集合；
-    3. 基底原子 = 元素属于基底元素 **且** z 不高于"基底顶层"；
-       基底顶层 = 从底部往上、层内原子数不少于总原子数 5% 的最后一层。
-       这样即使分子与基底共元素（H2O/TiO2 的 O），位于基底之上的那部分仍归为分子。
+    2. 基底元素 = **最底层若干层**的元素并集；
+    3. 基底顶层：只在"与底部连续成块"的层里找 —— 若某一层与下面一层之间的
+       间隙超过 `isolate_gap`，它已属于吸附物，不再参与基底顶层判定；
+       候选层里取原子数不少于总数 5% 的最后一层。
+    4. 基底原子 = 元素属于基底元素 **且** z 不高于"基底顶层 + layer_tol"。
+
+    这样即使分子与基底共元素（H2O/TiO2 的 O），只要吸附物整体浮在基底之上
+    （与基底顶层有 > isolate_gap 的间隙），它的 O 也会正确归到分子里。
     返回 dict(slab_mask, mol_mask, slab_elements, mol_atoms, z_surface, layers)。
     """
     cart = np.asarray(cart, dtype=float)
@@ -124,12 +129,22 @@ def classify_slab_and_molecule(cart, elements, counts, axis_idx=2, layer_tol=0.5
     n_base = min(3, len(groups))
     slab_elements = sorted({per_atom[i] for gi in range(n_base) for i in groups[gi][2]})
 
-    # 基底顶层：只在"含有基底元素"的层里找，取其中原子数不低于总数 5% 的最后一层。
+    # 与底部连续成块的层（遇到 > isolate_gap 的间隙就断开）
+    block_hi = groups[0][1] if groups else float(np.max(z))
+    for k in range(1, len(groups)):
+        gap = groups[k][0] - groups[k - 1][1]
+        if gap > isolate_gap:
+            break
+        block_hi = groups[k][1]
+
+    # 基底顶层：只在成块层里、且"含有基底元素"的层中找，取原子数不低于总数 5% 的最后一层。
     # 只看基底元素是关键 —— 否则像 Mo + H2O 这种体系，分子的 H 层（原子数也够阈值）
     # 会被当成"基底顶面"，导致参考面跑到分子上方、距离算成负数。
     threshold = max(1, int(0.05 * len(per_atom)))
-    z_surface = float(np.max(z))
+    z_surface = float(block_hi)
     for _lo, _hi, idxs in groups:
+        if _lo > block_hi + 1e-9:
+            break
         sub_idxs = [i for i in idxs if per_atom[i] in slab_elements]
         if len(sub_idxs) >= threshold:
             z_surface = float(np.mean(z[sub_idxs]))
@@ -155,6 +170,66 @@ def classify_slab_and_molecule(cart, elements, counts, axis_idx=2, layer_tol=0.5
         "mol_atoms": mol_atoms,
         "z_surface": z_surface,
         "layers": groups,
+        "per_atom": per_atom,
+        "block_hi": block_hi,
+    }
+
+
+def molecule_by_labels(cart, elements, counts, wanted_labels):
+    """手工指定分子：按"元素+序号"标签精确挑选（如 O17 H1 H2）。
+
+    标签沿用 atom_labels 的全局编号（每个元素各自从 1 开始，基底与分子共用同一套）。
+    """
+    cart = np.asarray(cart, dtype=float)
+    per_atom = expand_elements(elements, counts)
+    all_labels = atom_labels(elements, counts)
+    want = {lab.strip() for lab in wanted_labels if lab.strip()}
+    idxs = [i for i, lab in enumerate(all_labels) if lab in want]
+    if not idxs:
+        return None
+    mol_mask = np.zeros(len(per_atom), dtype=bool)
+    for i in idxs:
+        mol_mask[i] = True
+    slab_mask = ~mol_mask
+    slab_labels = atom_labels(elements, counts, mask=slab_mask)
+    mol_labels = atom_labels(elements, counts, mask=mol_mask)
+    mol_atoms = [(i, mol_labels[i], per_atom[i]) for i in range(len(per_atom)) if mol_mask[i]]
+    return {
+        "slab_mask": slab_mask,
+        "mol_mask": mol_mask,
+        "slab_labels": slab_labels,
+        "mol_labels": mol_labels,
+        "mol_atoms": mol_atoms,
+        "per_atom": per_atom,
+        "all_labels": all_labels,
+        "missing": sorted(want - {all_labels[i] for i in idxs}),
+    }
+
+
+def molecule_by_elements(cart, elements, counts, mol_elements, z_surface,
+                         axis_idx=2, layer_tol=0.5):
+    """手工指定分子：分子 = 元素在 mol_elements 里 **且** z 高于基底顶层 + layer_tol。
+
+    基底与分子共元素时（H2O/TiO2 的 O）用它兜底：只把浮在基底之上的那些挑出来。
+    """
+    cart = np.asarray(cart, dtype=float)
+    per_atom = expand_elements(elements, counts)
+    z = cart[:, axis_idx]
+    want = set(mol_elements)
+    mol_mask = np.zeros(len(per_atom), dtype=bool)
+    for i, el in enumerate(per_atom):
+        if el in want and z[i] > z_surface + layer_tol:
+            mol_mask[i] = True
+    slab_mask = ~mol_mask
+    slab_labels = atom_labels(elements, counts, mask=slab_mask)
+    mol_labels = atom_labels(elements, counts, mask=mol_mask)
+    mol_atoms = [(i, mol_labels[i], per_atom[i]) for i in range(len(per_atom)) if mol_mask[i]]
+    return {
+        "slab_mask": slab_mask,
+        "mol_mask": mol_mask,
+        "slab_labels": slab_labels,
+        "mol_labels": mol_labels,
+        "mol_atoms": mol_atoms,
         "per_atom": per_atom,
     }
 
@@ -333,10 +408,43 @@ def run_adsorb_workflow(args=None):
     if mol_atoms:
         ans = input("\n  [?] 分子识别是否正确？(y/n, 回车默认 y): ").strip().lower() or "y"
         if ans != "y":
-            print("  [!] 请手工把分子原子改成不属于基底元素，或把它们放到基底顶层之上后重跑。")
-            print("      当前判据：基底元素 = 最底层的元素集合；分子 = 元素不在基底元素中，"
-                  "或 z 高于基底顶层 + 0.5 Å。")
-            return
+            _all_lab = atom_labels(elements, counts)
+            high = [(i, _all_lab[i]) for i in range(total)
+                    if cart[i, axis_idx] > z_surface + 0.2]
+            print(f"  [*] 基底顶层（{z_surface:.3f} Å）之上的原子："
+                  + (", ".join(lab for _, lab in high) if high else "（无）"))
+            print("      可以给元素（如 `O H`，脚本只挑基底顶层之上的同种原子）")
+            print("      也可以给精确标签（如 `O17 H1 H2`，按元素各自编号）")
+            raw = input("  [?] 分子包含哪些原子: ").strip()
+            if not raw:
+                print("  [-] 没有输入，已取消")
+                return
+            toks = [t for t in raw.replace(",", " ").split() if t]
+            if any(any(ch.isdigit() for ch in t) for t in toks):
+                info2 = molecule_by_labels(cart, elements, counts, toks)
+                if info2 is None:
+                    print(f"  [-] 这些标签都不存在。可选：{' '.join(_all_lab[:12])} …")
+                    return
+                if info2.get("missing"):
+                    print(f"  [!] 忽略不存在的标签：{' '.join(info2['missing'])}")
+            else:
+                els = [t.capitalize() for t in toks]
+                els = [e[0].upper() + e[1:].lower() if len(e) > 1 else e.upper() for e in els]
+                unknown = [e for e in els if e not in set(per_atom)]
+                if unknown:
+                    print(f"  [-] 结构里没有 {' '.join(unknown)}（现有：{' '.join(dict.fromkeys(per_atom))}）")
+                    return
+                info2 = molecule_by_elements(cart, elements, counts, els, z_surface, axis_idx)
+                if not info2["mol_atoms"]:
+                    print(f"  [-] 基底顶层之上没有 {' '.join(els)}，改用精确标签试试"
+                          f"（可选：{' '.join(lab for _, lab in high)}）")
+                    return
+            mol_mask = info2["mol_mask"]
+            slab_mask = info2["slab_mask"]
+            mol_labels = info2["mol_labels"]
+            mol_atoms = info2["mol_atoms"]
+            print(f"  [√] 重新识别：基底 {int(slab_mask.sum())} 个原子，分子 {len(mol_atoms)} 个 -> "
+                  + ", ".join(f"{lab}(z={cart[i, axis_idx]:.2f}Å)" for i, lab, _ in mol_atoms))
 
     # 2) 基底固定层数
     groups = info["layers"]
