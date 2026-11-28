@@ -661,40 +661,43 @@ python vaspflow.py wf report                 # 生成 wf_report.csv / .md
   [?] 选择任务类型 (1/2, 回车默认 1):
 ```
 
-| 类型 | `CONTCAR1`（基底）来源 | `CONTCAR2`（分子）来源 |
+| 类型 | `CONTCAR1` | `CONTCAR2` |
 |---|---|---|
-| **表面模型** | 上层最近那个**原子数更少**的 `CONTCAR`（干净基底） | 整体 − 基底的元素计数差，几何取整体末尾 |
-| **掺杂模型** | **整体自身**去掉最后 `nmol` 个原子（掺杂原子按整体几何保留） | 整体最后 `nmol` 个原子 |
+| **表面模型** | 上层最近那个**原子数更少**的 `CONTCAR`（干净基底） | 吸附分子：整体 − 基底的元素计数差，几何取整体末尾 |
+| **掺杂模型** | **其余原子**（宿主，含可能存在的吸附物） | **你在 CONTCAR 里选中的掺杂元素本身** |
 
-掺杂模型多问两项：
+掺杂模型只问一项 —— 掺杂元素（会先列出 CONTCAR 里有哪些元素以及个数）：
 
 ```
-  [?] 掺杂元素（逗号或空格分隔，如 V 或 V,Fe）: V
-  [?] 吸附分子有几个原子，回车默认 3（按上层 CONTCAR 推断是 3）: 3
+[*] d2.00/CONTCAR 里的元素：Mo(13) V(1) O(1) H(2)
+  [?] 掺杂元素（从 CONTCAR 里选，逗号或空格分隔，如 V 或 V,Fe）  可选：Mo V O H: V
+  [i] d2.00: 掺入 V1，其余 16 个原子作宿主
 ```
 
 也可以命令行直接给：
 
 ```bash
-python vaspflow.py cdd batch --task=doped --dopant=V --nmol=3
+python vaspflow.py cdd batch --task=doped --dopant=V
+python vaspflow.py cdd batch --task=doped --dopant=V,Fe
 python vaspflow.py cdd batch --task=surface            # 等价于原来的行为
 ```
 
-掺杂模型会做几项校验：
+物理含义：`整体 − 宿主 − 掺杂原子` = **掺杂原子与宿主成键引起的电荷重分布**（掺杂体系的 CDD 图）。三个结构同晶胞、坐标全部取自整体弛豫后的位置，所以 FFT 网格一致、可以逐点相减。
 
-- 掺杂元素必须出现在结构里，否则报错跳过该目录
-- 掺杂元素不能全落在最后 `nmol` 个原子里（说明分子原子数填错了）
-- 若给了 `nmol` 但与「整体 − 上层干净基底」的推断值不一致，会打 `[!]` 提示
-- 基底与上层干净 `CONTCAR` 的成分差会打印 `[i]` 提示（例如 `V+1 Mo-1`），便于核对掺杂是否按预期替换
+掺杂模型的校验：
 
-两类都会在 `cdd/CDD_INFO.txt` 记下 `task` / `dopants` / 原子数，事后可查：
+- 所选元素必须出现在结构里，否则报错跳过该目录（交互输入时会忽略不存在的元素并提示）
+- 不能把全部元素都选上（没有宿主结构）
+- 若所选元素同时出现在别处（例如 `O` 既是掺杂又是水的成分），会全部归入 `CONTCAR2`，并在 `[i]` 行打印掺入数量，注意核对
+
+两类都会在 `cdd/CDD_INFO.txt` 记下任务类型与切分结果，事后可查：
 
 ```
-task     = doped
+task     = doped            ← 或 surface
 dopants  = V
 n_total  = 19
-n_slab   = 16  (V1 Mo15)
-n_molecule = 3  (O1 H2)
+part1    = 16  (Mo15 V1)   # 宿主（其余原子）
+part2    = 3  (O1 H2)   # 掺杂元素
 ```
 
 **差分阶段完全一样**：`整体 − CONTCAR1 − CONTCAR2`，所以 `--diff` 不用再问任务类型。

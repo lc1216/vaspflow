@@ -55,7 +55,7 @@
 ### 电荷密度（chg / cdd）
 * `chg [目录]`          : 目录内有 `CHGCAR` + `POSCAR` 就画单份；否则扫描其下子目录，先选层级、再选文件夹类型（`d*/wf` vs `d*/cdd` 等）（`--depth=N` / `--name=wf` / `--list`）（别名 `chgprof` / `chg_plot`）
 * `cdd [目录名]`        : 含 `CONTCAR`/`POSCAR` 的计算目录执行；产出 `cdd/`（可用目录名改写）
-* `cdd batch [容器]`    : 容器下需有 `<...>/d**/CONTCAR`，自动取最浅层；**先选任务类型**（1=表面模型 / 2=掺杂模型），掺杂模型再问掺杂元素与分子原子数（`--task=doped --dopant=V --nmol=3`）；在每个 `d**` 内建 `cdd/CONTCAR1`、`cdd/CONTCAR2`（别名 `cdd3` / `cdd_delta` / `cdd_sub`）
+* `cdd batch [容器]`    : 容器下需有 `<...>/d**/CONTCAR`，自动取最浅层；**先选任务类型**（1=表面模型 / 2=掺杂模型）。表面模型：CONTCAR1=上层干净基底，CONTCAR2=吸附分子（元素计数差）；掺杂模型：从 CONTCAR 选一个元素，CONTCAR2=该元素本身，CONTCAR1=其余原子（`--task=doped --dopant=V`）；在每个 `d**` 内建 `cdd/CONTCAR1`、`cdd/CONTCAR2`（别名 `cdd3` / `cdd_delta` / `cdd_sub`）
 
 ### bader（电荷 / 磁性）
 * `bader [目录名]`      : 含 `CHGCAR` 的算完目录执行；产出 `bader/`
