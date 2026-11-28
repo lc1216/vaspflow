@@ -650,6 +650,55 @@ python vaspflow.py wf report                 # 生成 wf_report.csv / .md
 1. `cdd batch` → 建目录、写 `POSCAR`/`INCAR`/`KPOINTS`/`POTCAR`/`vasp_slurm.sh`，**批量提交**两个单点（`NSW=0 IBRION=-1 LCHARG=.TRUE. ISTART=0 ICHARG=2`，去掉 ISIF/EDIFFG/LDIPOL）。层级自动取**最浅层**（就是 `d**` 那层），不再提问；提交完会询问是否**后台监视**——选 y 就在后台跑 `cdd batch --diff --wait`，每个结构的两张 CHGCAR 一凑齐就自动做差分，日志写 `cdd_watch.log`。
 2. 也可手动 `cdd batch --diff [--wait]` → 逐点相减写成 `cdd/CHGCAR`（可直接拖进 VESTA），并打印**积分自检**（应 ≈ 0）和最大 |Δρ|
 
+#### 任务类型（表面模型 / 掺杂模型）
+
+`cdd batch` 建目录前先问一句：
+
+```
+[*] 差分任务类型 ——
+      [1] 表面模型  基底取上层干净的 CONTCAR，分子按元素计数差切出来
+      [2] 掺杂模型  基底 = 整体去掉分子（同一个掺杂结构，没有干净参考）
+  [?] 选择任务类型 (1/2, 回车默认 1):
+```
+
+| 类型 | `CONTCAR1`（基底）来源 | `CONTCAR2`（分子）来源 |
+|---|---|---|
+| **表面模型** | 上层最近那个**原子数更少**的 `CONTCAR`（干净基底） | 整体 − 基底的元素计数差，几何取整体末尾 |
+| **掺杂模型** | **整体自身**去掉最后 `nmol` 个原子（掺杂原子按整体几何保留） | 整体最后 `nmol` 个原子 |
+
+掺杂模型多问两项：
+
+```
+  [?] 掺杂元素（逗号或空格分隔，如 V 或 V,Fe）: V
+  [?] 吸附分子有几个原子，回车默认 3（按上层 CONTCAR 推断是 3）: 3
+```
+
+也可以命令行直接给：
+
+```bash
+python vaspflow.py cdd batch --task=doped --dopant=V --nmol=3
+python vaspflow.py cdd batch --task=surface            # 等价于原来的行为
+```
+
+掺杂模型会做几项校验：
+
+- 掺杂元素必须出现在结构里，否则报错跳过该目录
+- 掺杂元素不能全落在最后 `nmol` 个原子里（说明分子原子数填错了）
+- 若给了 `nmol` 但与「整体 − 上层干净基底」的推断值不一致，会打 `[!]` 提示
+- 基底与上层干净 `CONTCAR` 的成分差会打印 `[i]` 提示（例如 `V+1 Mo-1`），便于核对掺杂是否按预期替换
+
+两类都会在 `cdd/CDD_INFO.txt` 记下 `task` / `dopants` / 原子数，事后可查：
+
+```
+task     = doped
+dopants  = V
+n_total  = 19
+n_slab   = 16  (V1 Mo15)
+n_molecule = 3  (O1 H2)
+```
+
+**差分阶段完全一样**：`整体 − CONTCAR1 − CONTCAR2`，所以 `--diff` 不用再问任务类型。
+
 **关键约束**：三个结构的**晶胞必须相同**、INCAR 的 `ENCUT/PREC/NGXF` 一致，否则 FFT 网格对不上。脚本会检查并明确报错。
 **参数**：`--depth=N` 跳过层级选择、`--list` 只看层级、`--no-submit` 只生成不提交。
 ```bash
