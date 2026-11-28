@@ -246,60 +246,95 @@ def ask_hkl_step(prompt, default=(1, 0, 0)):
     return default
 
 
-def _build_geometry(cell, cart, hkl):
-    """算切面相关量：法向、面内矢量、层、堆垛周期。"""
+def _expand_cart(cell, cart, per_atom, reps=2):
+    """把体相扩成 reps×reps×reps 超胞（带元素）。
+
+    关键一步：只用一个原胞的原子去分层会丢信息 —— 比如 bcc Nb 的原胞只有 2 个原子，
+    其中一个的分数坐标可能是 (1,0,1)，投影到 (110) 法向时与 (0,0,0) 只差一个面间距，
+    两个原子就被并成同一层，相邻层之间的错位也就丢了（切出来层与层垂直堆叠、最近邻变成 d）。
+    """
+    carts, els = [], []
+    for i in range(reps):
+        for j in range(reps):
+            for k in range(reps):
+                shift = i * cell[0] + j * cell[1] + k * cell[2]
+                for p, el in zip(cart, per_atom):
+                    carts.append(p + shift)
+                    els.append(el)
+    return np.array(carts, dtype=float), els
+
+
+def _build_geometry(cell, cart, per_atom, hkl):
+    """算切面相关量：法向、面内矢量、每层的面内原子排布、堆垛周期。"""
     n_hat, d0, hkl_red = plane_normal(cell, hkl)
     a_vec, b_vec = in_plane_vectors(cell, hkl_red, n_hat)
     G = np.array([[float(a_vec @ a_vec), float(a_vec @ b_vec)],
                   [float(a_vec @ b_vec), float(b_vec @ b_vec)]])
-    rhs = np.stack([cart @ a_vec, cart @ b_vec], axis=1)
+
+    # 扩 3x3x3：只扩 2x 时层数太少，周期识别会误判（bcc(110) 会算成 3 层周期）
+    big, big_el = _expand_cart(cell, cart, per_atom, 3)
+    rhs = np.stack([big @ a_vec, big @ b_vec], axis=1)
     uv = np.linalg.solve(G, rhs.T).T
-    w = cart @ n_hat
-    layers = group_layers(w)
-    if not layers:
+    w = big @ n_hat
+
+    raw = group_layers(w)
+    if not raw:
         return None
-    sigs = [layer_signature(idx, uv) for _z, idx in layers]
+
+    # 每层：面内分数坐标取 mod 1 去重 -> 单胞内这一层有哪些原子、在什么位置
+    layers = []
+    for z0, idx in raw:
+        seen = {}
+        for i in idx:
+            key = (round(float(uv[i][0]) % 1.0, 3) % 1.0,
+                   round(float(uv[i][1]) % 1.0, 3) % 1.0)
+            seen.setdefault(key, big_el[i])
+        layers.append({"z": float(z0),
+                       "atoms": [(k[0], k[1], el) for k, el in sorted(seen.items())]})
+
+    sigs = [tuple(sorted(L["atoms"])) for L in layers]
     P = max(1, min(stacking_period(sigs), len(layers)))
+
     if len(layers) >= 2:
-        gap = float(np.mean([layers[k + 1][0] - layers[k][0]
+        gap = float(np.mean([layers[k + 1]["z"] - layers[k]["z"]
                              for k in range(len(layers) - 1)]))
     else:
         gap = float(d0)
+
     la, lb = float(np.linalg.norm(a_vec)), float(np.linalg.norm(b_vec))
     cosab = max(-1.0, min(1.0, float(a_vec @ b_vec) / (la * lb)))
     e1 = a_vec / la
     e2 = np.cross(n_hat, e1)
     return {
         "n_hat": n_hat, "d0": d0, "hkl": hkl_red, "a_vec": a_vec, "b_vec": b_vec,
-        "uv": uv, "layers": layers, "P": P, "gap": gap,
+        "layers": layers, "P": P, "gap": gap,
         "la": la, "lb": lb, "angle": math.degrees(math.acos(cosab)),
         "a2d": np.array([float(a_vec @ e1), float(a_vec @ e2)]),
         "b2d": np.array([float(b_vec @ e1), float(b_vec @ e2)]),
     }
 
 
-def _print_period(geo, per_atom):
+def _print_period(geo):
     P, gap = geo["P"], geo["gap"]
     hkl = geo["hkl"]
     print(f"[*] ({hkl[0]}{hkl[1]}{hkl[2]}) 面：倒空间面间距 d = {geo['d0']:.4f} Å，"
           f"实测层间距 {gap:.4f} Å")
     print(f"    面内晶格 |a'|={geo['la']:.3f}  |b'|={geo['lb']:.3f} Å，"
           f"夹角 {geo['angle']:.1f}°")
-    print(f"    沿法向共 {len(geo['layers'])} 层，堆垛周期 P = {P} 层 "
-          f"（1 个周期厚 {gap * P:.4f} Å）")
+    print(f"    堆垛周期 P = {P} 层（1 个周期厚 {gap * P:.4f} Å）")
     print(f"\n[+] 一个周期（{P} 层）内的原子层，从下往上：")
     for i in range(P):
-        z0, idx = geo["layers"][i]
-        rel = z0 - geo["layers"][0][0]
+        L = geo["layers"][i]
+        rel = L["z"] - geo["layers"][0]["z"]
+        comp = composition_str([a[2] for a in L["atoms"]])
         print(f"      第 {i + 1} 层  相对高度 {rel:6.3f} Å ({rel / max(gap, 1e-9):4.2f} d)   "
-              f"原子 {len(idx):>2d} 个   {composition_str([per_atom[j] for j in idx])}")
+              f"原子 {len(L['atoms']):>2d} 个   {comp}")
 
 
-def _print_report(state, geo, per_atom, slab_thick, n_layers_total, total_c, vacuum,
-                  n_atom, comp):
+def _print_report(state, geo, slab_thick, n_layers_total, total_c, vacuum, n_atom, comp):
     hkl, P, gap = geo["hkl"], geo["P"], geo["gap"]
     term = min(max(1, state["term"] or P), P)
-    top_comp = composition_str([per_atom[j] for j in geo["layers"][term - 1][1]])
+    top_comp = composition_str([a[2] for a in geo["layers"][term - 1]["atoms"]])
     na, nb = state["na"], state["nb"]
     print("\n" + "=" * 92)
     print(" 📋 模型参数汇总（总厚度 c 由切面厚度 + 真空层厚度得到）")
@@ -376,7 +411,7 @@ def run_model_surf_workflow(args=None):
     while True:                       # 汇总表里选 q 时，只回到最后一步（shift）再走一遍
         while i < len(steps):
             step = steps[i]
-            geo = _build_geometry(cell, cart, state["hkl"])
+            geo = _build_geometry(cell, cart, per_atom, state["hkl"])
             if geo is None:
                 print("[-] 分不出原子层，换个切面试试")
                 return 1
@@ -390,9 +425,9 @@ def run_model_surf_workflow(args=None):
                     continue
                 state["hkl"] = val
                 state["term"] = None
-                geo = _build_geometry(cell, cart, state["hkl"])
+                geo = _build_geometry(cell, cart, per_atom, state["hkl"])
                 print()
-                _print_period(geo, per_atom)
+                _print_period(geo)
 
             elif step == "periods":
                 val = ask_step("切面厚度（单位：周期，可给 1.5 / 1.2）",
@@ -430,9 +465,9 @@ def run_model_surf_workflow(args=None):
                     i = max(0, i - 1)
                     continue
                 state["term"] = val
-                idx = geo["layers"][val - 1][1]
+                atoms = geo["layers"][val - 1]["atoms"]
                 print(f"      -> 暴露面 = 第 {val} 层"
-                      f"（{composition_str([per_atom[j] for j in idx])}）")
+                      f"（{composition_str([a[2] for a in atoms])}）")
 
             elif step == "vacuum":
                 nl = max(1, int(round(geo["P"] * state["periods"])))
@@ -469,7 +504,7 @@ def run_model_surf_workflow(args=None):
         ext, k = [], 0
         while len(ext) < need + P * 2:
             for li in range(P - 1, -1, -1):
-                ext.append((block[li][0] - k * (gap * P), li, k))
+                ext.append((block[li]["z"] - k * (gap * P), li, k))
             k += 1
         top_pos = next((n for n, (_z, li, kk) in enumerate(ext)
                         if li == term - 1 and kk == 0), None)
@@ -479,14 +514,13 @@ def run_model_surf_workflow(args=None):
         window = ext[top_pos: top_pos + need]
         z_bot = window[-1][0]
 
-        uv = geo["uv"]
         xs, ys, zs, atom_el = [], [], [], []
         for z0, li, _kk in window:
-            for j in block[li][1]:
-                xs.append(float(uv[j][0]))
-                ys.append(float(uv[j][1]))
+            for (uu, vv, el) in block[li]["atoms"]:
+                xs.append(float(uu))
+                ys.append(float(vv))
                 zs.append(float(z0 - z_bot))
-                atom_el.append(per_atom[j])
+                atom_el.append(el)
 
         span = max(zs) - min(zs)
         if span + 0.5 * gap > slab_thick:
@@ -542,7 +576,7 @@ def run_model_surf_workflow(args=None):
         frac = np.array(rows, dtype=float)
         comp = composition_str(row_el)
 
-        _print_report(state, geo, per_atom, slab_thick, n_layers_total,
+        _print_report(state, geo, slab_thick, n_layers_total,
                       total_c, vacuum, len(row_el), comp)
 
         ans = input("\n  [?] 回车生成 / q 返回上一步修改: ").strip().lower()
@@ -588,7 +622,7 @@ def run_model_surf_workflow(args=None):
         f"thickness    = {state['periods']:g} period = {n_layers_total} layers = {slab_thick:.4f} A",
         f"supercell    = {na}x{nb}",
         f"termination  = layer {term}/{P}  "
-        f"({composition_str([per_atom[j] for j in geo['layers'][term - 1][1]])})",
+        f"({composition_str([a[2] for a in geo['layers'][term - 1]['atoms']])})",
         f"vacuum       = {vacuum:.4f} A",
         f"c_total      = {total_c:.4f} A",
         f"z_shift      = {shift:+.4f} A",
