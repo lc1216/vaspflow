@@ -233,9 +233,9 @@ def build_one(calc_dir: Path, submit=True, task=TASK_SURFACE, dopants=None,
 
     src_contcar = calc_dir / "CONTCAR"
     if not src_contcar.exists() or src_contcar.stat().st_size == 0:
-        log(f"  [-] {calc_dir.name}: 没有 CONTCAR")
+        log(f"  [-] {calc_dir.name}: 没有 CONTCAR（结构一律取自 CONTCAR，缺了就先算完弛豫）")
         return None
-    got = _read_poscar_full(calc_dir / ("CONTCAR" if src_contcar.exists() else "POSCAR"))
+    got = _read_poscar_full(src_contcar)
     if got is None:
         log(f"  [-] {calc_dir.name}: 结构解析失败")
         return None
