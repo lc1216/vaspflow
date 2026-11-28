@@ -515,7 +515,16 @@ def run_model_surf_workflow(args=None):
             print("[-] 新晶胞退化（面内矢量共线），放弃")
             return 1
 
-        cart_new = np.array([xs, ys, zs], dtype=float).T
+        # xs/ys 是面内**分数**坐标（相对扩胞后的面内晶格），必须先换成笛卡尔再求分数
+        Ax = geo["a2d"][0] * na
+        Ay = geo["a2d"][1] * na
+        Bx = geo["b2d"][0] * nb
+        By = geo["b2d"][1] * nb
+        xs_a = np.array(xs, dtype=float)
+        ys_a = np.array(ys, dtype=float)
+        cart_new = np.column_stack([xs_a * Ax + ys_a * Bx,
+                                    xs_a * Ay + ys_a * By,
+                                    np.array(zs, dtype=float)])
         frac = np.linalg.solve(new_cell.T, cart_new.T).T
 
         order, cnts = [], {}
