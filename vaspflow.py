@@ -157,11 +157,14 @@ def main():
         esc.run_cdd3_workflow(args)
 
     elif cmd == 'cdd':
-        # cdd batch ... -> 三分量差分批处理；否则保持原来的单目录 cdd
-        if args and args[0] in ('batch', 'all'):
+        # 默认走三分量差分（会先问任务类型：表面模型 / 掺杂模型）。
+        # cdd total / cdd legacy 保留原来的"只建静态计算环境"的单目录行为。
+        if args and args[0] in ('opt', 'total', 'legacy', 'env'):
+            esc.run_cdd_workflow(args[1:])
+        elif args and args[0] in ('batch', 'all'):
             esc.run_cdd3_workflow(args[1:])
         else:
-            esc.run_cdd_workflow(args)
+            esc.run_cdd3_workflow(args)
 
     elif cmd == 'elf':
         esc.run_post_workflow(cmd, args)

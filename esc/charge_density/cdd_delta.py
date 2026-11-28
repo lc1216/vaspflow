@@ -431,14 +431,16 @@ def diff_one(calc_dir: Path, out_name="CHGCAR", log=print):
 
 
 def scan_levels(root: Path, name="CONTCAR", max_depth=6):
+    """扫出所有含 CONTCAR 的层级。depth 0 = 根目录自身（单目录模式）。"""
     levels = {}
+    root = Path(root).resolve()
     base = len(root.parts)
     for pth in root.rglob(name):
         if not pth.is_file():
             continue
-        d = pth.parent
+        d = pth.parent.resolve()
         depth = len(d.parts) - base
-        if depth > max_depth or depth == 0:
+        if depth > max_depth or depth < 0:
             continue
         levels.setdefault(depth, set()).add(d)
     return [(k, sorted(v)) for k, v in sorted(levels.items())]
@@ -492,8 +494,10 @@ def run_cdd3_workflow(args=None):
         elif not a.startswith("-"):
             root = Path(a)
 
+    root = Path(root).resolve()
+
     print("\n" + "=" * 92)
-    print(f" 🧬 VASPFLOW CDD: 三分量电荷密度差分  ➡️  {root.resolve()}")
+    print(f" 🧬 VASPFLOW CDD: 三分量电荷密度差分  ➡️  {root}")
     print("=" * 92)
 
     levels = scan_levels(root, "CONTCAR")
@@ -502,7 +506,8 @@ def run_cdd3_workflow(args=None):
         return 1
     print(f"[*] 发现 {len(levels)} 个含 CONTCAR 的层级：")
     for depth, ds in levels:
-        sample = ", ".join(str(x.relative_to(root)) for x in ds[:2])
+        sample = ", ".join(
+            ("(当前目录)" if x == root else str(x.relative_to(root))) for x in ds[:2])
         if len(ds) > 2:
             sample += f", … 共 {len(ds)} 个"
         print(f"      depth {depth:<2d}  {len(ds):>3d} 个目录   {sample}")
@@ -519,7 +524,10 @@ def run_cdd3_workflow(args=None):
         print(f"[-] depth {depth_sel} 不存在。可选的: {[l[0] for l in levels]}")
         return 1
     dirs = chosen[1]
-    print(f"[*] 使用 depth {depth_sel}：{len(dirs)} 个目录")
+    if depth_sel == 0:
+        print(f"[*] 单目录模式：{root}（它自己就是要处理的计算目录）")
+    else:
+        print(f"[*] 使用 depth {depth_sel}：{len(dirs)} 个目录")
 
     # ---------- 阶段二：差分 ----------
     if do_diff:

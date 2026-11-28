@@ -650,6 +650,16 @@ python vaspflow.py wf report                 # 生成 wf_report.csv / .md
 1. `cdd batch` → 建目录、写 `POSCAR`/`INCAR`/`KPOINTS`/`POTCAR`/`vasp_slurm.sh`，**批量提交**两个单点（`NSW=0 IBRION=-1 LCHARG=.TRUE. ISTART=0 ICHARG=2`，去掉 ISIF/EDIFFG/LDIPOL）。层级自动取**最浅层**（就是 `d**` 那层），不再提问；提交完会询问是否**后台监视**——选 y 就在后台跑 `cdd batch --diff --wait`，每个结构的两张 CHGCAR 一凑齐就自动做差分，日志写 `cdd_watch.log`。
 2. 也可手动 `cdd batch --diff [--wait]` → 逐点相减写成 `cdd/CHGCAR`（可直接拖进 VESTA），并打印**积分自检**（应 ≈ 0）和最大 |Δρ|
 
+#### 三种调用方式
+
+```bash
+python vaspflow.py cdd                     # 当前目录：单目录模式（depth 0），先选任务类型
+python vaspflow.py cdd batch [容器]         # 容器目录：自动取最浅层，逐个建 cdd/
+python vaspflow.py cdd total [目录名]       # 旧的「只建静态计算环境」（复制 CHGCAR/INCAR 后提交一个作业）
+```
+
+`cdd` 不带参数时，如果当前目录就有 `CONTCAR`，会识别为**单目录模式**（depth 0），直接在该目录建 `cdd/`；否则扫描其下子目录让你选层级。
+
 #### 任务类型（表面模型 / 掺杂模型）
 
 `cdd batch` 建目录前先问一句：
