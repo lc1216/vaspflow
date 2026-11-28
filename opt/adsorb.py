@@ -102,62 +102,73 @@ def atom_labels(elements, counts, mask=None):
     return labels
 
 
+def periodic_prefix(counts, max_period=6, tol_frac=0.2):
+    """从底部起找最长的"周期层数"前缀。
+
+    基底沿 z 是周期排列的，所以各层原子数会重复，例如
+        8, 8, 8, 8, 8            -> 周期 1，重复 5 层
+        6, 4, 6, 4, 6, 4         -> 周期 2，重复 6 层
+    吸附物只会出现在顶部一两层，破坏这个重复。返回 (周期 p, 前缀层数 m)。
+    要求至少重复两个完整周期；允许 ±20%（至少 ±1 个原子）的松弛偏差。
+    """
+    n = len(counts)
+    best_p, best_m = 1, 0
+    for p in range(1, max_period + 1):
+        if n < 2 * p:
+            continue
+        m = 0
+        for i in range(n):
+            ref = counts[i % p]
+            tol = max(1, int(round(tol_frac * max(ref, 1))))
+            if abs(counts[i] - ref) > tol:
+                break
+            m = i + 1
+        if m >= 2 * p and (m > best_m or (m == best_m and p < best_p)):
+            best_p, best_m = p, m
+    return best_p, best_m
+
+
 def classify_slab_and_molecule(cart, elements, counts, axis_idx=2, layer_tol=0.5):
     """把原子分成基底与分子。
 
-    判据（不依赖固定的层间距，bcc/台阶面的大层间距也能正确处理）：
+    判据 —— 基底沿真空轴是**周期排列**的：
 
-    1. 沿真空轴分层；
-    2. **体相元素** = 层覆盖数 >= max(2, ceil(一半层数)) 的元素 ——
-       基底的每个元素都会反复出现在很多层里，而吸附物只出现在顶部一两层。
-       这样 H2O/TiO2 里的 H、V(110)+H2O 里的 O/H 都不会被当成基底元素。
-    3. **基底顶层** = 最高的那一层，它同时满足
-         * 层内原子数 >= max(2, 5% 总原子数)（单原子/双原子薄层不算晶面）
-         * 层内"体相元素"占比 >= 60%
-       于是吸附物自己形成的小层（如水 O 那层只有 1 个原子）不会被误当成基底顶层。
-    4. 基底原子 = 元素属于体相元素 **且** z 不高于"基底顶层 + layer_tol"。
+    1. 沿真空轴分层，得到每层原子数，例如 8,8,8,8,8,1,2；
+    2. 从底部起找最长的周期前缀（周期 1/2/3…，至少重复两个完整周期），
+       这一段就是基底 —— 8,8,8,8,8 是周期 1、重复 5 层；
+       6,4,6,4 这种交替层也能识别为周期 2；
+    3. 前缀之后再往上的原子全部是分子（吸附物破坏了周期性）。
 
+    这样不依赖层间距（bcc(110) 的 2.1 Å、台阶面都没问题），也不依赖元素
+    （H2O/TiO2 共用的 O 也能正确归到分子）。
     返回 dict(slab_mask, mol_mask, slab_elements, mol_atoms, z_surface, layers)。
     """
     cart = np.asarray(cart, dtype=float)
     per_atom = expand_elements(elements, counts)
     z = cart[:, axis_idx]
     groups = detect_layer_groups(z, tol=layer_tol)
-    n_layers = max(1, len(groups))
     n_atom = len(per_atom)
+    layer_counts = [len(g[2]) for g in groups]
 
-    # 每个元素出现在多少个层里
-    coverage = {}
-    for _lo, _hi, idxs in groups:
-        for el in {per_atom[i] for i in idxs}:
-            coverage[el] = coverage.get(el, 0) + 1
-
-    need = max(2, int(np.ceil(0.5 * n_layers)))
-    bulk_elements = sorted(el for el, c in coverage.items() if c >= need)
-    if not bulk_elements:
-        # 层数很少（比如只有 1-2 层）时退化回"最底层元素"
-        n_base = min(3, n_layers)
-        bulk_elements = sorted({per_atom[i] for gi in range(n_base) for i in groups[gi][2]})
-
-    # 基底顶层
-    min_layer_atoms = max(2, int(0.05 * n_atom))
-    z_surface = None
-    for _lo, _hi, idxs in groups:
-        if len(idxs) < min_layer_atoms:
-            continue
-        bulk_frac = sum(1 for i in idxs if per_atom[i] in bulk_elements) / float(len(idxs))
-        if bulk_frac >= 0.6:
-            z_surface = float(np.mean([z[i] for i in idxs if per_atom[i] in bulk_elements]))
-    if z_surface is None:
-        # 没有任何一层够"体相"标准：退化用体相元素的最高 z
-        zs = [z[i] for i, el in enumerate(per_atom) if el in bulk_elements]
-        z_surface = float(max(zs)) if zs else float(np.max(z))
+    p, m = periodic_prefix(layer_counts)
+    if m < 1:
+        # 退化（层数太少或完全不周期）：整块都当基底，不做分子识别
+        m = len(groups)
+        p = 1
 
     slab_mask = np.zeros(n_atom, dtype=bool)
-    for i, el in enumerate(per_atom):
-        if el in bulk_elements and z[i] <= z_surface + layer_tol:
+    for _lo, _hi, idxs in groups[:m]:
+        for i in idxs:
             slab_mask[i] = True
     mol_mask = ~slab_mask
+
+    if m > 0:
+        top_idxs = groups[m - 1][2]
+        z_surface = float(np.mean(z[top_idxs])) if top_idxs else float(np.max(z))
+    else:
+        z_surface = float(np.max(z))
+
+    slab_elements = sorted({per_atom[i] for i in range(n_atom) if slab_mask[i]})
 
     # 基底与分子各自独立编号，互不混用：
     #   基底 -> Ti1..Ti16, O1..O32
@@ -168,14 +179,16 @@ def classify_slab_and_molecule(cart, elements, counts, axis_idx=2, layer_tol=0.5
     return {
         "slab_mask": slab_mask,
         "mol_mask": mol_mask,
-        "slab_elements": bulk_elements,
+        "slab_elements": slab_elements,
         "slab_labels": slab_labels,
         "mol_labels": mol_labels,
         "mol_atoms": mol_atoms,
         "z_surface": z_surface,
         "layers": groups,
         "per_atom": per_atom,
-        "coverage": coverage,
+        "period": p,
+        "n_slab_layers": m,
+        "layer_counts": layer_counts,
     }
 
 
@@ -401,6 +414,11 @@ def run_adsorb_workflow(args=None):
 
     print(f"\n[+] 组成识别：")
     print(f"    • 基底元素   : {' '.join(info['slab_elements'])}")
+    _lc = info.get("layer_counts", [])
+    if _lc:
+        _head = ",".join(str(x) for x in _lc[:info.get("n_slab_layers", 0)])
+        print(f"    • 层原子数   : {','.join(str(x) for x in _lc)}"
+              f"   （基底 {info.get('n_slab_layers', 0)} 层：{_head}，周期 {info.get('period', 1)}）")
     print(f"    • 基底原子数 : {int(slab_mask.sum())}")
     print(f"    • 分子原子   : {len(mol_atoms)} 个", end="")
     if mol_atoms:
