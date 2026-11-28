@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
-"""模型构建模块 —— 目前只有表面吸附模型。"""
+"""模型构建模块 —— 表面吸附模型 + 切表面模型。"""
+from .surface_build import run_model_surf_workflow
 from .surface_adsorption import (
     run_model_workflow,
     read_mol2,
@@ -10,6 +11,7 @@ from .surface_adsorption import (
 )
 
 __all__ = [
+    "run_model_surf_workflow",
     "run_model_workflow",
     "read_mol2",
     "orient_molecule",

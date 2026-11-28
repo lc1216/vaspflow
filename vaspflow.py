@@ -194,7 +194,10 @@ def main():
         esc.run_rsh_workflow(args)
 
     elif cmd in ['model', 'mk']:
-        model.run_model_workflow(args)
+        if args and args[0] in ('surf', 'surface', 'slab'):
+            model.run_model_surf_workflow(args[1:])
+        else:
+            model.run_model_workflow(args)
 
     elif cmd in ['wf', 'workfunction']:
         if args and args[0] == 'batch':
