@@ -15,7 +15,7 @@
 ---
 ## 🖥️ SCRIPT 模块
 * `cpu` / `sol` / `vtst` / `w90` : 母版目录（有 `INCAR` + `POSCAR`）原地执行；产出 `vasp_slurm.sh`
-* `gpu`                 : 同上，交互配置卡数与 OpenMP
+* `gpu`                 : 同上，交互配置 GPU 卡数、每卡 OpenMP 线程与 `--mem`（按探测到的节点内存给默认值）
 * `script <类型>`       : `python vaspflow.py script cpu|sol|gpu|vtst|w90`
 ---
 ## ⚙️ OPT 模块

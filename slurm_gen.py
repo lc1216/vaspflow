@@ -258,6 +258,41 @@ def _slurm_safe_mem_gb(real_mem_mb):
     return max(1, int(real_mem_mb * 0.95) // 1024)
 
 
+def _ask_mem_request(sel_info):
+    """把探测到的节点内存摆出来，让用户决定 --mem 申请多少。
+
+    返回 "NG" 或 None（None = 不设限制，交 Slurm 分配整节点内存）。
+    上限取节点 Slurm RealMemory 的 95%（和自动推荐一致，避免申请不到）。
+    """
+    cap_str = sel_info.get('mem_request') or ''
+    cap = 0
+    if cap_str.endswith('G') and cap_str[:-1].isdigit():
+        cap = int(cap_str[:-1])
+    node_mem = sel_info.get('mem', 'N/A')
+    print(f"\n3. 内存配置（节点内存 {node_mem}"
+          + (f"，Slurm 可申请上限约 {cap}G" if cap else "，未探测到上限") + "）")
+    if cap:
+        print(f"   直接回车 = {cap}G（推荐，留 5% 给系统）；输入 0 = 不设限制")
+        raw = input(f"   -> 申请内存 --mem (GB) [回车默认 {cap}]: ").strip()
+        if raw == '0':
+            print("   [√] 不设 --mem 限制（整节点内存）")
+            return None
+        if not raw:
+            print(f"   [√] --mem={cap}G")
+            return f"{cap}G"
+        if raw.isdigit() and 1 <= int(raw) <= cap:
+            print(f"   [√] --mem={int(raw)}G")
+            return f"{int(raw)}G"
+        print(f"   [!] 超出可申请范围，改用 {cap}G")
+        return f"{cap}G"
+    raw = input("   -> 申请内存 --mem (GB，回车不设限制): ").strip()
+    if raw.isdigit() and int(raw) > 0:
+        print(f"   [√] --mem={int(raw)}G")
+        return f"{int(raw)}G"
+    print("   [√] 不设 --mem 限制")
+    return None
+
+
 def _sbatch_mem_line(mem):
     """生成 ``#SBATCH --mem`` 那一行；``mem`` 为空时**不设内存限制**。
 
@@ -265,8 +300,8 @@ def _sbatch_mem_line(mem):
     也不要写死一个（如 350G）可能超过节点的数——那正是提交被拒的另一个来源。
     """
     if not mem:
-        return "#SBATCH --mem 未设置：未探测到节点 RealMemory，交由 Slurm 分配整节点内存"
-    return f"#SBATCH --mem={mem}              # 内存限制（节点 RealMemory 的 95% 向下取整）"
+        return "#SBATCH --mem 未设置：交由 Slurm 分配整节点内存"
+    return f"#SBATCH --mem={mem}              # 内存限制（默认取节点 RealMemory 的 95%，可交互调整）"
 
 
 def _parse_scontrol_node(node_name):
@@ -898,7 +933,9 @@ def generate_slurm_script(script_type="cpu"):
         def_cpus_per_gpu = max(1, phy_cores // req_gpus)
         cpu_in = input(f"   -> 每张 GPU 配备的 CPU OpenMP 线程数 [回车推荐物理核均分: {def_cpus_per_gpu}]: ").strip() or str(def_cpus_per_gpu)
         req_cpus_per_gpu = int(cpu_in) if cpu_in.isdigit() else def_cpus_per_gpu
-        
+
+        sel_info['mem_request'] = _ask_mem_request(sel_info)
+
         content = _render_gpu_template(
             partition=sel_info['partition'],
             account=selected_node,
@@ -914,6 +951,8 @@ def generate_slurm_script(script_type="cpu"):
         print(f"   💡 [超线程最佳实践推荐]: 调用物理核心数 【{phy_cores}】 核以彻底避免多进程抢占与缓存颠簸。")
         cpu_in = input(f"   请输入并行核数 ntasks-per-node [回车默认物理核数: {phy_cores}]: ").strip() or str(phy_cores)
         req_cpus = int(cpu_in) if cpu_in.isdigit() else phy_cores
+
+        sel_info['mem_request'] = _ask_mem_request(sel_info)
 
         if script_type.lower() == 'sol':
             content = _render_sol_template(

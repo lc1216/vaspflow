@@ -196,6 +196,23 @@ python vaspflow.py model surf
 
 **注意**：如果切出来只有 1–2 层，脚本会提示"通常太薄"，用 `2.0` / `3.0` 个周期即可。
 
+### `gpu` / `cpu` / `sol` / `vtst` / `w90` —— SLURM 作业脚本生成
+
+在母版目录执行，通过 `scontrol` / `lscpu` / `nvidia-smi` 探测节点硬件与负载，交互选定资源后生成 `vasp_slurm.sh`。
+
+**内存也会问**（`gpu` 与 `cpu` 系都问了）：探测到节点的 Slurm `RealMemory` 后，默认给它的 95%（保证申请得到），可以直接改：
+
+```
+3. 内存配置（节点内存 1007G，Slurm 可申请上限约 956G）
+   直接回车 = 956G（推荐，留 5% 给系统）；输入 0 = 不设限制
+   -> 申请内存 --mem (GB) [回车默认 956]: 300
+   [√] --mem=300G
+```
+
+- 回车 → `#SBATCH --mem=956G`
+- 输入数字 → `#SBATCH --mem=<数字>G`（超过上限会被回落到上限）
+- 输入 `0` → 不写 `--mem`，交 Slurm 分配整节点内存
+
 ### `script <类型>`
 **执行**：`python vaspflow.py script cpu|sol|gpu|vtst|w90`。
 **作用**：上面五个指令的显式写法，`<类型>` 即 `cpu` / `sol` / `gpu` / `vtst` / `w90`。
