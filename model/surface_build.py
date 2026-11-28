@@ -198,13 +198,134 @@ def ask_hkl(prompt, default=(1, 0, 0)):
     return default
 
 
-# ---------------------------------------------------------------- 主流程
-def run_model_surf_workflow(args=None):
-    """model surf —— 切表面模型。
+BACK = object()
 
-    产物写进按「切面 + 层数（+ 扩胞）」命名的子目录（如 110_6L / 111_4L_2x2），
-    当前目录只新增这一个文件夹，不覆盖已有 POSCAR/INCAR 等文件。
-    --out=名字 可以自定义目录名。
+
+def ask_step(prompt, default, kind="int", lo=None, hi=None):
+    """一步一问。返回解析后的值，或 BACK（用户输入 q 返回上一步）。"""
+    if kind == "float":
+        show = f"{default:g}"
+    else:
+        show = str(default)
+    raw = input(f"  [?] {prompt} (回车默认 {show}，q 返回上一步): ").strip()
+    if raw.lower() in ("q", "back"):
+        return BACK
+    if not raw:
+        return default
+    try:
+        val = int(raw) if kind == "int" else (float(raw) if kind == "float" else raw)
+    except ValueError:
+        print(f"  [!] 无法解析 {raw}，用默认 {show}")
+        return default
+    if lo is not None and val < lo:
+        print(f"  [!] 不能小于 {lo:g}，用默认 {show}")
+        return default
+    if hi is not None and val > hi:
+        print(f"  [!] 不能大于 {hi:g}，用默认 {show}")
+        return default
+    return val
+
+
+def ask_hkl_step(prompt, default=(1, 0, 0)):
+    show = "".join(str(x) for x in default)
+    raw = input(f"  [?] {prompt} (如 100 / 110 / 111，回车默认 {show}，q 返回上一步): ").strip()
+    if raw.lower() in ("q", "back"):
+        return BACK
+    if not raw:
+        return default
+    parts = raw.replace(",", " ").split()
+    if len(parts) == 3:
+        try:
+            return tuple(int(p) for p in parts)
+        except ValueError:
+            pass
+    digits = "".join(ch for ch in raw if ch.isdigit() or ch == "-")
+    if len(digits) == 3:
+        return (int(digits[0]), int(digits[1]), int(digits[2]))
+    print(f"  [!] 无法解析 {raw}，用默认 {show}")
+    return default
+
+
+def _build_geometry(cell, cart, hkl):
+    """算切面相关量：法向、面内矢量、层、堆垛周期。"""
+    n_hat, d0, hkl_red = plane_normal(cell, hkl)
+    a_vec, b_vec = in_plane_vectors(cell, hkl_red, n_hat)
+    G = np.array([[float(a_vec @ a_vec), float(a_vec @ b_vec)],
+                  [float(a_vec @ b_vec), float(b_vec @ b_vec)]])
+    rhs = np.stack([cart @ a_vec, cart @ b_vec], axis=1)
+    uv = np.linalg.solve(G, rhs.T).T
+    w = cart @ n_hat
+    layers = group_layers(w)
+    if not layers:
+        return None
+    sigs = [layer_signature(idx, uv) for _z, idx in layers]
+    P = max(1, min(stacking_period(sigs), len(layers)))
+    if len(layers) >= 2:
+        gap = float(np.mean([layers[k + 1][0] - layers[k][0]
+                             for k in range(len(layers) - 1)]))
+    else:
+        gap = float(d0)
+    la, lb = float(np.linalg.norm(a_vec)), float(np.linalg.norm(b_vec))
+    cosab = max(-1.0, min(1.0, float(a_vec @ b_vec) / (la * lb)))
+    e1 = a_vec / la
+    e2 = np.cross(n_hat, e1)
+    return {
+        "n_hat": n_hat, "d0": d0, "hkl": hkl_red, "a_vec": a_vec, "b_vec": b_vec,
+        "uv": uv, "layers": layers, "P": P, "gap": gap,
+        "la": la, "lb": lb, "angle": math.degrees(math.acos(cosab)),
+        "a2d": np.array([float(a_vec @ e1), float(a_vec @ e2)]),
+        "b2d": np.array([float(b_vec @ e1), float(b_vec @ e2)]),
+    }
+
+
+def _print_period(geo, per_atom):
+    P, gap = geo["P"], geo["gap"]
+    hkl = geo["hkl"]
+    print(f"[*] ({hkl[0]}{hkl[1]}{hkl[2]}) 面：倒空间面间距 d = {geo['d0']:.4f} Å，"
+          f"实测层间距 {gap:.4f} Å")
+    print(f"    面内晶格 |a'|={geo['la']:.3f}  |b'|={geo['lb']:.3f} Å，"
+          f"夹角 {geo['angle']:.1f}°")
+    print(f"    沿法向共 {len(geo['layers'])} 层，堆垛周期 P = {P} 层 "
+          f"（1 个周期厚 {gap * P:.4f} Å）")
+    print(f"\n[+] 一个周期（{P} 层）内的原子层，从下往上：")
+    for i in range(P):
+        z0, idx = geo["layers"][i]
+        rel = z0 - geo["layers"][0][0]
+        print(f"      第 {i + 1} 层  相对高度 {rel:6.3f} Å ({rel / max(gap, 1e-9):4.2f} d)   "
+              f"原子 {len(idx):>2d} 个   {composition_str([per_atom[j] for j in idx])}")
+
+
+def _print_report(state, geo, per_atom, slab_thick, n_layers_total, total_c, vacuum,
+                  n_atom, comp):
+    hkl, P, gap = geo["hkl"], geo["P"], geo["gap"]
+    term = min(max(1, state["term"] or P), P)
+    top_comp = composition_str([per_atom[j] for j in geo["layers"][term - 1][1]])
+    na, nb = state["na"], state["nb"]
+    print("\n" + "=" * 92)
+    print(" 📋 模型参数汇总（总厚度 c 由切面厚度 + 真空层厚度得到）")
+    print("-" * 92)
+    print(f"  切面 (hkl)      : ({hkl[0]}{hkl[1]}{hkl[2]})")
+    print(f"  面间距/层间距   : {geo['d0']:.4f} Å / {gap:.4f} Å")
+    print(f"  堆垛周期        : {P} 层 = {gap * P:.4f} Å")
+    print(f"  切面厚度        : {state['periods']:g} 个周期 = {n_layers_total} 层 "
+          f"= {slab_thick:.4f} Å")
+    print(f"  暴露面          : 周期内第 {term}/{P} 层（{top_comp}）")
+    print(f"  面内扩胞        : {na}x{nb}   |a'| = {geo['la'] * na:.3f} Å"
+          f"   |b'| = {geo['lb'] * nb:.3f} Å   夹角 {geo['angle']:.1f}°")
+    print(f"  真空层厚度      : {vacuum:.4f} Å")
+    print(f"  ------------------ 总厚度 c = {slab_thick:.4f} + {vacuum:.4f} "
+          f"= {total_c:.4f} Å")
+    print(f"  整体 z 平移     : {state['shift']:+.4f} Å")
+    print(f"  原子数 / 成分   : {n_atom} 个  {comp}")
+    print("=" * 92)
+
+
+def run_model_surf_workflow(args=None):
+    """model surf —— 切表面模型（逐步交互，任何一步输入 q 可回上一步）。
+
+    问的是**真空层厚度**；总厚度 c = 切面厚度 + 真空，在最后的汇总表里给出。
+    产物写进按「切面 + 层数（+ 扩胞）」命名的子目录（如 110_6L / 111_2L_2x2），
+    当前目录只新增这一个文件夹。--out=名字 可自定义。
     """
     out_name = None
     for a in list(args or []):
@@ -231,167 +352,199 @@ def run_model_surf_workflow(args=None):
     print(f"[*] 晶胞: a={np.linalg.norm(cell[0]):.3f}  b={np.linalg.norm(cell[1]):.3f}  "
           f"c={np.linalg.norm(cell[2]):.3f} Å   原子 {len(per_atom)} 个 "
           f"({composition_str(per_atom)})")
+    print("[*] 任何一步输入 q 都可以回到上一步重新调整")
 
-    # 1) 切面
-    hkl = ask_hkl("输入切面 Miller 指数")
+    # 输入必须是体相；如果已经带真空（slab），切面没有意义
     try:
-        n_hat, d0, hkl_red = plane_normal(cell, hkl)
-        a_vec, b_vec = in_plane_vectors(cell, hkl_red, n_hat)
-    except Exception as exc:
-        print(f"[-] {exc}")
-        return 1
+        from esc.work_function.wf import detect_vacuum_axis
+        _axis, _axis_name, _max_gap = detect_vacuum_axis(cell, cart)
+        if _max_gap > 8.0:
+            print(f"[!] 该结构沿 {_axis_name.upper()} 轴已有 {_max_gap:.2f} Å 真空 —— "
+                  f"看起来是 slab，不是体相")
+            _ans = input("  [?] 还是要切面吗？(y/n，回车默认 n): ").strip().lower() or "n"
+            if _ans != "y":
+                print("[-] 已取消。切面请用体相结构（例如 CIF/Nb/CONTCAR）")
+                return 1
+    except Exception:
+        pass
 
-    # 面内两个正交参考方向（用于把面转到 xy 平面）
-    e1 = a_vec / np.linalg.norm(a_vec)
-    e2 = np.cross(n_hat, e1)
-    a2d = np.array([float(a_vec @ e1), float(a_vec @ e2)])
-    b2d = np.array([float(b_vec @ e1), float(b_vec @ e2)])
+    state = {"hkl": (1, 0, 0), "periods": 1.0, "na": 1, "nb": 1,
+             "term": None, "vacuum": 15.0, "shift": 0.0}
+    steps = ["hkl", "periods", "na", "nb", "term", "vacuum", "shift"]
 
-    # 面内分数坐标 (u,v)：用 Gram 矩阵解，a、b 未必正交
-    G = np.array([[float(a_vec @ a_vec), float(a_vec @ b_vec)],
-                  [float(a_vec @ b_vec), float(b_vec @ b_vec)]])
-    rhs = np.stack([cart @ a_vec, cart @ b_vec], axis=1)
-    uv = np.linalg.solve(G, rhs.T).T
-    w = cart @ n_hat
+    i = 0
+    while True:                       # 汇总表里选 q 时，只回到最后一步（shift）再走一遍
+        while i < len(steps):
+            step = steps[i]
+            geo = _build_geometry(cell, cart, state["hkl"])
+            if geo is None:
+                print("[-] 分不出原子层，换个切面试试")
+                return 1
 
-    layers = group_layers(w)
-    if not layers:
-        print("[-] 分不出原子层")
-        return 1
-    sigs = [layer_signature(idx, uv) for _z, idx in layers]
-    P = stacking_period(sigs)
-    P = max(1, min(P, len(layers)))
-    if len(layers) >= 2:
-        layer_gap = float(np.mean([layers[i + 1][0] - layers[i][0]
-                                   for i in range(len(layers) - 1)]))
-    else:
-        layer_gap = float(d0)
-    period_thick = layer_gap * P
+            if step == "hkl":
+                print()
+                val = ask_hkl_step("输入切面 Miller 指数", state["hkl"])
+                if val is BACK:
+                    print("  [i] 已经是第一步")
+                    i = 0
+                    continue
+                state["hkl"] = val
+                state["term"] = None
+                geo = _build_geometry(cell, cart, state["hkl"])
+                print()
+                _print_period(geo, per_atom)
 
-    print(f"[*] ({hkl_red[0]}{hkl_red[1]}{hkl_red[2]}) 面：倒空间面间距 d = {d0:.4f} Å，"
-          f"实测层间距 {layer_gap:.4f} Å")
-    la, lb = float(np.linalg.norm(a_vec)), float(np.linalg.norm(b_vec))
-    cosab = max(-1.0, min(1.0, float(a_vec @ b_vec) / (la * lb)))
-    print(f"    面内晶格 |a'|={la:.3f}  |b'|={lb:.3f} Å，夹角 {math.degrees(math.acos(cosab)):.1f}°")
-    print(f"    沿法向共 {len(layers)} 层，堆垛周期 P = {P} 层 "
-          f"（1 个周期厚 {period_thick:.4f} Å）")
+            elif step == "periods":
+                val = ask_step("切面厚度（单位：周期，可给 1.5 / 1.2）",
+                               state["periods"], "float", lo=0.05)
+                if val is BACK:
+                    i = max(0, i - 1)
+                    continue
+                state["periods"] = val
+                nl = max(1, int(round(geo["P"] * val)))
+                print(f"      -> {nl} 层，厚 {nl * geo['gap']:.4f} Å")
+                if nl < 3:
+                    print(f"  [!] 只有 {nl} 层，通常太薄；可用 2.0 / 3.0 个周期")
 
-    # 2) 一个周期内的各层
-    print(f"\n[+] 一个周期（{P} 层）内的原子层，从下往上：")
-    for i in range(P):
-        z0, idx = layers[i]
-        rel = z0 - layers[0][0]
-        print(f"      第 {i + 1} 层  相对高度 {rel:6.3f} Å ({rel / max(layer_gap, 1e-9):4.2f} d)   "
-              f"原子 {len(idx):>2d} 个   {composition_str([per_atom[j] for j in idx])}")
+            elif step == "na":
+                val = ask_step("面内扩胞 a 方向倍数", state["na"], "int", lo=1, hi=20)
+                if val is BACK:
+                    i = max(0, i - 1)
+                    continue
+                state["na"] = val
 
-    # 3) 厚度（周期数）
-    n_periods = ask_float("切面厚度（单位：周期，可给 1.5 / 1.2 这类小数）", 1.0, lo=0.05)
-    n_layers_total = max(1, int(round(P * n_periods)))
-    slab_thick = n_layers_total * layer_gap
-    print(f"      -> 取 {n_layers_total} 层，厚 {slab_thick:.4f} Å")
-    if n_layers_total < 3:
-        print(f"  [!] 只有 {n_layers_total} 层，通常太薄；可用 2.0 / 3.0 个周期")
+            elif step == "nb":
+                val = ask_step("面内扩胞 b 方向倍数", state["nb"], "int", lo=1, hi=20)
+                if val is BACK:
+                    i = max(0, i - 1)
+                    continue
+                state["nb"] = val
+                print(f"      -> {state['na']}x{state['nb']} 扩胞")
 
-    # 4) 面内扩胞
-    na = max(1, ask_int("面内扩胞 a 方向倍数", 1))
-    nb = max(1, ask_int("面内扩胞 b 方向倍数", 1))
-    print(f"      -> {na}x{nb} 扩胞")
+            elif step == "term":
+                P = geo["P"]
+                cur = min(max(1, state["term"] or P), P)
+                val = ask_step(f"暴露面用周期内第几层当最上层 (1-{P})", cur,
+                               "int", lo=1, hi=P)
+                if val is BACK:
+                    i = max(0, i - 1)
+                    continue
+                state["term"] = val
+                idx = geo["layers"][val - 1][1]
+                print(f"      -> 暴露面 = 第 {val} 层"
+                      f"（{composition_str([per_atom[j] for j in idx])}）")
 
-    # 5) 暴露层
-    term = ask_int(f"暴露面用周期内第几层当最上层 (1-{P}，回车默认 {P})", P)
-    term = min(max(1, term), P)
-    print(f"      -> 暴露面 = 周期内第 {term} 层 "
-          f"（{composition_str([per_atom[j] for j in layers[term - 1][1]])}）")
+            elif step == "vacuum":
+                nl = max(1, int(round(geo["P"] * state["periods"])))
+                thick = nl * geo["gap"]
+                val = ask_step("真空层厚度", state["vacuum"], "float", lo=1.0)
+                if val is BACK:
+                    i = max(0, i - 1)
+                    continue
+                state["vacuum"] = val
+                print(f"      -> 切面 {thick:.4f} Å + 真空 {val:.4f} Å "
+                      f"= 总厚度 c {thick + val:.4f} Å")
 
-    # 6) 总厚度 c
-    default_c = round(slab_thick + 15.0, 2)
-    total_c = ask_float("总厚度 c（= 切面厚度 + 真空，Å）", default_c, lo=slab_thick + 0.5)
-    vacuum = total_c - slab_thick
-    print(f"      -> 真空 {vacuum:.3f} Å")
+            elif step == "shift":
+                val = ask_step("整体原子沿 z 平移量（Å，可为负）", state["shift"], "float")
+                if val is BACK:
+                    i = max(0, i - 1)
+                    continue
+                state["shift"] = val
 
-    # 7) 整体平移
-    shift = ask_float("整体原子沿 z 平移量（Å，可为负，回车 0）", 0.0)
+            i += 1
 
-    # ---- 组装：以周期块为单位向下重复，取以第 term 层为顶的窗口 ----
-    t = term - 1
-    block = layers[:P]
-    need = n_layers_total
-    # 按 z 从高到低展开（暴露层在最前，往下一层层取），块按周期重复
-    ext = []                       # (z, layer_idx_in_block, 块序号)
-    k = 0
-    while len(ext) < need + P * 2:
-        for i in range(P - 1, -1, -1):
-            ext.append((block[i][0] - k * period_thick, i, k))
-        k += 1
-    top_pos = next((n for n, (_z, li, kk) in enumerate(ext) if li == t and kk == 0), None)
-    if top_pos is None:
-        print("[-] 定位暴露层失败")
-        return 1
-    window = ext[top_pos: top_pos + need]
-    if len(window) < need:
-        print("[-] 层数不够，无法构建")
-        return 1
-    z_bot = window[-1][0]
+        # ---------- 汇总计算 ----------
+        hkl = geo["hkl"]
+        P, gap = geo["P"], geo["gap"]
+        n_layers_total = max(1, int(round(P * state["periods"])))
+        slab_thick = n_layers_total * gap
+        vacuum = state["vacuum"]
+        total_c = slab_thick + vacuum
+        term = min(max(1, state["term"] or P), P)
+        na, nb = state["na"], state["nb"]
 
-    xs, ys, zs, atom_el = [], [], [], []
-    for z0, li, _kk in window:
-        for j in block[li][1]:
-            xs.append(float(uv[j][0]))
-            ys.append(float(uv[j][1]))
-            zs.append(float(z0 - z_bot))
-            atom_el.append(per_atom[j])
+        block = geo["layers"][:P]
+        need = n_layers_total
+        ext, k = [], 0
+        while len(ext) < need + P * 2:
+            for li in range(P - 1, -1, -1):
+                ext.append((block[li][0] - k * (gap * P), li, k))
+            k += 1
+        top_pos = next((n for n, (_z, li, kk) in enumerate(ext)
+                        if li == term - 1 and kk == 0), None)
+        if top_pos is None:
+            print("[-] 定位暴露层失败")
+            return 1
+        window = ext[top_pos: top_pos + need]
+        z_bot = window[-1][0]
 
-    # 用实际原子跨度修正切面厚度（顶层还占一个层间距）
-    span = max(zs) - min(zs)
-    if span + 0.5 * layer_gap > slab_thick:
-        slab_thick = span + layer_gap
-        vacuum = total_c - slab_thick
+        uv = geo["uv"]
+        xs, ys, zs, atom_el = [], [], [], []
+        for z0, li, _kk in window:
+            for j in block[li][1]:
+                xs.append(float(uv[j][0]))
+                ys.append(float(uv[j][1]))
+                zs.append(float(z0 - z_bot))
+                atom_el.append(per_atom[j])
 
-    # ---- 扩胞 ----
-    if na > 1 or nb > 1:
-        nx, ny, nz, ne = [], [], [], []
-        for i in range(na):
-            for j in range(nb):
-                for x, y, z, el in zip(xs, ys, zs, atom_el):
-                    nx.append((x + i) / na)
-                    ny.append((y + j) / nb)
-                    nz.append(z)
-                    ne.append(el)
-        xs, ys, zs, atom_el = nx, ny, nz, ne
+        span = max(zs) - min(zs)
+        if span + 0.5 * gap > slab_thick:
+            slab_thick = span + gap
+            total_c = slab_thick + vacuum
 
-    # ---- 平移 ----
-    if abs(shift) > 1e-9:
-        zs = [z + shift for z in zs]
-        print(f"  [√] 整体沿 z 平移 {shift:+.3f} Å")
+        if na > 1 or nb > 1:
+            nx, ny, nz, ne = [], [], [], []
+            for a_i in range(na):
+                for b_j in range(nb):
+                    for x, y, z, el in zip(xs, ys, zs, atom_el):
+                        nx.append((x + a_i) / na)
+                        ny.append((y + b_j) / nb)
+                        nz.append(z)
+                        ne.append(el)
+            xs, ys, zs, atom_el = nx, ny, nz, ne
 
-    # ---- 新晶胞与笛卡尔坐标 ----
-    a_cell = np.array([a2d[0] * na, a2d[1] * na, 0.0])
-    b_cell = np.array([b2d[0] * nb, b2d[1] * nb, 0.0])
-    new_cell = np.array([a_cell, b_cell, [0.0, 0.0, total_c]])
-    if abs(float(np.linalg.det(new_cell))) < 1e-9:
-        print("[-] 新晶胞退化（面内矢量共线），放弃")
-        return 1
+        shift = state["shift"]
+        if abs(shift) > 1e-9:
+            zs = [z + shift for z in zs]
 
-    cart_new = np.array([xs, ys, zs], dtype=float).T
-    frac = np.linalg.solve(new_cell.T, cart_new.T).T
+        a_cell = np.array([geo["a2d"][0] * na, geo["a2d"][1] * na, 0.0])
+        b_cell = np.array([geo["b2d"][0] * nb, geo["b2d"][1] * nb, 0.0])
+        new_cell = np.array([a_cell, b_cell, [0.0, 0.0, total_c]])
+        if abs(float(np.linalg.det(new_cell))) < 1e-9:
+            print("[-] 新晶胞退化（面内矢量共线），放弃")
+            return 1
 
-    # ---- 按元素分组 ----
-    order, cnts = [], {}
-    for el in atom_el:
-        if el not in cnts:
-            order.append(el)
-            cnts[el] = 0
-        cnts[el] += 1
-    rows, row_el = [], []
-    for el in order:
-        for f, e2 in zip(frac, atom_el):
-            if e2 == el:
-                rows.append(f)
-                row_el.append(el)
-    frac = np.array(rows, dtype=float)
+        cart_new = np.array([xs, ys, zs], dtype=float).T
+        frac = np.linalg.solve(new_cell.T, cart_new.T).T
 
-    # ---- 建子目录：<hkl>_<层数>L[_<na>x<nb>]，所有产物都写进去，不动当前目录 ----
-    hkl_str = f"{hkl_red[0]}{hkl_red[1]}{hkl_red[2]}"
+        order, cnts = [], {}
+        for el in atom_el:
+            if el not in cnts:
+                order.append(el)
+                cnts[el] = 0
+            cnts[el] += 1
+        rows, row_el = [], []
+        for el in order:
+            for f, e2 in zip(frac, atom_el):
+                if e2 == el:
+                    rows.append(f)
+                    row_el.append(el)
+        frac = np.array(rows, dtype=float)
+        comp = composition_str(row_el)
+
+        _print_report(state, geo, per_atom, slab_thick, n_layers_total,
+                      total_c, vacuum, len(row_el), comp)
+
+        ans = input("\n  [?] 回车生成 / q 返回上一步修改: ").strip().lower()
+        if ans in ("q", "back"):
+            i = len(steps) - 1        # 只重问最后一步（平移），其余答案保留
+            continue
+
+        break
+
+    # ---------- 写文件 ----------
+    hkl_str = f"{hkl[0]}{hkl[1]}{hkl[2]}"
     dir_name = f"{hkl_str}_{n_layers_total}L"
     if na > 1 or nb > 1:
         dir_name += f"_{na}x{nb}"
@@ -403,7 +556,6 @@ def run_model_surf_workflow(args=None):
         return 1
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    # ---- 写 POSCAR ----
     pos = out_dir / "POSCAR"
     if pos.exists() and pos.stat().st_size > 0:
         (out_dir / "POSCAR.before_model").write_text(
@@ -421,25 +573,23 @@ def run_model_surf_workflow(args=None):
     info = [
         f"source       = {src.resolve()}",
         f"miller       = ({hkl_str})",
-        f"d_reproc     = {d0:.4f} A",
-        f"layer_gap    = {layer_gap:.4f} A",
+        f"d_reproc     = {geo['d0']:.4f} A",
+        f"layer_gap    = {gap:.4f} A",
         f"period_layers= {P}",
-        f"thickness    = {n_periods:g} period = {n_layers_total} layers = {slab_thick:.4f} A",
+        f"thickness    = {state['periods']:g} period = {n_layers_total} layers = {slab_thick:.4f} A",
         f"supercell    = {na}x{nb}",
         f"termination  = layer {term}/{P}  "
-        f"({composition_str([per_atom[j] for j in layers[term - 1][1]])})",
+        f"({composition_str([per_atom[j] for j in geo['layers'][term - 1][1]])})",
         f"vacuum       = {vacuum:.4f} A",
         f"c_total      = {total_c:.4f} A",
         f"z_shift      = {shift:+.4f} A",
         f"n_atoms      = {len(row_el)}",
-        f"composition  = {composition_str(row_el)}",
+        f"composition  = {comp}",
     ]
     (out_dir / "SURF_INFO.txt").write_text("\n".join(info) + "\n", encoding="utf-8")
 
-    print(f"\n[√] 已写出 {out_dir}/POSCAR（{len(row_el)} 个原子，{composition_str(row_el)}）")
+    print(f"\n[√] 已写出 {out_dir}/POSCAR（{len(row_el)} 个原子，{comp}）")
     print(f"    切面 ({hkl_str}) 已转到 xy 面，c 轴沿法向")
-    print(f"    切面厚 {slab_thick:.3f} Å + 真空 {vacuum:.3f} Å = c {total_c:.3f} Å")
-    print(f"    明细: {out_dir}/SURF_INFO.txt")
     print(f"    当前目录未被修改（只新增了 {out_dir}/）")
     print("=" * 92)
     return 0
