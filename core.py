@@ -201,6 +201,32 @@ def expand_magmom(value, nions):
     return ' '.join(vals)
 
 
+LIST_KEYS = {'MAGMOM', 'LDAUL', 'LDAUU', 'LDAUJ', 'LDAUQ'}
+
+
+def magmom_for_incar(value, nions):
+    """MAGMOM 写成紧凑的 N*value 形式；个数不符时展开并提示。
+
+    VASP 解析 MAGMOM 时会把**整行**的 token 都数一遍，所以这一行绝不能带
+    行尾描述（"(Set this parameters manually)" 里的 4 个单词会让它多数 4 个值，
+    报 "You have set 69 value(s) for MAGMOM; however ... NIONS=65"）。
+    """
+    if not isinstance(value, str):
+        return value
+    n = 0
+    for tok in value.replace(',', ' ').split():
+        m = re.fullmatch(r'(\d+)\*([-+]?\d*\.?\d+)', tok)
+        if m:
+            n += int(m.group(1))
+        elif re.fullmatch(r'[-+]?\d*\.?\d+', tok):
+            n += 1
+    nions = int(nions or 0)
+    if nions and n != nions:
+        print(f"  [!] MAGMOM 展开后是 {n} 个值，NIONS = {nions}，已自动对齐（展开成逐个数值）")
+        return expand_magmom(value, nions)
+    return value
+
+
 def _nions_beside(incar_path):
     """读 INCAR 同目录 POSCAR/CONTCAR 的 NIONS；读不到返回 0。"""
     base = Path(incar_path).parent
@@ -264,10 +290,14 @@ def smart_modify_incar(filepath, overrides, to_disable=None):
                     intermediate_lines.append(f"#{key:10} = {val_str:<15} {desc} # Disabled by VASPFLOW\n")
                 elif key in local_overrides:
                     new_val = local_overrides.pop(key)
-                    # MAGMOM 一律展开成显式数值：VASP 对 N*value 缩写会数错个数
                     if key == 'MAGMOM':
-                        new_val = expand_magmom(new_val, _nions_beside(filepath))
-                    intermediate_lines.append(f"{key:10} = {str(new_val):<15} {desc}\n")
+                        new_val = magmom_for_incar(new_val, _nions_beside(filepath))
+                    if key in LIST_KEYS:
+                        # 列表型标签（MAGMOM/LDAU*）行尾**不能带描述** ——
+                        # VASP 会把描述里的单词也当成数值，个数就对不上了
+                        intermediate_lines.append(f"{key:10} = {new_val}\n")
+                    else:
+                        intermediate_lines.append(f"{key:10} = {str(new_val):<15} {desc}\n")
                 else:
                     intermediate_lines.append(line)
             else:
@@ -295,7 +325,8 @@ def smart_modify_incar(filepath, overrides, to_disable=None):
         if key == 'ALGO':
             continue
         if key == 'MAGMOM':
-            val = expand_magmom(val, _nions_beside(filepath))
+            val = magmom_for_incar(val, _nions_beside(filepath))
+        # 列表型标签不写行尾描述（原因同上）
         intermediate_lines.append(f"{key:10} = {val}\n")
         
     # 处理 ALGO 参数继承与覆盖逻辑
