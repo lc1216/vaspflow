@@ -52,7 +52,10 @@ TM_DATA = {
     'Ir': {'mag': 0.0, 'u_default': 0.0, 'u_range': '0.0'},
     'Pt': {'mag': 0.0, 'u_default': 0.0, 'u_range': '0.0'},
     'Au': {'mag': 0.0, 'u_default': 0.0, 'u_range': '0.0'},
-    'Hg': {'mag': 0.0, 'u_default': 0.0, 'u_range': '0.0'}
+    'Hg': {'mag': 0.0, 'u_default': 0.0, 'u_range': '0.0'},
+    # 镧系：4f 电子，LDAUL 必须是 3（d 电子才是 2），否则 U 加到错误的轨道上
+    'La': {'mag': 0.0, 'u_default': 0.0, 'u_range': '0.0', 'l': 3},
+    'Ce': {'mag': 0.0, 'u_default': 4.5, 'u_range': '4.0 - 5.0', 'l': 3},
 }
 TRANSITION_METALS = set(TM_DATA.keys())
 
@@ -143,7 +146,8 @@ def setup_magmom_and_u(elements, counts, has_tm, context_name="体系", u_dict=N
                     u_val = data['u_default']
                 if u_dict is not None:
                     u_dict[el] = u_val
-            ldaul.append("-1" if abs(u_val) < 0.01 else "2")
+            _l = int(data.get('l', 2))      # d 电子填 2，f 电子（镧系/锕系）填 3
+            ldaul.append("-1" if abs(u_val) < 0.01 else str(_l))
             ldauu.append(str(u_val))
             ldauj.append("0")
         else:
