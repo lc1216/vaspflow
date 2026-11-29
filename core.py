@@ -177,6 +177,45 @@ def get_kspacing_from_kpoints(kpoints_path="KPOINTS"):
                 return match.group(1).strip()
     return None
 
+def expand_magmom(value, nions):
+    """把 "18*0 4*3.0" 这类缩写展开成 nions 个显式值。
+
+    起因：VASP 对 MAGMOM 缩写（`N*value`）的解析在不同版本/写法下会数错个数，
+    报 "You have set 69 value(s) for MAGMOM; however ... NIONS=65"。
+    写 INCAR 时直接展开成逐个数值，个数与 POSCAR 的 NIONS 严格对齐就不会再犯。
+    """
+    if not isinstance(value, str) or '*' not in value:
+        return value
+    vals = []
+    for tok in value.replace(',', ' ').split():
+        m = re.fullmatch(r'(\d+)\*([-+]?\d*\.?\d+)', tok)
+        if m:
+            vals.extend([m.group(2)] * int(m.group(1)))
+        elif re.fullmatch(r'[-+]?\d*\.?\d+', tok):
+            vals.append(tok)
+    if not vals:
+        return value
+    nions = int(nions or 0)
+    if nions > 0 and len(vals) != nions:
+        vals = vals[:nions] if len(vals) > nions else vals + ['0'] * (nions - len(vals))
+    return ' '.join(vals)
+
+
+def _nions_beside(incar_path):
+    """读 INCAR 同目录 POSCAR/CONTCAR 的 NIONS；读不到返回 0。"""
+    base = Path(incar_path).parent
+    for name in ('POSCAR', 'CONTCAR'):
+        p = base / name
+        if not p.exists():
+            continue
+        try:
+            lines = p.read_text(encoding='utf-8', errors='ignore').splitlines()
+            return sum(int(x) for x in lines[6].split())
+        except Exception:
+            continue
+    return 0
+
+
 def smart_modify_incar(filepath, overrides, to_disable=None):
     """
     智能重构与覆写 INCAR 参数：
@@ -225,6 +264,9 @@ def smart_modify_incar(filepath, overrides, to_disable=None):
                     intermediate_lines.append(f"#{key:10} = {val_str:<15} {desc} # Disabled by VASPFLOW\n")
                 elif key in local_overrides:
                     new_val = local_overrides.pop(key)
+                    # MAGMOM 一律展开成显式数值：VASP 对 N*value 缩写会数错个数
+                    if key == 'MAGMOM':
+                        new_val = expand_magmom(new_val, _nions_beside(filepath))
                     intermediate_lines.append(f"{key:10} = {str(new_val):<15} {desc}\n")
                 else:
                     intermediate_lines.append(line)
@@ -252,6 +294,8 @@ def smart_modify_incar(filepath, overrides, to_disable=None):
     for key, val in local_overrides.items():
         if key == 'ALGO':
             continue
+        if key == 'MAGMOM':
+            val = expand_magmom(val, _nions_beside(filepath))
         intermediate_lines.append(f"{key:10} = {val}\n")
         
     # 处理 ALGO 参数继承与覆盖逻辑
