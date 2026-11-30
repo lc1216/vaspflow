@@ -168,16 +168,32 @@ def run_wf_report_workflow(args=None):
 
     # 子目录名：wf（PBE）还是 wf_sol（PBEsol）—— 都存在时让用户选
     if dir_name is None:
-        has_wf = any((d / "wf").is_dir() for d in series)
-        has_sol = any((d / "wf_sol").is_dir() for d in series)
-        if has_wf and has_sol:
-            print("\n[*] 发现两种功函数目录：")
-            print("      [1] wf      PBE")
-            print("      [2] wf_sol  PBEsol")
-            raw = input("  [?] 汇总哪一种 (1/2, 回车默认 1): ").strip() or "1"
-            dir_name = "wf_sol" if raw == "2" else "wf"
-        elif has_sol:
-            dir_name = "wf_sol"
+        # 收集所有 wf* 子目录名（wf / wf_sol / wf_novdw / wf_sol_novdw ...）
+        names = {}
+        for d in series:
+            for sub in d.iterdir() if d.is_dir() else []:
+                if sub.is_dir() and (sub.name == "wf" or sub.name.startswith("wf_")):
+                    names[sub.name] = names.get(sub.name, 0) + 1
+        cand = sorted(names, key=lambda n: (-names[n], n))
+        if len(cand) > 1:
+            print("\n[*] 发现多种功函数目录：")
+            for i, n in enumerate(cand, 1):
+                tag = ""
+                if "sol" in n:
+                    tag += " PBEsol"
+                if "novdw" in n:
+                    tag += " 无色散"
+                print(f"      [{i}] {n:<16s} {names[n]:>3d} 个{tag}")
+            raw = input(f"  [?] 汇总哪一种 (序号或名字, 回车默认 {cand[0]}): ").strip() or cand[0]
+            if raw.isdigit() and 1 <= int(raw) <= len(cand):
+                dir_name = cand[int(raw) - 1]
+            elif raw in names:
+                dir_name = raw
+            else:
+                print(f"  [!] 无法识别 {raw}，用 {cand[0]}")
+                dir_name = cand[0]
+        elif cand:
+            dir_name = cand[0]
         else:
             dir_name = "wf"
     print(f"[*] 汇总目录: <构型>/{dir_name}/")

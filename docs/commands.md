@@ -639,6 +639,23 @@ ISYM = 0   (Symmetry: 0=none, 2=GGA, 3=hybrids)
 ```
 注释中的 `2=GGA` 也会被当成第二个 functional。所以写 `GGA` 时脚本会把所有生效行末尾的 `(...)` 描述删掉（VASP 本来也不读它们）。
 
+**关闭色散校正时目录名带 `_novdw`** —— 交互里会多问一句：
+
+```
+[*] 色散校正（IVDW / DFT-D3）——
+      [1] 沿用母版 INCAR 的设置（默认）
+      [2] 关闭色散校正（目录名加 _novdw）
+```
+
+| 泛函 | 色散 | 目录 |
+|---|---|---|
+| PBE | 沿用母版 | `wf/` |
+| PBE | 关闭 | **`wf_novdw/`** |
+| PBEsol | 沿用（内部强制关 D3）| `wf_sol/` |
+| PBEsol | 关闭 | **`wf_sol_novdw/`** |
+
+命令行跳过：`--novdw`（关）/ `--vdw`（沿用）。`wf report` 会自动列出所有 `wf*` 目录让你选，`--dir=wf_novdw` 也能直接指定；`wf plot` 同样能识别。
+
 **PBEsol 的输出目录是 `wf_sol/`**（PBE 仍是 `wf/`），这样两套结果共存、互不覆盖。`wf batch` 同理：整批用 `--gga=PS` 时每个构型下生成 `wf_sol/`。`wf report` 会在 `wf/` 与 `wf_sol/` 都存在时让你选（`--dir=wf_sol` / `--sol` / `--pbe` 可直接指定），`wf plot` 两者都会扫到。
 
 ⚠️ **POTCAR 不需要换** —— PBEsol 用的还是 `potpaw_PBE` 里的 `PAW_PBE` 势，只是 INCAR 里加 `GGA = PS`。但要注意：**母版弛豫用的泛函必须和功函数一致**，否则 `E_Fermi` 与电荷密度不是同一个泛函下的结果。

@@ -30,7 +30,8 @@ def _inherited_algo(d: Path):
     return "Normal"
 
 
-def setup_one_wf(src_dir: Path, target: str = "wf", gga: str = None, log=print):
+def setup_one_wf(src_dir: Path, target: str = "wf", gga: str = None,
+                 novdw: bool = False, log=print):
     """在 src_dir 下装配 target/ 目录，返回 target_dir 或 None。
 
     PBEsol（GGA=PS）时目录名用 wf_sol，与 PBE 的 wf/ 分开。
@@ -92,8 +93,9 @@ def setup_one_wf(src_dir: Path, target: str = "wf", gga: str = None, log=print):
         # VASP 按前缀读 GGA，GGA_COMPAT 会被当成第二个泛函标签而直接退出
         "GGA_COMPAT",
     ]
-    if gga == "PS":
-        # IVDW(D3) 参数按 PBE 拟合，与 GGA=PS 共存同样会报 "Only one functional"
+    if gga == "PS" or novdw:
+        # PBEsol：IVDW(D3) 参数按 PBE 拟合，与 GGA=PS 共存会报 "Only one functional"；
+        # novdw：用户明确要求不加色散校正。
         _disable.append("IVDW")
     smart_modify_incar(incar, overrides, to_disable=_disable)
     strip_paren_descriptions(incar)
@@ -127,6 +129,7 @@ def run_wf_batch_workflow(args=None):
     force = False
     no_submit = False
     gga_sel = None
+    novdw_sel = None
     for a in args:
         if a == "--force":
             force = True
@@ -134,8 +137,13 @@ def run_wf_batch_workflow(args=None):
             no_submit = True
         elif a.startswith("--gga="):
             gga_sel = a.split("=", 1)[1].upper()
+        elif a in ("--novdw", "--no-vdw", "--nod3"):
+            novdw_sel = True
+        elif a in ("--vdw", "--d3"):
+            novdw_sel = False
         elif a == "--no-ask":
             gga_sel = gga_sel or "PE"
+            novdw_sel = True if novdw_sel is None else novdw_sel
         elif not a.startswith("-"):
             root = Path(a)
 
@@ -156,9 +164,19 @@ def run_wf_batch_workflow(args=None):
         print(f"[-] --gga 只支持 PE / PS（收到 {gga_sel}）")
         return 1
     print(f"[*] 泛函: GGA = {gga_sel}")
+
+    if novdw_sel is None:
+        print("\n[*] 色散校正（IVDW / DFT-D3）——")
+        print("      [1] 沿用母版 INCAR 的设置（默认）")
+        print("      [2] 关闭色散校正（目录名加 _novdw）")
+        novdw_sel = (input("  [?] 选择 (1/2, 回车默认 1): ").strip() or "1") == "2"
+
     _target = "wf_sol" if gga_sel == "PS" else "wf"
     if _target != "wf":
         print(f"[*] 使用 PBEsol -> 目录名用 {_target}/（与 PBE 的 wf/ 分开）")
+    if novdw_sel:
+        _target = f"{_target}_novdw"
+        print(f"[*] 关闭色散校正 -> 目录名用 {_target}/")
     print()
 
     made, skipped = [], []
@@ -173,7 +191,7 @@ def run_wf_batch_workflow(args=None):
                 shutil.rmtree(tdir)
             except OSError as exc:
                 print(f"  [!] {d.name}: 清理旧 wf/ 失败: {exc}")
-        got = setup_one_wf(d, _target, gga=gga_sel)
+        got = setup_one_wf(d, _target, gga=gga_sel, novdw=novdw_sel)
         if got is not None:
             made.append(d)
 
