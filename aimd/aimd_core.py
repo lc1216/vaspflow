@@ -17,6 +17,36 @@ from core import smart_modify_incar, parse_poscar, setup_magmom_and_u, TM_DATA
 from ui import TaskSubmitter
 
 
+def write_poscar_without_velocity(src_structure, dest_poscar):
+    """把 CONTCAR 写成 POSCAR，但**去掉末尾的速度块**。
+
+    CONTCAR 结尾总会带一段速度（非 MD 计算里全是 0）。VASP 只要在 POSCAR 里
+    看到速度块，就**用它代替 TEBEG 初始化**，于是 TEBEG=900 被忽略、体系从 0 K
+    起步，靠受力自己升温，容易一步比一步热、最后能量爆掉。
+    这里只保留 头部 + 坐标，让 VASP 按 TEBEG 重新生成麦克斯韦速度分布。
+    """
+    lines = Path(src_structure).read_text(encoding="utf-8", errors="ignore").splitlines()
+    if len(lines) < 8:
+        return False
+    try:
+        count_line = lines[6] if not lines[5].strip().replace("-", "").replace(".", "").isdigit() else lines[5]
+        counts = [int(x) for x in lines[6].split()]
+    except Exception:
+        return False
+    n = sum(counts)
+    coord_start = None
+    for k in range(7, min(len(lines), 12)):
+        s = lines[k].strip().lower()
+        if s.startswith(("direct", "cartesian")):
+            coord_start = k + 1
+            break
+    if coord_start is None:
+        return False
+    keep = lines[: coord_start + n]
+    Path(dest_poscar).write_text("\n".join(keep) + "\n", encoding="utf-8")
+    return True
+
+
 def run_aimd_workflow(args=None):
     """VASPFLOW AIMD: 动力学前置特定原子精准剥离与高级运行矩阵控制台"""
     print("\n" + "=" * 90)
@@ -80,10 +110,10 @@ def run_aimd_workflow(args=None):
             print(f"  [√] 结构剥离完成！全新动力学初态已导至: ./{target_folder}/POSCAR")
         else:
             print("  [-] 提示: 未输入有效序号，自动保留完整晶格结构。")
-            shutil.copy2(src_structure, tp / "POSCAR")
+            write_poscar_without_velocity(src_structure, tp / "POSCAR")
     else:
         print("  [√] 跳过原子剥离，继承完整母版构型。")
-        shutil.copy2(src_structure, tp / "POSCAR")
+        write_poscar_without_velocity(src_structure, tp / "POSCAR")
 
     print("\n" + "-" * 90)
     print(" 🕹️  AIMD 专属运行与控温参数设定 (其余电子自洽与泛函参数完全从母版 INCAR 继承)")
