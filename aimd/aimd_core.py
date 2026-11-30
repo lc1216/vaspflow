@@ -145,6 +145,36 @@ def run_aimd_workflow(args=None):
     mdalgo_raw = input("  [?] 请选择动力学控温算法序号 (1/2/3, 回车默认 2): ").strip()
     mdalgo_val = int(mdalgo_raw) if mdalgo_raw in ['1', '2', '3'] else 2
 
+    # ---- 电子自洽设置：AIMD 每步都要重新收敛，母版的设置未必合适，允许这里覆盖 ----
+    print("\n  ===================== ⚡ 电子自洽与收敛精度 =====================")
+    print("   ALGO 说明：MD 每步都从头收敛，Normal 偏保守；Fast 通常快 1.5-3 倍。")
+    print("              母版若不是这几个值（如 VeryFast/Damped）可回车沿用。")
+    print("   [1] Fast      [2] Normal    [3] VeryFast    [0] 沿用母版")
+    algo_raw = input("  [?] 选择 ALGO (1/2/3/0, 回车默认 1=Fast): ").strip() or "1"
+    algo_map = {'0': None, '1': 'Fast', '2': 'Normal', '3': 'VeryFast'}
+    if algo_raw not in algo_map:
+        print(f"  [!] 无法识别 {algo_raw}，用 Fast")
+        algo_raw = '1'
+    algo_val = algo_map[algo_raw]
+
+    ediff_raw = input("  [?] 电子步能量收敛 EDIFF (回车默认 1E-04；MD 不必 1E-05): ").strip()
+    ediff_val = ediff_raw if ediff_raw else "1E-04"
+    try:
+        float(ediff_val)
+    except ValueError:
+        print(f"  [!] 无法解析 {ediff_val}，用 1E-04")
+        ediff_val = "1E-04"
+
+    nelm_raw = input("  [?] 每步最大电子步 NELM (回车默认沿用母版，常用 60-120): ").strip()
+    nelm_val = int(nelm_raw) if nelm_raw.isdigit() and int(nelm_raw) > 0 else None
+
+    nelmin_raw = input("  [?] 最小电子步 NELMIN (回车默认沿用母版，MD 常用 4): ").strip()
+    nelmin_val = int(nelmin_raw) if nelmin_raw.isdigit() and int(nelmin_raw) > 0 else None
+
+    print("\n   💡 展宽：金属/缺陷体系用 ISMEAR=1 能显著减少电子步并降低力噪声。")
+    ismear_raw = input("  [?] ISMEAR (输入 1 用 Methfessel-Paxton，回车沿用母版): ").strip()
+    sigma_raw = input("  [?] SIGMA  (配合 ISMEAR=1 常用 0.1，回车沿用母版): ").strip()
+
     if (base_dir / "vasp_slurm.sh").exists():
         shutil.copy2(base_dir / "vasp_slurm.sh", tp / "vasp_slurm.sh")
 
@@ -190,6 +220,31 @@ def run_aimd_workflow(args=None):
         'LWAVE': ".FALSE.",
         'KBLOCK': 1
     }
+    if algo_val:
+        aimd_overrides['ALGO'] = algo_val
+    aimd_overrides['EDIFF'] = ediff_val
+    if nelm_val is not None:
+        aimd_overrides['NELM'] = nelm_val
+    if nelmin_val is not None:
+        aimd_overrides['NELMIN'] = nelmin_val
+    if ismear_raw:
+        try:
+            aimd_overrides['ISMEAR'] = int(ismear_raw)
+        except ValueError:
+            print(f"  [!] ISMEAR 无法解析 {ismear_raw}，沿用母版")
+    if sigma_raw:
+        try:
+            aimd_overrides['SIGMA'] = f"{float(sigma_raw):g}"
+        except ValueError:
+            print(f"  [!] SIGMA 无法解析 {sigma_raw}，沿用母版")
+
+    print("\n  [√] 电子自洽设置：", end="")
+    print(f"ALGO={aimd_overrides.get('ALGO', '沿用母版')}  "
+          f"EDIFF={aimd_overrides['EDIFF']}  "
+          f"NELM={aimd_overrides.get('NELM', '沿用母版')}  "
+          f"NELMIN={aimd_overrides.get('NELMIN', '沿用母版')}  "
+          f"ISMEAR={aimd_overrides.get('ISMEAR', '沿用母版')}  "
+          f"SIGMA={aimd_overrides.get('SIGMA', '沿用母版')}")
 
     p_elements, p_counts, p_has_tm, _, p_only_metals = parse_poscar(tp / "POSCAR")
 
