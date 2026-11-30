@@ -131,7 +131,28 @@ def resolve_metal_smearing(elements, only_metals, user_inputs, what="体系"):
     return sig
 
 
-def deploy_single_cell_calc(target_dir, base_dir, spin_choice, user_inputs, parent_ldauu_vals=None, inherit_parent_incar=False):
+def ask_vdw(default=None, interactive=True):
+    """问是否加色散校正。
+
+    返回 None=沿用母版 / False=关闭 / True=开启 DFT-D3(BJ) IVDW=11。
+    """
+    if not interactive:
+        return default
+    print("\n[*] 色散校正（IVDW / DFT-D3）——")
+    print("      [1] 沿用母版 INCAR 的设置（默认）")
+    print("      [2] 关闭色散校正（吸附/层状体系建议保留，vacuum 弛豫可关）")
+    print("      [3] 开启 DFT-D3(BJ)：IVDW = 11（母版没设时用）")
+    raw = input("  [?] 选择 (1/2/3, 回车默认 1): ").strip() or "1"
+    if raw == "2":
+        return False
+    if raw == "3":
+        return True
+    if raw != "1":
+        print(f"  [!] 无法识别 {raw}，沿用母版")
+    return None
+
+
+def deploy_single_cell_calc(target_dir, base_dir, spin_choice, user_inputs, parent_ldauu_vals=None, inherit_parent_incar=False, vdw=None):
     """
     通用单胞计算环境装配（保持完全解耦）:
     - inherit_parent_incar=False: 原版标准逻辑，由 vaspkit 101 全新生成 INCAR (供 cell_opt, geo_opt 等调用)
@@ -234,5 +255,25 @@ def deploy_single_cell_calc(target_dir, base_dir, spin_choice, user_inputs, pare
     else:
         overrides['ISPIN'] = 1
         to_disable.extend(['MAGMOM', 'LDAU', 'LDAUTYPE', 'LDAUL', 'LDAUU', 'LDAUJ'])
+
+    # ---- 色散校正（IVDW / DFT-D3）----
+    # vdw=None 沿用母版；False 关闭；True 开启 D3(BJ) IVDW=11
+    _vdw_params = ['LUSE_VDW', 'VDW_S6', 'VDW_S8', 'VDW_A1', 'VDW_A2',
+                   'VDW_RADIUS', 'VDW_R0', 'VDW_C6', 'VDW_D']
+    if vdw is False:
+        to_disable.append('IVDW')
+        to_disable.extend(_vdw_params)
+        print("  [√] 已关闭色散校正（注释 IVDW 与手动 vdW 参数）")
+    elif vdw is True:
+        _gga_now = (read_incar_value(target_incar, 'GGA') or '').upper()
+        if _gga_now in ('PS', 'PS1', 'PS2'):
+            # PBEsol 与 IVDW 共存会让 VASP 直接退出，这里连母版残留的 IVDW 一起注掉
+            to_disable.append('IVDW')
+            print("  [!] PBEsol(GGA=PS) 与 IVDW 冲突（VASP 会报 "
+                  "\"Only one functional\"），已注释 IVDW、不开启色散")
+        else:
+            overrides['IVDW'] = 11
+            to_disable.extend(_vdw_params)   # 避免和手写 vdW 参数混用
+            print("  [√] 已开启 DFT-D3(BJ)：IVDW = 11")
 
     smart_modify_incar(target_incar, overrides, to_disable=to_disable)

@@ -4,7 +4,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .common import deploy_single_cell_calc
+from .common import deploy_single_cell_calc, ask_vdw
 from .surf_opt import detect_vacuum_axis
 from esc.work_function.wf import read_poscar_geometry
 from ui import TaskSubmitter
@@ -66,6 +66,14 @@ def run_cell_workflow(args=None):
     print("-" * 80)
     spin_choice = input("[?] 是否为本次变胞弛豫开启自旋极化? (y/n, 默认 y): ").strip().lower() or 'y'
 
+    # 色散校正：命令行 --vdw / --novdw 可直接指定，否则交互问一次
+    if "--novdw" in args or "--no-vdw" in args:
+        vdw_choice = False
+    elif "--vdw" in args or "--d3" in args:
+        vdw_choice = True
+    else:
+        vdw_choice = ask_vdw(default=None, interactive=True)
+
     print("-" * 80)
     print(" 🕹️️  VASPFLOW CELL 收敛参数交互向导面板 (直接敲击回车应用默认值)")
     print("-" * 80)
@@ -88,7 +96,7 @@ def run_cell_workflow(args=None):
     else:
         print(f"[*] 🚀 [原位模式激活] 将直接在当前 POSCAR 同级目录下原位生成/覆写计算输入文件。")
 
-    deploy_single_cell_calc(target_dir, base_dir, spin_choice, user_inputs, parent_ldauu_vals)
+    deploy_single_cell_calc(target_dir, base_dir, spin_choice, user_inputs, parent_ldauu_vals, vdw=vdw_choice)
     print("=" * 80 + f"\n[√] 🎉 变胞晶格体积完全弛豫环境部署就绪！\n")
 
     # 统一使用 TaskSubmitter 处理提交

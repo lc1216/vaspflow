@@ -297,6 +297,32 @@ python vaspflow.py model surf
 **纯金属体系**：`POSCAR` 只含金属元素时（如纯 Mo、FeNi），自动把 `ISMEAR` 设为 `1`（Methfessel-Paxton），并**交互询问 `SIGMA`**（默认 `0.2`，回车即可）。含非金属元素时保持模板原值不变。
 **产出**：目标目录（或原位）的 `INCAR`/`POSCAR`/`KPOINTS`/`POTCAR` 与提交脚本。
 
+### `cell [目录名]` · 别名 `i` —— 变胞弛豫（ISIF=3）
+
+母版目录执行（需 `POSCAR`），交互顺序：
+
+1. **是否开启自旋极化**（y/n）
+2. **色散校正**
+
+```
+[*] 色散校正（IVDW / DFT-D3）——
+      [1] 沿用母版 INCAR 的设置（默认）
+      [2] 关闭色散校正（吸附/层状体系建议保留，vacuum 弛豫可关）
+      [3] 开启 DFT-D3(BJ)：IVDW = 11（母版没设时用）
+  [?] 选择 (1/2/3, 回车默认 1):
+```
+
+3. 收敛参数（ALGO / NELM / NSW / EDIFF / EDIFFG / ISYM / LREAL / K-Spacing / IBRION）
+4. 提交
+
+命令行跳过色散提问：`--vdw`（开启 D3）/ `--novdw`（关闭）。
+
+- 选 **2** → INCAR 里 `IVDW` 与 `LUSE_VDW`/`VDW_*` 全部注释
+- 选 **3** → 写入 `IVDW = 11`，并注释掉手写的 vdW 参数
+- 若母版是 **`GGA = PS`（PBEsol）** 又选了 3 → 会提示冲突并**自动注释 IVDW**（PBEsol 与 D3 共存会让 VASP 报 "Only one functional" 直接退出）
+
+> `geo` / `defect` 走同一个装配函数，默认 `vdw=None`（沿用母版），行为不变。
+
 ### `geo [目录名]`
 **执行**：母版目录执行；可给出目录名隔离输出。
 **作用**：固定单胞几何优化。`ISIF=2`，固定晶格参数与体积，仅优化原子内部坐标。
