@@ -171,6 +171,16 @@ def run_aimd_workflow(args=None):
     nelmin_raw = input("  [?] 最小电子步 NELMIN (回车默认沿用母版，MD 常用 4): ").strip()
     nelmin_val = int(nelmin_raw) if nelmin_raw.isdigit() and int(nelmin_raw) > 0 else None
 
+    print("\n   💡 精度：PREC=Accurate + ADDGRID 对 MD 是明显浪费（网格更密、FFT 更贵）。")
+    print("            MD 用 PREC=Normal 且不开 ADDGRID 是通行做法，力误差可忽略。")
+    prec_raw = input("  [?] PREC (1=Normal 推荐 MD / 2=Accurate / 0=沿用母版, 回车默认 1=Normal): ").strip() or "1"
+    prec_map = {'0': None, '1': 'Normal', '2': 'Accurate'}
+    if prec_raw not in prec_map:
+        print(f"  [!] 无法识别 {prec_raw}，用 Normal")
+        prec_raw = '1'
+    prec_val = prec_map[prec_raw]
+    addgrid_raw = input("  [?] 关闭 ADDGRID？(y=关闭 / 回车沿用母版): ").strip().lower()
+
     print("\n   💡 展宽：金属/缺陷体系用 ISMEAR=1 能显著减少电子步并降低力噪声。")
     ismear_raw = input("  [?] ISMEAR (输入 1 用 Methfessel-Paxton，回车沿用母版): ").strip()
     sigma_raw = input("  [?] SIGMA  (配合 ISMEAR=1 常用 0.1，回车沿用母版): ").strip()
@@ -237,6 +247,10 @@ def run_aimd_workflow(args=None):
             aimd_overrides['SIGMA'] = f"{float(sigma_raw):g}"
         except ValueError:
             print(f"  [!] SIGMA 无法解析 {sigma_raw}，沿用母版")
+    if prec_val:
+        aimd_overrides['PREC'] = prec_val
+    if addgrid_raw == 'y':
+        aimd_overrides['ADDGRID'] = ".FALSE."
 
     print("\n  [√] 电子自洽设置：", end="")
     print(f"ALGO={aimd_overrides.get('ALGO', '沿用母版')}  "
@@ -244,7 +258,9 @@ def run_aimd_workflow(args=None):
           f"NELM={aimd_overrides.get('NELM', '沿用母版')}  "
           f"NELMIN={aimd_overrides.get('NELMIN', '沿用母版')}  "
           f"ISMEAR={aimd_overrides.get('ISMEAR', '沿用母版')}  "
-          f"SIGMA={aimd_overrides.get('SIGMA', '沿用母版')}")
+          f"SIGMA={aimd_overrides.get('SIGMA', '沿用母版')}  "
+          f"PREC={aimd_overrides.get('PREC', '沿用母版')}  "
+          f"ADDGRID={aimd_overrides.get('ADDGRID', '沿用母版')}")
 
     p_elements, p_counts, p_has_tm, _, p_only_metals = parse_poscar(tp / "POSCAR")
 

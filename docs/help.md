@@ -28,7 +28,7 @@
 * `sym [目录名]`        : 母版目录执行（需 `POSCAR`）；产出 `./sym/`（可用目录名改写）
 ---
 ## 🔥 MD 模块
-* `aimd [目录名]`       : 母版目录执行，交互确认系综/时间步长，以及 **ALGO、EDIFF、NELM/NELMIN、ISMEAR/SIGMA**（可回车沿用母版）
+* `aimd [目录名]`       : 母版目录执行，交互确认系综/时间步长，以及 **ALGO、EDIFF、NELM/NELMIN、ISMEAR/SIGMA、PREC、ADDGRID**（可回车沿用母版）
 * `aimd gradient [目录]` : 母版目录执行（别名 `aimd grad`）
 * `aimd dp [目录名]`    : 母版目录执行（别名 `aimd nn` / `aimd dp_gen`）
 * `arrhenius [目录名]`  : 母版目录执行（别名 `arr`）
