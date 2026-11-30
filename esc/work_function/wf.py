@@ -94,18 +94,20 @@ def run_wf_workflow(args=None):
     base_dir = Path(".")
     raw_args = list(args or [])
     gga_sel = None
-    vdw_choice = None          # None=沿用母版, False=关闭色散
+    vdw_choice = None          # None=沿用母版, 0=关闭, 其它=对应 IVDW 值
     kept = []
     for a in raw_args:
         if a.startswith("--gga="):
             gga_sel = a.split("=", 1)[1].upper()
         elif a in ("--novdw", "--no-vdw", "--nod3"):
-            vdw_choice = False
+            vdw_choice = 0
+        elif a.startswith("--vdw="):
+            from dispersion import parse_spec
+            vdw_choice = parse_spec(a.split("=", 1)[1])
         elif a in ("--vdw", "--d3"):
-            vdw_choice = True
+            vdw_choice = 12
         elif a == "--no-ask":
             gga_sel = gga_sel or "PE"
-            vdw_choice = True if vdw_choice is None else vdw_choice
         else:
             kept.append(a)
     args = kept
@@ -117,22 +119,22 @@ def run_wf_workflow(args=None):
     if gga_sel is not None and gga_sel not in ('PE', 'PS'):
         print(f"  [!] --gga 只支持 PE / PS（收到 {gga_sel}），沿用 PE")
         _gga = 'PE'
-    # 色散校正：问一次，关掉时目录名加 _novdw，避免和带 D3 的结果混在一起
+    # 色散校正：问一次；选了具体方法就把方法名写进目录名，避免不同泛函/色散结果混在一起
+    _vdw_explicit = vdw_choice is not None
     if vdw_choice is None:
-        print("\n[*] 色散校正（IVDW / DFT-D3）——")
-        print("      [1] 沿用母版 INCAR 的设置（默认）")
-        print("      [2] 关闭色散校正（目录名加 _novdw）")
-        _vraw = input("  [?] 选择 (1/2, 回车默认 1): ").strip() or "1"
-        vdw_choice = False if _vraw == "2" else True
+        from dispersion import ask_dispersion
+        vdw_choice = ask_dispersion(default=None, interactive=True)
 
     custom_dir = bool(kept) and kept[0] != "wf"
     if not custom_dir:
         if _gga == 'PS':
             target_folder = 'wf_sol'
             print(f"[*] 使用 PBEsol -> 输出目录改为 ./{target_folder}/")
-        if vdw_choice is False:
-            target_folder = f"{target_folder}_novdw"
-            print(f"[*] 关闭色散校正 -> 输出目录改为 ./{target_folder}/")
+        from dispersion import suffix_for, label_for
+        _sfx = suffix_for(vdw_choice)
+        if _sfx:
+            target_folder = f"{target_folder}{_sfx}"
+            print(f"[*] 色散校正 = {label_for(vdw_choice)} -> 输出目录改为 ./{target_folder}/")
     target_dir = base_dir / target_folder        # 目录名可能刚被改成 wf_sol，必须重算
 
     print(f" ⚡ VASPFLOW WF: 表面功函数与静电势分析环境构建 ➡️ [ 目标域: ./{target_folder}/ ]")
@@ -207,12 +209,11 @@ def run_wf_workflow(args=None):
         # 报 "Only one functional can be specified with the GGA or METAGGA tag"
         'GGA_COMPAT',
     ]
-    if _gga == 'PS' or vdw_choice is False:
-        # 1) PBEsol：IVDW(DFT-D3) 的参数按 PBE 拟合，和 GGA=PS 共存会触发
-        #    "Only one functional can be specified" 报错；
-        # 2) 用户明确要求不加色散校正。
-        # 两种情况下都注释掉 IVDW（功函数是静态单点，几何已由弛豫确定）。
-        to_disable.append('IVDW')
+    # 色散校正（D2 / D3-zero / D3-BJ / TS / TS-HI / MBD / dDsC / D4 …）
+    # PBEsol（GGA=PS）与 IVDW 共存会让 VASP 报 "Only one functional"，由
+    # apply_dispersion 自动注释掉 IVDW。
+    from dispersion import apply_dispersion
+    apply_dispersion(overrides, to_disable, vdw_choice, incar_path=dest_incar)
     smart_modify_incar(dest_incar, overrides, to_disable=to_disable)
     strip_paren_descriptions(dest_incar)   # 避免 ISYM 等行的注释里 "GGA" 被 VASP 误读
     print(f"  [√] 功函数专用 INCAR 配置就绪 (已激活 LVHAR/LVTOT 及 {vac_axis_name.upper()} 轴偶极修正)")

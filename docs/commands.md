@@ -302,24 +302,42 @@ python vaspflow.py model surf
 母版目录执行（需 `POSCAR`），交互顺序：
 
 1. **是否开启自旋极化**（y/n）
-2. **色散校正**
+2. **色散校正**（每种方法都可选，数值取自 VASP wiki 的 `IVDW`）
 
 ```
-[*] 色散校正（IVDW / DFT-D3）——
-      [1] 沿用母版 INCAR 的设置（默认）
-      [2] 关闭色散校正（吸附/层状体系建议保留，vacuum 弛豫可关）
-      [3] 开启 DFT-D3(BJ)：IVDW = 11（母版没设时用）
-  [?] 选择 (1/2/3, 回车默认 1):
+[*] 色散校正（vdW）——
+      [0] 沿用母版 INCAR 的设置（默认）
+      [1] 关闭色散校正                        IVDW = 0
+      [2] DFT-D3 (Becke-Johnson 阻尼)         IVDW = 12   最常用，推荐
+      [3] DFT-D3 (零阻尼)                      IVDW = 11
+      [4] DFT-D2 (Grimme)                     IVDW = 1
+      [5] TS (Tkatchenko-Scheffler)           IVDW = 20
+      [6] TS/HI (迭代 Hirshfeld)               IVDW = 21
+      [7] dDsC                                IVDW = 4
+      [8] DFT-ulg                             IVDW = 3
+      [9] MBD@rsSCS（多体）                    IVDW = 202
+      [10] MBD@rSC/FI（多体）                  IVDW = 263
+      [11] DFT-D4（外部包）                    IVDW = 13
+      [12] libMBD（外部包）                    IVDW = 14
+      [13] simple-DFT-D3（外部包）             IVDW = 15
+      也可直接输入 IVDW 数值（如 12）或短名（d3bj / d3zero / ts / mbd / novdw）
 ```
 
 3. 收敛参数（ALGO / NELM / NSW / EDIFF / EDIFFG / ISYM / LREAL / K-Spacing / IBRION）
 4. 提交
 
-命令行跳过色散提问：`--vdw`（开启 D3）/ `--novdw`（关闭）。
+命令行跳过提问：
 
-- 选 **2** → INCAR 里 `IVDW` 与 `LUSE_VDW`/`VDW_*` 全部注释
-- 选 **3** → 写入 `IVDW = 11`，并注释掉手写的 vdW 参数
-- 若母版是 **`GGA = PS`（PBEsol）** 又选了 3 → 会提示冲突并**自动注释 IVDW**（PBEsol 与 D3 共存会让 VASP 报 "Only one functional" 直接退出）
+```bash
+python vaspflow.py cell --novdw        # 关闭
+python vaspflow.py cell --vdw          # D3-BJ（IVDW=12）
+python vaspflow.py cell --vdw=11       # 指定 IVDW 数值
+python vaspflow.py cell --vdw=mbd      # 也接受短名：d3bj/d3zero/d2/ts/tshi/ddsc/ulg/mbd/mbdfi/d4
+```
+
+- 选「关闭」→ `IVDW`、`LVDW`、`LUSE_VDW`、`VDW_S6/S8/A1/A2/R0/RADIUS/C6/D` 全部注释
+- 选具体方法 → 写 `IVDW = <值>`，并注释掉手写 vdW 参数（避免两套混用）
+- 若母版是 **`GGA = PS`（PBEsol）** → 会提示冲突并**自动注释 IVDW**（PBEsol 与 IVDW 共存会让 VASP 报 "Only one functional" 直接退出）
 
 > `geo` / `defect` 走同一个装配函数，默认 `vdw=None`（沿用母版），行为不变。
 
@@ -665,22 +683,33 @@ ISYM = 0   (Symmetry: 0=none, 2=GGA, 3=hybrids)
 ```
 注释中的 `2=GGA` 也会被当成第二个 functional。所以写 `GGA` 时脚本会把所有生效行末尾的 `(...)` 描述删掉（VASP 本来也不读它们）。
 
-**关闭色散校正时目录名带 `_novdw`** —— 交互里会多问一句：
+**色散校正可逐个方法选**，目录名自动带方法后缀，互不覆盖：
 
 ```
-[*] 色散校正（IVDW / DFT-D3）——
-      [1] 沿用母版 INCAR 的设置（默认）
-      [2] 关闭色散校正（目录名加 _novdw）
+[*] 色散校正（vdW）——
+      [0] 沿用母版 INCAR 的设置（默认）
+      [1] 关闭色散校正                        IVDW = 0
+      [2] DFT-D3 (Becke-Johnson 阻尼)         IVDW = 12   最常用，推荐
+      ...（同 cell，共 13 种）
 ```
 
-| 泛函 | 色散 | 目录 |
+| 选择 | 后缀 | 示例目录（PBE） |
 |---|---|---|
-| PBE | 沿用母版 | `wf/` |
-| PBE | 关闭 | **`wf_novdw/`** |
-| PBEsol | 沿用（内部强制关 D3）| `wf_sol/` |
-| PBEsol | 关闭 | **`wf_sol_novdw/`** |
+| 沿用母版 | 无 | `wf/` |
+| 关闭 | `_novdw` | `wf_novdw/` |
+| DFT-D3(BJ) | `_d3bj` | `wf_d3bj/` |
+| DFT-D3(零阻尼) | `_d3zero` | `wf_d3zero/` |
+| DFT-D2 | `_d2` | `wf_d2/` |
+| TS | `_ts` | `wf_ts/` |
+| TS/HI | `_tshi` | `wf_tshi/` |
+| MBD@rsSCS | `_mbd` | `wf_mbd/` |
+| MBD@rSC/FI | `_mbdfi` | `wf_mbdfi/` |
+| dDsC / DFT-ulg / D4 / libMBD / simple-D3 | `_ddsc` / `_ulg` / `_d4` / `_libmbd` / `_d3simple` | … |
 
-命令行跳过：`--novdw`（关）/ `--vdw`（沿用）。`wf report` 会自动列出所有 `wf*` 目录让你选，`--dir=wf_novdw` 也能直接指定；`wf plot` 同样能识别。
+PBEsol 时前面再加 `_sol`，例如 `wf_sol_d3bj/`。
+
+命令行：`--novdw`（关闭）、`--vdw`（D3-BJ）、`--vdw=11` / `--vdw=mbd`（指定方法）。
+`wf report` 会自动列出所有 `wf*` 目录让你选，`wf plot` 也能逐个识别。
 
 **PBEsol 的输出目录是 `wf_sol/`**（PBE 仍是 `wf/`），这样两套结果共存、互不覆盖。`wf batch` 同理：整批用 `--gga=PS` 时每个构型下生成 `wf_sol/`。`wf report` 会在 `wf/` 与 `wf_sol/` 都存在时让你选（`--dir=wf_sol` / `--sol` / `--pbe` 可直接指定），`wf plot` 两者都会扫到。
 

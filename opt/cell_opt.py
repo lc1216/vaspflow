@@ -66,12 +66,18 @@ def run_cell_workflow(args=None):
     print("-" * 80)
     spin_choice = input("[?] 是否为本次变胞弛豫开启自旋极化? (y/n, 默认 y): ").strip().lower() or 'y'
 
-    # 色散校正：命令行 --vdw / --novdw 可直接指定，否则交互问一次
-    if "--novdw" in args or "--no-vdw" in args:
-        vdw_choice = False
-    elif "--vdw" in args or "--d3" in args:
-        vdw_choice = True
-    else:
+    # 色散校正：--novdw 关闭；--vdw / --vdw=12 / --vdw=d3bj 指定方法；否则交互选
+    vdw_choice = None
+    _vdw_given = False
+    for _a in args:
+        if _a in ("--novdw", "--no-vdw", "--nod3"):
+            vdw_choice, _vdw_given = 0, True
+        elif _a.startswith("--vdw="):
+            from dispersion import parse_spec
+            vdw_choice, _vdw_given = parse_spec(_a.split("=", 1)[1]), True
+        elif _a in ("--vdw", "--d3"):
+            vdw_choice, _vdw_given = 12, True
+    if not _vdw_given:
         vdw_choice = ask_vdw(default=None, interactive=True)
 
     print("-" * 80)

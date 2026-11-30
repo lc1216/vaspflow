@@ -19,7 +19,7 @@
 * `script <类型>`       : `python vaspflow.py script cpu|sol|gpu|vtst|w90`
 ---
 ## ⚙️ OPT 模块
-* `cell [目录名]`       : 母版目录执行（需 `POSCAR`）；交互选自旋、**色散校正**（沿用/关闭/D3）与收敛参数；`--vdw` / `--novdw` 可跳过提问；给目录名则隔离到该目录（别名 `i`）
+* `cell [目录名]`       : 母版目录执行（需 `POSCAR`）；交互选自旋、**色散校正（13 种：关闭/D3-BJ/D3-zero/D2/TS/TS-HI/dDsC/ulg/MBD×2/D4/libMBD/simple-D3）**与收敛参数；`--vdw[=12|d3bj]` / `--novdw` 可跳过；给目录名则隔离到该目录（别名 `i`）
 * `geo [目录名]`        : 母版目录执行；给目录名则隔离到该目录
 * `surf [目录名]`       : 母版目录执行；**不带目录名就地重写当前目录**，给目录名则隔离输出（别名 `surf_opt`）
 * `adsorb [输出目录]`    : 含吸附分子的目录执行（需 `POSCAR`，优先 `CONTCAR`）；自动识别基底/分子，识别错时可输入元素（`O H`）或精确标签（`O17 H1 H2`）手工指定；产出 `<输出目录>/d<距离>/`（别名 `ads`）
@@ -90,8 +90,8 @@
 * `bca`                 : 含 `POSCAR`+`DOSCAR` 的目录执行（别名 `band_coupling` / `coupling`）
 
 ### 功函数（wf）
-* `wf [目录名]`         : 计算目录执行（需 `CONTCAR`/`POSCAR`）；交互选泛函与是否加色散（`--gga=PE|PS`、`--novdw` 可跳过）；产出 `wf/`，PBEsol 用 `wf_sol/`，关闭色散加 `_novdw` 后缀（别名 `workfunction`）
-* `wf batch [容器]`     : 容器下需有 `<...>/CONTCAR`；交互选泛函与色散（整批统一，`--gga=PE|PS`、`--novdw` 可跳过）；产出 `<子目录>/wf/`，PBEsol 为 `wf_sol/`，关闭色散加 `_novdw`
+* `wf [目录名]`         : 计算目录执行（需 `CONTCAR`/`POSCAR`）；交互选泛函与色散方法（`--gga=PE|PS`、`--vdw[=12|d3bj]`、`--novdw` 可跳过）；产出 `wf/` + `_sol`(PBEsol) + 色散后缀（`_d3bj` / `_novdw` …）（别名 `workfunction`）
+* `wf batch [容器]`     : 容器下需有 `<...>/CONTCAR`；交互选泛函与色散方法（整批统一，`--gga=PE|PS`、`--vdw[=…]`、`--novdw` 可跳过）；产出 `<子目录>/wf[_sol][_d3bj|_novdw…]/`
 * `wf report [容器]`    : 容器下需有 `<子目录>/wf*`（自动列出 `wf` / `wf_sol` / `wf_novdw` …，`--dir=` 可指定）；产出 `wf_report.csv` / `wf_report.md`
 * `wf plot [目录]`      : 有 `LOCPOT` 就单目录画；否则扫描其下 `*/wf` 与 `*/wf_*`，出现多种目录时交互选一类（`--dir=wf_sol` / `--all` 可跳过），逐个画并打包
 * `wf pack [根目录]`    : 体系根目录执行（如 `CIF/`）；逐层扫描共同文件并打包（`--depth=N` / `--name=X` / `--list`）

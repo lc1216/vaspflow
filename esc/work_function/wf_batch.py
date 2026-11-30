@@ -31,7 +31,7 @@ def _inherited_algo(d: Path):
 
 
 def setup_one_wf(src_dir: Path, target: str = "wf", gga: str = None,
-                 novdw: bool = False, log=print):
+                 vdw=None, log=print):
     """在 src_dir 下装配 target/ 目录，返回 target_dir 或 None。
 
     PBEsol（GGA=PS）时目录名用 wf_sol，与 PBE 的 wf/ 分开。
@@ -93,10 +93,9 @@ def setup_one_wf(src_dir: Path, target: str = "wf", gga: str = None,
         # VASP 按前缀读 GGA，GGA_COMPAT 会被当成第二个泛函标签而直接退出
         "GGA_COMPAT",
     ]
-    if gga == "PS" or novdw:
-        # PBEsol：IVDW(D3) 参数按 PBE 拟合，与 GGA=PS 共存会报 "Only one functional"；
-        # novdw：用户明确要求不加色散校正。
-        _disable.append("IVDW")
+    # 色散校正：None 沿用母版、0 关闭、其它整数按 IVDW 写；PBEsol 冲突会自动注掉
+    from dispersion import apply_dispersion
+    apply_dispersion(overrides, _disable, vdw, incar_path=incar, log=log)
     smart_modify_incar(incar, overrides, to_disable=_disable)
     strip_paren_descriptions(incar)
     # 标注弛豫是否收敛 —— 不收敛也照样算功函数（用 CONTCAR 的几何），只是提示一下
@@ -129,7 +128,7 @@ def run_wf_batch_workflow(args=None):
     force = False
     no_submit = False
     gga_sel = None
-    novdw_sel = None
+    vdw_sel = None
     for a in args:
         if a == "--force":
             force = True
@@ -138,12 +137,14 @@ def run_wf_batch_workflow(args=None):
         elif a.startswith("--gga="):
             gga_sel = a.split("=", 1)[1].upper()
         elif a in ("--novdw", "--no-vdw", "--nod3"):
-            novdw_sel = True
+            vdw_sel = 0
+        elif a.startswith("--vdw="):
+            from dispersion import parse_spec
+            vdw_sel = parse_spec(a.split("=", 1)[1])
         elif a in ("--vdw", "--d3"):
-            novdw_sel = False
+            vdw_sel = 12
         elif a == "--no-ask":
             gga_sel = gga_sel or "PE"
-            novdw_sel = True if novdw_sel is None else novdw_sel
         elif not a.startswith("-"):
             root = Path(a)
 
@@ -165,18 +166,18 @@ def run_wf_batch_workflow(args=None):
         return 1
     print(f"[*] 泛函: GGA = {gga_sel}")
 
-    if novdw_sel is None:
-        print("\n[*] 色散校正（IVDW / DFT-D3）——")
-        print("      [1] 沿用母版 INCAR 的设置（默认）")
-        print("      [2] 关闭色散校正（目录名加 _novdw）")
-        novdw_sel = (input("  [?] 选择 (1/2, 回车默认 1): ").strip() or "1") == "2"
+    if vdw_sel is None:
+        from dispersion import ask_dispersion
+        vdw_sel = ask_dispersion(default=None, interactive=True)
 
     _target = "wf_sol" if gga_sel == "PS" else "wf"
     if _target != "wf":
         print(f"[*] 使用 PBEsol -> 目录名用 {_target}/（与 PBE 的 wf/ 分开）")
-    if novdw_sel:
-        _target = f"{_target}_novdw"
-        print(f"[*] 关闭色散校正 -> 目录名用 {_target}/")
+    from dispersion import suffix_for, label_for
+    _sfx = suffix_for(vdw_sel)
+    if _sfx:
+        _target = f"{_target}{_sfx}"
+        print(f"[*] 色散校正 = {label_for(vdw_sel)} -> 目录名用 {_target}/")
     print()
 
     made, skipped = [], []
@@ -191,7 +192,7 @@ def run_wf_batch_workflow(args=None):
                 shutil.rmtree(tdir)
             except OSError as exc:
                 print(f"  [!] {d.name}: 清理旧 wf/ 失败: {exc}")
-        got = setup_one_wf(d, _target, gga=gga_sel, novdw=novdw_sel)
+        got = setup_one_wf(d, _target, gga=gga_sel, vdw=vdw_sel)
         if got is not None:
             made.append(d)
 
