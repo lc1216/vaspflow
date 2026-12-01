@@ -67,13 +67,31 @@ def parse_poscar(path) -> tuple[list, list]:
     return names, [int(x) for x in counts]
 
 
+_VARIANT_SUFFIX = re.compile(r"_(pv|sv|d|h|s|2|3|f|f3|z|sp|hp)$", re.IGNORECASE)
+
+
+def element_of_potcar_title(title: str) -> str:
+    """把 POTCAR 标题里的物种名归一到元素符号。
+
+    TITEL 里常带变体后缀：Na_pv / Fe_pv / In_d / O_s / C_h ……，
+    但它们是**同一个元素**的不同赝势版本，元素顺序检查必须按元素比。
+    """
+    raw = str(title).strip()
+    core = raw
+    for _ in range(2):                       # 最多剥两层（如 Fe_pv 之后再无）
+        stripped = _VARIANT_SUFFIX.sub("", core)
+        if stripped == core:
+            break
+        core = stripped
+    return core[:1].upper() + core[1:].lower() if core else core
+
+
 def parse_potcar_titles(path) -> list:
-    """从 POTCAR 里解析每个物种的元素名（TITEL 行的倒数第二段）。"""
+    """从 POTCAR 里解析每个物种的原始标题名（如 Na_pv、In_d）。"""
     titles = []
     for line in _read_lines(path):
         if "TITEL" not in line:
             continue
-        # 形如:  TITEL  = PAW_PBE Fe 06Sep2000
         body = line.split("=", 1)[-1].split()
         if len(body) >= 2:
             titles.append(body[1])
@@ -117,15 +135,26 @@ def check_dir(path) -> list:
                 f"POTCAR 有 {len(titles)} 个物种（{' '.join(titles)}），"
                 f"POSCAR 有 {len(counts)} 个（{' '.join(names)}）—— 数目不一致",
             ))
-        elif [t.lower() for t in titles] != [n.lower() for n in names]:
-            issues.append((
-                "fatal",
-                "POTCAR 与 POSCAR 的元素顺序不一致：\n"
-                f"        POSCAR: {' '.join(names)}\n"
-                f"        POTCAR: {' '.join(titles)}\n"
-                "        VASP 只认 POTCAR 的类型编号，POSCAR 里的名字会被覆盖 —— "
-                "这样算出来的能量看着正常，但体系是错的（重打 POTCAR 即可）。",
-            ))
+        else:
+            els_p = [element_of_potcar_title(t) for t in titles]
+            if [e.lower() for e in els_p] != [n.lower() for n in names]:
+                issues.append((
+                    "fatal",
+                    "POTCAR 与 POSCAR 的元素顺序不一致：\n"
+                    f"        POSCAR: {' '.join(names)}\n"
+                    f"        POTCAR: {' '.join(titles)}\n"
+                    "        VASP 只认 POTCAR 的类型编号，POSCAR 里的名字会被覆盖 —— "
+                    "这样算出来的能量看着正常，但体系是错的（重打 POTCAR 即可）。",
+                ))
+            elif [t.lower() for t in titles] != [e.lower() for e in els_p]:
+                # 元素一致、只是赝势变体不同（Na_pv vs Na、In_d vs In）—— 提醒即可
+                pairs = [f"{e}→{t}" for e, t in zip(els_p, titles) if e.lower() != t.lower()]
+                if pairs:
+                    issues.append((
+                        "warn",
+                        f"POTCAR 用了变体赝势（{'、'.join(pairs)}），价电子数与默认版本不同；"
+                        "做电荷密度差分时两边的 POTCAR 变体必须一致",
+                    ))
 
     # ---- 3. INCAR 的列表类标签组数 ----
     ilines = _read_lines(incar)

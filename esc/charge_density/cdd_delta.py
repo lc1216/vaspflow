@@ -25,6 +25,7 @@
     cdd3 [容器] --list     只看有哪些层级
 """
 import csv
+import os
 import shutil
 import subprocess
 from pathlib import Path
@@ -198,7 +199,11 @@ def _doped_split(calc_dir: Path, cell, per_atom, cart, nmol, dopants, log=print,
         log("  [i] 按位点切分：" + " ".join(f"{per_atom[i]}{i + 1}" for i in dop_idx))
     else:
         dop_idx = [i for i, el in enumerate(per_atom) if el in sel]
-    host_idx = [i for i, el in enumerate(per_atom) if el not in sel]
+    if site_idx is not None:
+        _dop_set = set(dop_idx)
+        host_idx = [i for i in range(total) if i not in _dop_set]
+    else:
+        host_idx = [i for i, el in enumerate(per_atom) if el not in sel]
     if not dop_idx:
         log(f"  [-] {calc_dir.name}: 结构里没有掺杂元素 {' '.join(sorted(sel))}"
             f"（现有 {' '.join(dict.fromkeys(per_atom))}）")
@@ -1028,69 +1033,80 @@ def run_cdd3_workflow(args=None):
                       "若要做三分量，程序会用掺杂结构来切")
         print(f"[*] 掺杂模型：CONTCAR2 = {' '.join(dopant_sel)}，CONTCAR1 = 其余原子")
 
-        # ---- 掺杂元素确定之后，再问要不要与未掺杂参考做位点比对 ----
-        do_site, ref_dir = (False, None)
-        if ref_sel:
-            ref_dir = Path(ref_sel)
-            if not ref_dir.is_absolute():
-                ref_dir = root / ref_dir
-            do_site = True
-        else:
-            do_site, ref_dir = ask_siteref(root, dopant_sel, interactive=True)
-        if do_site and ref_dir is not None:
-            if not Path(ref_dir).exists():
-                print(f"[-] 参考目录不存在: {ref_dir}")
-                return 1
-            ref_dir = _resolve_dir(ref_dir)
-            if Path(ref_dir).resolve() == root:
-                print("[-] 参考目录不能就是当前目录（当前是掺杂结构）")
-                return 1
-            print(f"\n[*] 掺杂（当前）: {root}")
-            print(f"[*] 未掺杂参考  : {ref_dir}")
-            status, rows = siteref_pair(root, ref_dir, radius=radius_sel,
-                                       out_dir=root / "cdd")
-            print(f"\n[√] {status}")
-            if rows:
-                print("    掺位点对应表（掺杂物 ↔ 母体被替换的原子）：")
-                for i, d_el, j, p_el, dist, q in rows:
-                    print(f"      {d_el}{i:<4d} ↔ {p_el}{j:<4d}  偏差 {dist:.3f} Å   "
-                          f"球内 ΔQ = {q:+.4f} e")
-                print(f"    结果目录: {root / 'cdd'}/")
-                print("      CHGCAR          Δρ = ρ(掺杂) − ρ(未掺杂)（可直接用 VESTA 看）")
-                print("      delta.cube      同上，cube 格式（VESTA/VMD 直接打开）")
-                print("      SITE_MAP.txt    位点对应表 + 全胞积分")
-                print("      site_charge.csv 每个掺位点的球内电荷转移")
+        # ---- 按位点切分：只用掺杂结构的 CONTCAR 定位"被取代的是哪个原子" ----
+        sites_sel = None
+        ref_contcar = ref_sel
+        if ref_contcar is None:
+            print("\n[*] 按位点切分（可选）——")
+            print("     给一份**掺杂结构**的 CONTCAR，程序按分数坐标找出它里面掺杂物"
+                  "对应当前结构的哪个原子，")
+            print("     然后 cdd/CONTCAR1 = 扣掉该原子的宿主、CONTCAR2 = 该原子本身。"
+                  "只读 CONTCAR，不用它的 CHGCAR/POTCAR。")
+            ans = input("  [?] 是否按位点切分？(y/n, 回车默认 n): ").strip().lower()
+            if ans == "y":
+                raw = input("  [?] 掺杂结构的 CONTCAR 路径（如 ../nfpp_In/CONTCAR）: ").strip()
+                ref_contcar = raw or None
 
-            # ---- 可选：按该位点建三分量差分（CONTCAR1 = 扣掉该原子，CONTCAR2 = 该原子本身）----
-            ans3 = input("\n  [?] 是否再按该位点做**三分量**差分"
-                         "（cdd/CONTCAR1 = 扣掉该原子，CONTCAR2 = 该原子本身，需提交两个单点）？"
-                         "(y/n, 回车默认 n): ").strip().lower()
-            if ans3 == "y":
-                at_idx = rows[0][0] - 1        # 0 基下标（掺杂结构里那个掺杂物）
-                doped_path = Path(ref_dir) if (Path(ref_dir) / "CONTCAR").exists() else root
-                if not (Path(ref_dir) / "CONTCAR").exists():
-                    # 当前目录就是掺杂结构
-                    doped_path = root
-                got_build = build_one(doped_path, submit=True, task=TASK_DOPED,
-                                      dopants=[rows[0][1]], sites=[at_idx])
-                if got_build is None:
-                    print("[-] 三分量目录创建失败")
-                    return 1
-                print(f"\n[√] 已在 {doped_path}/cdd/ 建好 CONTCAR1（扣掉 "
-                      f"{rows[0][1]}{rows[0][0]}）与 CONTCAR2（该原子本身），并提交两个单点")
-                print("    两份 CHGCAR 算完后执行：")
-                print(f"        cd {doped_path}")
-                print("        python vaspflow.py cdd --diff --depth=0")
-                print("    差分 = 整体 − CONTCAR1 − CONTCAR2")
-            print("=" * 92)
-            return 0 if rows else 1
+        if ref_contcar:
+            ref_path = Path(ref_contcar).expanduser()
+            if not ref_path.is_absolute():
+                ref_path = root / ref_path
+            ref_poscar = ref_path / "CONTCAR" if ref_path.is_dir() else ref_path
+            if not ref_poscar.exists():
+                print(f"[-] 找不到 {ref_poscar}")
+                return 1
+            got_cur = _read_poscar_full(root / "CONTCAR")
+            got_ref = _read_poscar_full(ref_poscar)
+            if got_cur is None or got_ref is None:
+                print("[-] CONTCAR 解析失败")
+                return 1
+            _c1, cell_cur, el_cur, ct_cur, cart_cur = got_cur
+            _c2, cell_ref, el_ref, ct_ref, cart_ref = got_ref
+            if sum(ct_cur) != sum(ct_ref):
+                print(f"[-] 原子数不同（当前 {sum(ct_cur)} vs 参考 {sum(ct_ref)}），不是取代关系")
+                return 1
+
+            extra_ref = [e for e in dict.fromkeys(el_ref) if e not in set(el_cur)]
+            extra_cur = [e for e in dict.fromkeys(el_cur) if e not in set(el_ref)]
+            if not extra_ref and not extra_cur:
+                print("[-] 两边元素种类完全相同，没有取代关系，无法定位位点")
+                return 1
+            per_cur = _per_atom(el_cur, ct_cur)      # 逐原子元素序列（长度 = 原子数）
+            per_ref = _per_atom(el_ref, ct_ref)
+            if extra_ref:
+                # 参考结构里多出元素 -> 参考是掺杂、当前是母体；掺杂物对应当前结构的原子
+                mapping, _ex = match_dopant_sites(cell_cur, per_cur, cart_cur,
+                                                  per_ref, cart_ref)
+                sites_sel = [j for (_i, _de, j, _pe, _d) in mapping]
+                pairs = [(f"{de}{i + 1}", f"{pe}{j + 1}", d)
+                         for (i, de, j, pe, d) in mapping]
+                print(f"  [i] 参考结构含 {' '.join(extra_ref)} → 视为掺杂结构")
+            else:
+                mapping, _ex = match_dopant_sites(cell_ref, per_ref, cart_ref,
+                                                  per_cur, cart_cur)
+                sites_sel = [i for (i, _de, _j, _pe, _d) in mapping]
+                pairs = [(f"{de}{i + 1}", f"{pe}{j + 1}", d)
+                         for (i, de, j, pe, d) in mapping]
+                print(f"  [i] 当前结构含 {' '.join(extra_cur)} → 视为掺杂结构")
+            if not sites_sel:
+                print("[-] 没有定位到掺杂物对应的原子")
+                return 1
+            print("  [√] 位点对应（掺杂物 ↔ 当前结构中被取代的原子）：")
+            for dop, host, dist in pairs:
+                print(f"      {dop:<6s} ↔ {host:<6s}  偏差 {dist:.3f} Å")
+            print(f"  [i] 将按位点切分：CONTCAR1 = 扣掉 "
+                  f"{', '.join(f'第{s + 1}个原子' for s in sites_sel)}，"
+                  f"CONTCAR2 = 该原子本身（POTCAR/KPOINTS/INCAR/脚本全部继承当前目录）")
+        else:
+            print("[*] 掺杂模型：CONTCAR2 = 你说的元素本身，CONTCAR1 = 其余原子")
+
     else:
         print("[*] 表面模型：基底取上层干净 CONTCAR，分子按元素计数差切出")
 
     built = []
     for d in dirs:
         got = build_one(d, submit=submit, task=task_sel,
-                        dopants=dopant_sel, nmol=nmol_sel)
+                        dopants=dopant_sel, nmol=nmol_sel, sites=sites_sel)
         if got is not None:
             built.append(got)
     print(f"\n[√] 准备了 {len(built)} 个 cdd 目录")
