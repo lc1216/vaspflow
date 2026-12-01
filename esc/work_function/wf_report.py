@@ -121,25 +121,71 @@ def planar_profile(tdir: Path, axis_idx=2):
     return z, prof, zmax, L, cart[:, axis_idx]
 
 
-def vacuum_level(tdir: Path, axis_idx=2):
-    """从 LOCPOT 提取真空能级（平面平均在真空中段的平台值）。"""
+def vacuum_levels(tdir: Path, axis_idx=2, flat_tol=0.02, min_width=2.0):
+    """找出真空区里的**所有**平台，按离表面由近到远返回。
+
+    非对称 slab 开 LDIPOL 后，真空里会有一个由板极矩引起的**电势阶跃**，
+    于是出现两个平台：
+
+        [slab] | 平台①（吸附物这一侧） ─阶跃─ 平台②（对侧/裸面）
+
+    两者都对应真实表面，差值是 slab 的偶极矩（≈两侧功函数之差）。
+    取哪一侧取决于要报告哪个表面 —— 必须取平台，不能取平均值。
+
+    返回 (levels, note)，levels 是 [(z_center, V), …]（按 z 从小到大）。
+    """
     got = planar_profile(tdir, axis_idx)
     if got is None:
         return None, "LOCPOT 或 POSCAR 读取失败"
-    _z, prof, zmax, L, _zatom = got
+    z, prof, zmax, L, _zatom = got
     length = len(prof)
-    # 真空区间在原子最高点之上；取其上 20%~80% 作为平台
-    lo = min(max(zmax + 0.15 * (L - zmax), 0.0), L)
-    hi = L
-    if hi - lo < 1.0:
-        return None, f"真空区太薄（{hi-lo:.2f} Å）"
-    a = int(np.floor(lo / L * length))
-    b = int(np.ceil(hi / L * length))
-    a = max(0, min(a, length - 2)); b = max(a + 1, min(b, length))
-    seg = prof[a:b]
-    q1, q3 = int(len(seg) * 0.2), max(int(len(seg) * 0.8), 1)
-    plat = seg[q1:q3] if len(seg[q1:q3]) > 0 else seg
-    return float(plat.mean()), f"平台 {a}-{b} of {length}"
+    # 只看原子最高点之上的真空区
+    start = min(max(zmax + 0.1 * (L - zmax), 0.0), L)
+    if L - start < 1.0:
+        return None, f"真空区太薄（{L - start:.2f} Å）"
+
+    a0 = max(0, min(int(np.floor(start / L * length)), length - 2))
+    seg = prof[a0:]
+    zseg = z[a0:]
+    if len(seg) < 8:
+        return None, "真空区采样点太少"
+
+    # 把曲线切成"平坦段"，合并过短的段
+    flat = np.abs(np.gradient(seg, zseg)) < flat_tol      # eV/Å
+    segments = []
+    k = 0
+    while k < len(flat):
+        if not flat[k]:
+            k += 1
+            continue
+        j = k
+        while j + 1 < len(flat) and flat[j + 1]:
+            j += 1
+        width = float(zseg[j] - zseg[k])
+        if width >= min_width:
+            segments.append((k, j, float(np.mean(seg[k:j + 1])),
+                             float(0.5 * (zseg[k] + zseg[j]))))
+        k = j + 1
+
+    if not segments:
+        return None, f"真空区没有找到平坦平台（{L - start:.1f} Å 内）"
+
+    levels = [(zc, value) for _k, _j, value, zc in segments]
+    note = "平台 " + ", ".join(f"{zc:.1f}Å→{value:.3f}eV" for zc, value in levels)
+    return levels, note
+
+
+def vacuum_level(tdir: Path, axis_idx=2):
+    """取**紧贴表面**的那个平台（吸附物一侧）作为真空能级。
+
+    返回 (V_vac, note)。非对称 slab 请优先用 vacuum_levels() 看两侧。
+    """
+    levels, note = vacuum_levels(tdir, axis_idx)
+    if levels is None:
+        return None, note
+    zc, value = levels[0]
+    extra = f"；共 {len(levels)} 个平台" if len(levels) > 1 else ""
+    return value, f"{note}（取最靠近表面的平台，z={zc:.1f} Å）{extra}"
 
 
 def run_wf_report_workflow(args=None):
@@ -147,8 +193,11 @@ def run_wf_report_workflow(args=None):
     args = list(args or [])
     root = Path(".")
     dir_name = None
+    use_far = False
     for a in args:
-        if a.startswith("--dir="):
+        if a in ("--far", "--back"):
+            use_far = True
+        elif a.startswith("--dir="):
             dir_name = a.split("=", 1)[1].strip().rstrip("/")
         elif a == "--sol":
             dir_name = "wf_sol"
@@ -159,6 +208,8 @@ def run_wf_report_workflow(args=None):
 
     print("\n" + "=" * 92)
     print(f" 📊 VASPFLOW WF REPORT: 功函数汇总  ➡️  {root.resolve()}")
+    if use_far:
+        print("[*] 使用**对侧**（远离吸附物那一面）的真空平台")
     print("=" * 92)
 
     series = _find_series(root, 1)
@@ -213,7 +264,17 @@ def run_wf_report_workflow(args=None):
         axis_idx = 2
         if cell is not None and cart is not None:
             axis_idx, _name, _gap = detect_vacuum_axis(cell, cart)
-        e_vac, note = vacuum_level(tdir, axis_idx)
+        _levels, _note = vacuum_levels(tdir, axis_idx)
+        if _levels is None:
+            e_vac, note = None, _note
+        else:
+            # 非对称 slab 开 LDIPOL 后真空里有两个平台：近表（吸附物一侧）与对侧。
+            # 默认取近表平台；--far 取对侧（裸面）。
+            _pick = _levels[-1] if use_far else _levels[0]
+            e_vac = _pick[1]
+            note = _note
+            if len(_levels) > 1:
+                note += "（取" + ("对侧" if use_far else "近表") + "平台）"
         # 标注母计算是否收敛（不收敛也照常出功函数，只是备注里写明）
         try:
             if inspect_calc_dir(d)["state"] != STATE_OK:
