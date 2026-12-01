@@ -69,22 +69,72 @@ def chg_profile(chgcar: Path, poscar: Path, axis_idx=None):
     return z, rho, zmax, L, np.asarray(cart)[:, axis_idx]
 
 
+AXIS_NAMES = ("a", "b", "c")
+AXIS_LABEL = ("A", "B", "C")
+
+
+def axis_lengths(cell):
+    """三个晶轴的长度（Å）。"""
+    cell = np.asarray(cell, dtype=float)
+    return [float(np.linalg.norm(cell[i])) for i in range(3)]
+
+
+def ask_axis(poscar: Path, default_idx=None, interactive=True, log=print):
+    """问沿哪个晶轴做平面平均，并列出 a/b/c 各自的长度。
+
+    返回 0/1/2（对应 a/b/c）；命令行已指定或非交互时返回 default_idx。
+    """
+    cell, _el, _ct, cart = read_poscar_geometry(poscar)
+    if cell is None:
+        return 2 if default_idx is None else default_idx
+    lens = axis_lengths(cell)
+    vac_idx = 2
+    if cart is not None:
+        try:
+            vac_idx, _name, _gap = detect_vacuum_axis(cell, cart)
+        except Exception:
+            vac_idx = 2
+    if default_idx is None:
+        default_idx = vac_idx
+    if not interactive:
+        return default_idx
+
+    log("\n[*] 沿哪个晶轴做平面平均？（长度取自 POSCAR 晶胞）")
+    for i in range(3):
+        tag = "   ← 真空轴（推荐）" if i == vac_idx else ""
+        log(f"      [{i + 1}] {AXIS_NAMES[i]} 轴   长度 {lens[i]:>8.3f} Å{tag}")
+    raw = input(f"  [?] 选择 (1/2/3 或 a/b/c，回车默认 "
+                f"{AXIS_NAMES[default_idx]}={lens[default_idx]:.3f} Å): ").strip().lower()
+    if not raw:
+        return default_idx
+    if raw in ("1", "a"):
+        return 0
+    if raw in ("2", "b"):
+        return 1
+    if raw in ("3", "c"):
+        return 2
+    log(f"  [!] 无法识别 {raw}，用 {AXIS_NAMES[default_idx]}")
+    return default_idx
+
+
 def plot_one(chgcar: Path, poscar: Path, out_name="chg_profile", integrate=False,
-             dpi=300, log=print):
+             dpi=300, log=print, axis_idx=None):
     """画一个 CHGCAR 的曲线，返回 (状态, 生成文件列表)。已有同名文件会被覆盖。"""
     if not chgcar.exists():
         return "缺少 CHGCAR", []
     if not poscar.exists():
         return "缺少 POSCAR", []
-    got = chg_profile(chgcar, poscar)
+    got = chg_profile(chgcar, poscar, axis_idx=axis_idx)
     if got is None:
         return "CHGCAR/POSCAR 解析失败", []
     z, rho, zmax, L, zatom = got
 
     cell_p, _el, _ct, cart = read_poscar_geometry(poscar)
-    axis_idx, axis_name = 2, "Z"
-    if cell_p is not None and cart is not None:
-        axis_idx, axis_name, _gap = detect_vacuum_axis(cell_p, cart)
+    if axis_idx is None:
+        axis_idx = 2
+        if cell_p is not None and cart is not None:
+            axis_idx, _n, _gap = detect_vacuum_axis(cell_p, cart)
+    axis_name = AXIS_LABEL[axis_idx]
 
     # 网格步长（用于把"平均密度"换成"每层积分电荷"）
     dz = L / len(z)
@@ -177,6 +227,7 @@ def run_chg_plot_workflow(args=None):
     integrate = False
     dpi = 300
     depth_sel = None
+    axis_sel = None         # 0/1/2 = a/b/c；None 表示交互选择
     name_sel = None
     list_only = False
     for a in args:
@@ -190,6 +241,14 @@ def run_chg_plot_workflow(args=None):
             depth_sel = int(a.split("=", 1)[1])
         elif a in ("--list", "-l"):
             list_only = True
+        elif a.startswith("--axis="):
+            _raw = a.split("=", 1)[1].strip().lower()
+            _map = {"a": 0, "b": 1, "c": 2, "1": 0, "2": 1, "3": 2,
+                    "x": 0, "y": 1, "z": 2}
+            if _raw in _map:
+                axis_sel = _map[_raw]
+            else:
+                print(f"  [!] --axis 只支持 a/b/c（或 1/2/3），收到 {_raw}，将改为交互选择")
         elif a.startswith("--name="):
             name_sel = a.split("=", 1)[1]
         elif not a.startswith("-"):
@@ -201,7 +260,9 @@ def run_chg_plot_workflow(args=None):
 
     # ---- 单目录 ----
     if (root / "CHGCAR").exists():
-        status, made = plot_one(root / "CHGCAR", root / "POSCAR", out_name, integrate, dpi)
+        _ax = axis_sel if axis_sel is not None else ask_axis(root / "POSCAR")
+        status, made = plot_one(root / "CHGCAR", root / "POSCAR", out_name, integrate,
+                                dpi, axis_idx=_ax)
         if status not in ("ok", "ok（仅 csv）"):
             print(f"[-] {status}")
             return 1
@@ -281,11 +342,16 @@ def run_chg_plot_workflow(args=None):
             return 1
 
     labels = unique_labels(root, dirs)
+    if axis_sel is None:
+        _first_poscar = next((d / "POSCAR" for d in dirs if (d / "POSCAR").exists()), None)
+        axis_sel = ask_axis(_first_poscar) if _first_poscar is not None else 2
+        print(f"  [√] 全部目录统一沿 {AXIS_NAMES[axis_sel]} 轴（长度以各自晶胞为准）")
     print(f"[*] 找到 {len(dirs)} 个 CHGCAR，逐个处理：")
     done, skipped, all_made = [], [], []
     for d, lab in zip(dirs, labels):
         overwrite = (d / f"{out_name}.csv").exists() or (d / f"{out_name}.png").exists()
-        status, made = plot_one(d / "CHGCAR", d / "POSCAR", out_name, integrate, dpi)
+        status, made = plot_one(d / "CHGCAR", d / "POSCAR", out_name, integrate, dpi,
+                                axis_idx=axis_sel)
         tag = "（覆盖已有）" if overwrite else ""
         if made:
             print(f"  [√] {lab}{tag}")
