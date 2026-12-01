@@ -271,6 +271,77 @@ def _raw_split(raw: str):
     return [x for x in raw.replace(",", " ").replace("，", " ").split() if x]
 
 
+def _fmt_bytes(n):
+    for unit in ("B", "KB", "MB", "GB", "TB"):
+        if n < 1024 or unit == "TB":
+            return f"{n:.1f} {unit}"
+        n /= 1024.0
+
+
+def _make_progress(total_bytes, log=print):
+    """返回 update(nbytes, label)：终端下画一条单行进度条，重定向时按文件打点。"""
+    import sys
+    import time
+
+    stream = sys.stdout
+    is_tty = bool(getattr(stream, "isatty", lambda: False)())
+    state = {"done": 0, "t": 0.0, "label": "", "pct": -10.0}
+
+    def update(nbytes, label=""):
+        state["done"] += nbytes
+        now = time.time()
+        frac = (state["done"] / total_bytes) if total_bytes else 1.0
+        frac = min(max(frac, 0.0), 1.0)
+        if is_tty:
+            if (now - state["t"]) < 0.12 and nbytes:
+                return
+            state["t"] = now
+            width = 28
+            filled = int(frac * width)
+            bar = "█" * filled + "░" * (width - filled)
+            line = (f"\r      [{bar}] {frac * 100:5.1f}%  "
+                    f"{_fmt_bytes(state['done'])} / {_fmt_bytes(total_bytes)}  {label[:44]}")
+            stream.write(line + "   ")
+            stream.flush()
+        else:
+            # 重定向到日志时：换文件或每涨 10% 打一行，避免刷屏
+            pct = frac * 100.0
+            if label != state["label"] or pct - state["pct"] >= 10.0:
+                state["label"] = label
+                state["pct"] = pct
+                log(f"      ... {label}  {pct:5.1f}%  "
+                    f"{_fmt_bytes(state['done'])} / {_fmt_bytes(total_bytes)}")
+
+    def finish():
+        if is_tty:
+            stream.write("\r" + " " * 78 + "\r")
+            stream.flush()
+
+    return update, finish
+
+
+class _CountingReader:
+    """包一层文件对象，读多少就推进多少进度。"""
+
+    def __init__(self, fh, update, label):
+        self.fh = fh
+        self.update = update
+        self.label = label
+
+    def read(self, size=-1):
+        data = self.fh.read(size if (size and size > 0) else 8 * 1024 * 1024)
+        if data:
+            self.update(len(data), self.label)
+        return data
+
+
+def _add_with_progress(tf, path, arcname, update):
+    """把文件写进 tar，边写边推进进度条。"""
+    info = tf.gettarinfo(str(path), arcname=arcname)
+    with open(path, "rb") as fh:
+        tf.addfile(info, _CountingReader(fh, update, arcname))
+
+
 def pack_multi(root: Path, levels_map: dict, filenames, out_name=None, log=print):
     """跨多个层级打包指定文件名（mode 2）。
 
@@ -297,13 +368,29 @@ def pack_multi(root: Path, levels_map: dict, filenames, out_name=None, log=print
         depths = "-".join(str(d) for d in sorted(levels_map))
         out_name = f"{base}_depth{depths}.tar.gz"
     out = root / out_name
-    total = 0
-    with tarfile.open(out, "w:gz") as tf:
-        for p, arc in targets:
-            tf.add(p, arcname=arc)
-            total += p.stat().st_size
-
+    sizes = [(p.stat().st_size, p, arc) for p, arc in targets]
+    planned = sum(s for s, _p, _a in sizes)
     log("")
+    log(f"[*] 计划打包 {len(targets)} 个文件，原始合计 {_fmt(planned)}：")
+    for i, (s, p, arc) in enumerate(sizes, 1):
+        log(f"      [{i}/{len(targets)}] {arc:<52s} {_fmt(s):>10s}")
+    level = 1 if planned > 200 * 1024 * 1024 else 6
+    if planned > 200 * 1024 * 1024:
+        log("[i] 总量 >200 MB，gzip 用 1 级压缩（快很多，体积略大）")
+    log("[*] 开始打包…")
+
+    import time as _time
+
+    t0 = _time.time()
+    total = 0
+    update, finish = _make_progress(planned, log=log)
+    with tarfile.open(out, "w:gz", compresslevel=level) as tf:
+        for _s, p, arc in sizes:
+            _add_with_progress(tf, p, arc, update)
+            total += _s
+    finish()
+
+    log(f"      用时 {_time.time() - t0:.1f}s")
     log(f"[√] 已打包: {out}")
     log(f"      {len(targets)} 个文件，原始 {_fmt(total)} → 压缩后 {_fmt(out.stat().st_size)}")
     by_depth = {}
@@ -533,22 +620,34 @@ def _pack_main(args=None):
         for idx, arc in enumerate(arcnames(root, dirs, fn)):
             plan[(idx, fn)] = arc
 
-    with tarfile.open(out, "w:gz") as tf:
+    import time as _time
+
+    _planned = 0
+    for idx, d in enumerate(dirs):
+        for fn in chosen:
+            _p = d / fn
+            if _p.exists():
+                _planned += _p.stat().st_size
+    _level = 1 if _planned > 200 * 1024 * 1024 else 6
+    print(f"\n[*] 开始打包 {len(dirs)} 个目录 × {len(chosen)} 个文件"
+          f"（原始合计 {_fmt(_planned)}）")
+    _t0 = _time.time()
+    _update, _finish = _make_progress(_planned, log=print)
+    with tarfile.open(out, "w:gz", compresslevel=_level) as tf:
         for idx, d in enumerate(dirs):
             for fn in chosen:
                 pth = d / fn
                 if not pth.exists():
                     missing_all.append(str(pth.relative_to(root)))
                     continue
-                tf.add(pth, arcname=str(plan[(idx, fn)]))
+                _add_with_progress(tf, pth, str(plan[(idx, fn)]), _update)
                 total += pth.stat().st_size
                 packed += 1
         for e in extra_files:
-            if not e.exists():
-                continue
-            tf.add(e, arcname=e.name)          # 合并表放在包内根目录
-            total += e.stat().st_size
-            packed += 1
+            if e.exists():
+                _add_with_progress(tf, e, e.name, _update)
+    _finish()
+    print(f"      用时 {_time.time() - _t0:.1f}s")
 
     print(f"\n[√] 已打包: {out}")
     print(f"      {packed} 个文件，原始 {_fmt(total)} → 压缩后 {_fmt(out.stat().st_size)}")
