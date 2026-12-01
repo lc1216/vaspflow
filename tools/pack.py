@@ -320,6 +320,51 @@ def _make_progress(total_bytes, log=print):
     return update, finish
 
 
+def _open_tar(out: Path, choice: str, level: int = 6):
+    """按选择的压缩方式打开 tar，返回 (tf, finalize)。
+
+    choice:
+        none  -> 纯 tar（不压缩，最快，体积大）
+        fast  -> gzip 1 级
+        gzip  -> gzip 指定 level（默认 6）
+        pigz  -> 系统的 pigz（多线程 gzip，需要已安装）
+        zstd  -> 系统的 zstd（比 gzip 快很多，需要已安装）
+    """
+    import shutil
+    import subprocess as sp
+
+    if choice == "pigz" and shutil.which("pigz"):
+        proc = sp.Popen(["pigz", f"-{max(1, min(level, 9))}", "-c", "-p", "0"],
+                        stdin=sp.PIPE, stdout=open(out, "wb"))
+        tf = tarfile.open(fileobj=proc.stdin, mode="w|")
+
+        def finalize():
+            tf.close()
+            proc.stdin.close()
+            proc.wait()
+
+        return tf, finalize
+
+    if choice == "zstd" and shutil.which("zstd"):
+        proc = sp.Popen(["zstd", "-3", "-T0", "-o", str(out), "-f"],
+                        stdin=sp.PIPE)
+        tf = tarfile.open(fileobj=proc.stdin, mode="w|")
+
+        def finalize():
+            tf.close()
+            proc.stdin.close()
+            proc.wait()
+
+        return tf, finalize
+
+    if choice == "none":
+        tf = tarfile.open(out, "w")
+        return tf, tf.close
+
+    tf = tarfile.open(out, "w:gz", compresslevel=level)
+    return tf, tf.close
+
+
 class _CountingReader:
     """包一层文件对象，读多少就推进多少进度。"""
 
@@ -342,7 +387,8 @@ def _add_with_progress(tf, path, arcname, update):
         tf.addfile(info, _CountingReader(fh, update, arcname))
 
 
-def pack_multi(root: Path, levels_map: dict, filenames, out_name=None, log=print):
+def pack_multi(root: Path, levels_map: dict, filenames, out_name=None, log=print,
+               compress=None):
     """跨多个层级打包指定文件名（mode 2）。
 
     levels_map: {depth: [dirs...]}
@@ -363,34 +409,44 @@ def pack_multi(root: Path, levels_map: dict, filenames, out_name=None, log=print
         log("  [!] 选中的层级里没有这些文件")
         return 1
 
+    sizes = [(p.stat().st_size, p, arc) for p, arc in targets]
+    planned = sum(s for s, _p, _a in sizes)
+    level = 1 if planned > 200 * 1024 * 1024 else 6
+    mode_name = compress or ("fast" if planned > 200 * 1024 * 1024 else "gzip")
+    if mode_name == "fast":
+        level, mode_name = 1, "gzip"
+
     if out_name is None:
         base = "_".join(filenames) if len(filenames) <= 2 else f"{len(filenames)}files"
         depths = "-".join(str(d) for d in sorted(levels_map))
-        out_name = f"{base}_depth{depths}.tar.gz"
+        _ext = ".tar" if mode_name == "none" else (
+            ".tar.zst" if mode_name == "zstd" else ".tar.gz")
+        out_name = f"{base}_depth{depths}{_ext}"
     out = root / out_name
-    sizes = [(p.stat().st_size, p, arc) for p, arc in targets]
-    planned = sum(s for s, _p, _a in sizes)
     log("")
     log(f"[*] 计划打包 {len(targets)} 个文件，原始合计 {_fmt(planned)}：")
     for i, (s, p, arc) in enumerate(sizes, 1):
         log(f"      [{i}/{len(targets)}] {arc:<52s} {_fmt(s):>10s}")
-    level = 1 if planned > 200 * 1024 * 1024 else 6
-    if planned > 200 * 1024 * 1024:
-        log("[i] 总量 >200 MB，gzip 用 1 级压缩（快很多，体积略大）")
-    log("[*] 开始打包…")
+    if planned > 200 * 1024 * 1024 and compress is None:
+        log("[i] 总量 >200 MB，默认 gzip 1 级；要更快可加 --no-compress 或 --compress=pigz")
+    _hint = {"none": "不压缩（最快）", "gzip": f"gzip {level} 级",
+             "pigz": "pigz 多线程", "zstd": "zstd 多线程"}
+    log(f"[*] 开始打包（{_hint.get(mode_name, mode_name)}）…")
 
     import time as _time
 
     t0 = _time.time()
     total = 0
     update, finish = _make_progress(planned, log=log)
-    with tarfile.open(out, "w:gz", compresslevel=level) as tf:
-        for _s, p, arc in sizes:
-            _add_with_progress(tf, p, arc, update)
-            total += _s
+    tf, finalize = _open_tar(out, mode_name, level)
+    for _s, p, arc in sizes:
+        _add_with_progress(tf, p, arc, update)
+        total += _s
+    finalize()
     finish()
 
-    log(f"      用时 {_time.time() - t0:.1f}s")
+    _dt = _time.time() - t0
+    log(f"      用时 {_dt:.1f}s（{planned / max(_dt, 1e-6) / 1e6:.1f} MB/s）")
     log(f"[√] 已打包: {out}")
     log(f"      {len(targets)} 个文件，原始 {_fmt(total)} → 压缩后 {_fmt(out.stat().st_size)}")
     by_depth = {}
@@ -414,6 +470,7 @@ def _pack_main(args=None):
     out_name = None
     mode_sel = None          # single / multi
     names_sel = None         # multi 模式的文件名列表
+    compress_sel = None      # none / fast / gzip / pigz / zstd
     levels_sel = None        # multi 模式的层级列表
     for a in args:
         if a.startswith("--depth="):
@@ -428,6 +485,12 @@ def _pack_main(args=None):
             names_sel = [x.strip() for x in _nm.replace("，", ",").split(",") if x.strip()]
         elif a.startswith("--out="):
             out_name = a.split("=", 1)[1]
+        elif a.startswith("--compress="):
+            compress_sel = a.split("=", 1)[1].strip().lower()
+        elif a in ("--no-compress", "--plain"):
+            compress_sel = "none"
+        elif a in ("--fast", "--quick"):
+            compress_sel = "fast"
         elif a.startswith("--mode="):
             mode_sel = a.split("=", 1)[1].strip().lower()
         elif a.startswith("--levels="):
@@ -525,7 +588,8 @@ def _pack_main(args=None):
             if not names_sel:
                 print("    未选择文件，退出")
                 return 0
-        return pack_multi(root, levels_map, names_sel, out_name, log=print)
+        return pack_multi(root, levels_map, names_sel, out_name, log=print,
+                          compress=compress_sel)
 
     # 选层级
     if depth is None:
@@ -611,7 +675,9 @@ def _pack_main(args=None):
         base = "_".join(chosen) if len(chosen) <= 2 else f"{len(chosen)}files"
         if extra_files:
             base += "_merged"
-        out_name = f"{base}_depth{depth}.tar.gz"
+        _ext = ".tar" if _mode == "none" else (
+            ".tar.zst" if _mode == "zstd" else ".tar.gz")
+        out_name = f"{base}_depth{depth}{_ext}"
     out = root / out_name
 
     total, packed, missing_all = 0, 0, []
@@ -629,6 +695,9 @@ def _pack_main(args=None):
             if _p.exists():
                 _planned += _p.stat().st_size
     _level = 1 if _planned > 200 * 1024 * 1024 else 6
+    _mode = compress_sel or ("fast" if _planned > 200 * 1024 * 1024 else "gzip")
+    if _mode == "fast":
+        _level, _mode = 1, "gzip"
     print(f"\n[*] 开始打包 {len(dirs)} 个目录 × {len(chosen)} 个文件"
           f"（原始合计 {_fmt(_planned)}）")
     _t0 = _time.time()
