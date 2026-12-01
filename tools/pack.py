@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""wf pack —— 在体系根目录（如 CIF）下按层级扫描"每个目录都存在的文件"，可选打包。
+"""pack —— 辅助工具：在任意根目录下按层级扫描文件，提取打包。
 
 两种层级
 
@@ -266,7 +266,57 @@ def _fmt(n):
     return f"{n/1024**3:.2f} GB"
 
 
-def _wf_pack_main(args=None):
+def _raw_split(raw: str):
+    """把 "CHGCAR POSCAR,INCAR" 拆成文件名列表。"""
+    return [x for x in raw.replace(",", " ").replace("，", " ").split() if x]
+
+
+def pack_multi(root: Path, levels_map: dict, filenames, out_name=None, log=print):
+    """跨多个层级打包指定文件名（mode 2）。
+
+    levels_map: {depth: [dirs...]}
+    filenames : ["CHGCAR", "POSCAR", ...]
+
+    包内路径保留相对 root 的完整层级，避免不同深度的同名文件互相覆盖。
+    """
+    import tarfile
+
+    targets = []
+    for depth in sorted(levels_map):
+        for d in levels_map[depth]:
+            for fn in filenames:
+                p = Path(d) / fn
+                if p.is_file() and p.stat().st_size > 0:
+                    targets.append((p, str(p.relative_to(root))))
+    if not targets:
+        log("  [!] 选中的层级里没有这些文件")
+        return 1
+
+    if out_name is None:
+        base = "_".join(filenames) if len(filenames) <= 2 else f"{len(filenames)}files"
+        depths = "-".join(str(d) for d in sorted(levels_map))
+        out_name = f"{base}_depth{depths}.tar.gz"
+    out = root / out_name
+    total = 0
+    with tarfile.open(out, "w:gz") as tf:
+        for p, arc in targets:
+            tf.add(p, arcname=arc)
+            total += p.stat().st_size
+
+    log("")
+    log(f"[√] 已打包: {out}")
+    log(f"      {len(targets)} 个文件，原始 {_fmt(total)} → 压缩后 {_fmt(out.stat().st_size)}")
+    by_depth = {}
+    for p, _arc in targets:
+        depth = len(p.relative_to(root).parts) - 1
+        by_depth[depth] = by_depth.get(depth, 0) + 1
+    log("      按层级: " + ", ".join(f"depth {k}: {v} 个" for k, v in sorted(by_depth.items())))
+    log("      包内保留相对路径（如 nfpp/cdd/CHGCAR），不会重名。")
+    log("=" * 92)
+    return 0
+
+
+def _pack_main(args=None):
     """wf pack [根目录] [--depth=N] [--name=LOCPOT] [--list] [--out=名字]"""
     args = list(args or [])
     root = Path(".")
@@ -275,13 +325,31 @@ def _wf_pack_main(args=None):
     list_only = False
     merge_csv = None
     out_name = None
+    mode_sel = None          # single / multi
+    names_sel = None         # multi 模式的文件名列表
+    levels_sel = None        # multi 模式的层级列表
     for a in args:
         if a.startswith("--depth="):
-            depth = int(a.split("=", 1)[1])
+            _raw = a.split("=", 1)[1]
+            if "," in _raw or " " in _raw:
+                levels_sel = [int(x) for x in _raw.replace(",", " ").split() if x.isdigit()]
+            else:
+                depth = int(_raw)
         elif a.startswith("--name="):
-            name = a.split("=", 1)[1]
+            _nm = a.split("=", 1)[1]
+            name = _nm
+            names_sel = [x.strip() for x in _nm.replace("，", ",").split(",") if x.strip()]
         elif a.startswith("--out="):
             out_name = a.split("=", 1)[1]
+        elif a.startswith("--mode="):
+            mode_sel = a.split("=", 1)[1].strip().lower()
+        elif a.startswith("--levels="):
+            levels_sel = [int(x) for x in a.split("=", 1)[1].replace(",", " ").split()
+                          if x.isdigit()]
+        elif a in ("--multi",):
+            mode_sel = "multi"
+        elif a in ("--single",):
+            mode_sel = "single"
         elif a in ("--list", "--dry-run", "-l"):
             list_only = True
         elif a == "--merge-csv":
@@ -292,10 +360,10 @@ def _wf_pack_main(args=None):
             root = Path(a)
 
     print("\n" + "=" * 92)
-    print(f" 📦 VASPFLOW WF PACK: 层级扫描与打包  ➡️  {root.resolve()}")
+    print(f" 📦 VASPFLOW PACK: 层级扫描与打包  ➡️  {root.resolve()}")
     print("=" * 92)
     print("[i] 提示：不需要交互时可一次性给全参数，例如")
-    print("      python vaspflow.py wf pack --depth=3 --name=wf_report.csv --merge-csv")
+    print("      python vaspflow.py pack --depth=3 --name=wf_report.csv --merge-csv")
 
 
     if not root.is_dir():
@@ -327,9 +395,50 @@ def _wf_pack_main(args=None):
         print("\n[i] --list 只列出，未打包。指定层级与文件即可打包，例如：")
         for d, _dirs, cand in levels:
             first = sorted(cand.items(), key=lambda kv: (-kv[1], kv[0]))[0][0]
-            print(f"      python vaspflow.py wf pack --depth={d} --name={first}")
+            print(f"      python vaspflow.py pack --depth={d} --name={first}")
         print("=" * 92)
         return 0
+
+    # ---------- 模式选择：单一层级 / 跨多个层级 ----------
+    if mode_sel is None and levels_sel is None:
+        print("\n[*] 打包模式 ——")
+        print("      [1] 单一层级：选一层，再从这一层的文件里挑几个打包")
+        print("      [2] 多层级：选几层（如 1 和 3），把每层里指定文件名的文件都打进去")
+        _mraw = input("  [?] 选择模式 (1/2, 回车默认 1): ").strip() or "1"
+        mode_sel = "multi" if _mraw == "2" else "single"
+    elif mode_sel is None:
+        mode_sel = "multi"
+
+    if mode_sel == "multi":
+        avail = [l[0] for l in levels]
+        if levels_sel is None:
+            print(f"\n[*] 可选的层级: {avail}")
+            _lraw = input("  [?] 要打包哪几层（空格或逗号分隔，如 1 3，回车默认全部）: ").strip()
+            levels_sel = ([int(x) for x in _lraw.replace(",", " ").split() if x.isdigit()]
+                          if _lraw else list(avail))
+        levels_sel = [d for d in levels_sel if d in avail]
+        if not levels_sel:
+            print(f"[-] 指定的层级都不存在。可选: {avail}")
+            return 1
+        levels_map = {l[0]: l[1] for l in levels if l[0] in levels_sel}
+        print(f"[*] 多层级模式：depth {', '.join(str(d) for d in sorted(levels_map))}"
+              f"（共 {sum(len(v) for v in levels_map.values())} 个目录）")
+
+        if not names_sel:
+            pool = set()
+            for d in levels_map.values():
+                for x in d:
+                    pool |= set(candidate_files([x]))
+            print(f"\n[*] 这些层级里出现过的文件（去重，共 {len(pool)} 个）：")
+            ordered = sorted(pool)
+            for i in range(0, len(ordered), 6):
+                print("      " + "  ".join(ordered[i:i + 6]))
+            _nraw = input("\n  [?] 要打包的文件名（空格或逗号分隔，如 CHGCAR POSCAR）: ").strip()
+            names_sel = [x for x in _raw_split(_nraw) if x]
+            if not names_sel:
+                print("    未选择文件，退出")
+                return 0
+        return pack_multi(root, levels_map, names_sel, out_name, log=print)
 
     # 选层级
     if depth is None:
@@ -453,10 +562,10 @@ def _wf_pack_main(args=None):
     return 0
 
 
-def run_wf_pack_workflow(args=None):
-    """wf pack 入口：Ctrl-C 时干净退出，不打印 traceback。"""
+def run_pack_workflow(args=None):
+    """pack 入口：Ctrl-C 时干净退出，不打印 traceback。"""
     try:
-        return _wf_pack_main(args)
+        return _pack_main(args)
     except KeyboardInterrupt:
         print("\n[!] 已取消（Ctrl-C）")
         return 130

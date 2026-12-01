@@ -52,6 +52,15 @@
 * `neb_traj`            : NEB 根目录执行（别名 `traj`）
 * `sym_energy [目录名]` : `sym/` 这类母容器执行；产出 `CONTCARs_results.tar.gz`（别名 `symen` / `defect_energy`）
 ---
+## 🧰 TOOL 模块（辅助工具）
+
+通用的小工具，和具体计算类型无关 —— 层级扫描、文件提取打包、报表合并。
+
+* `pack [根目录]`       : 扫出所有"按层级有文件"的目录，两种模式：
+    * 模式 1（默认）：**选一层**，再挑这一层里的几个文件打包
+    * 模式 2：**选几层**（如 1 和 3），把每层里指定文件名的文件都打进去（包内保留相对路径，不重名）
+    参数：`--mode=multi --levels=1,3 --name=CHGCAR,POSCAR --out=名字.tar.gz --list`
+
 ## 🔬 ESC 模块
 
 ### 电荷密度（chg / cdd）
@@ -95,7 +104,6 @@
 * `wf batch [容器]`     : 容器下需有 `<...>/CONTCAR`；交互选泛函与色散方法（整批统一，`--gga=PE|PS`、`--vdw[=…]`、`--novdw` 可跳过）；产出 `<子目录>/wf[_sol][_d3bj|_novdw…]/`
 * `wf report [容器]`    : 容器下需有 `<子目录>/wf*`（自动列出 `wf` / `wf_sol` / `wf_novdw` …，`--dir=` 可指定）；产出 `wf_report.csv` / `wf_report.md`；真空有多个平台时交互选 near/far
 * `wf plot [目录]`      : 有 `LOCPOT` 就单目录画；否则扫描其下 `*/wf` 与 `*/wf_*`，出现多种目录时交互选一类（`--dir=wf_sol` / `--all` 可跳过），逐个画并打包
-* `wf pack [根目录]`    : 体系根目录执行（如 `CIF/`）；逐层扫描共同文件并打包（`--depth=N` / `--name=X` / `--list`）
 ---
 ## 🎵 FREQ 模块
 * `freq [目录名]`       : 计算目录执行；交互选固定/放开模式（别名 `frequency`）

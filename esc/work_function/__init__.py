@@ -10,7 +10,6 @@
 from .wf import run_wf_workflow
 from .wf_batch import run_wf_batch_workflow
 from .wf_report import run_wf_report_workflow
-from .wf_pack import run_wf_pack_workflow
 from .wf_plot import run_wf_plot_workflow
 
 __all__ = [

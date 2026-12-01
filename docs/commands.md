@@ -788,107 +788,6 @@ PBEsol 时前面再加 `_sol`，例如 `wf_sol_d3bj/`。
 **不要求弛豫收敛**：只要子目录里有 `CONTCAR`（非空）就用它的几何算功函数，哪怕母计算标为「结束但未收敛」。输出里会标注 `弛豫未收敛（仍用 CONTCAR 的几何算功函数）`，报表的备注列也会带上 `弛豫未收敛`。只有既没有 `CONTCAR` 也没有 `POSCAR` 的目录才会被跳过。
 **说明**：`LDIPOL` 默认开启（与单目录 `wf` 一致）。若做对称平板、希望用未修正的真空能级，可在生成后把 `wf/INCAR` 里的 `LDIPOL` 关掉再算。
 
-#### `wf pack [根目录]` —— 分层扫描与打包
-**执行**：在**体系根目录**（如 `CIF/`）执行，**逐层**扫描并让你选层级。
-**层级**（以 CIF 为例，`<子目录>` 不限定叫 001）：
-| depth | 含义 | 例子 |
-|---|---|---|
-| 2 | 体系 / 子目录 | `Al/001` |
-| 3 | 分子目录 | `Al/001/H2O` |
-| **4** | **距离目录（常是中间层）** | `Al/001/H2O/d2.00` |
-| 5 | 功函数目录 | `Al/001/H2O/d2.00/wf` |
-
-工具对 1..5 每一层都算「该层所有目录的共同文件」，只保留非空的那几层，先把**可选层级**列出来，再按你选的层级列出共同文件（每个名字只列一次，带合计大小与覆盖数），最后打包到根目录。
-
-**参数**：`--depth=N` 直接指定层级（跳过选择）、`--name=X` 直接指定文件、`--list` 只列出全部层级与它们的共同文件、`--out=名字.tar.gz` 自定义输出名。
-**产出**：根目录下 `<名字>_depth<N>.tar.gz`。包内路径**不保留完整层级** —— 只留 `CIF` 下的一级文件夹名 + `d*` 距离层，其余中间层（`001`/`001_v2`/`H2O`/`wf`）压平：
-```
-Al/d2.00/LOCPOT   Al/d2.10/LOCPOT   Mo/d2.00/LOCPOT   TiO2/d2.00/LOCPOT
-```
-分子层（depth 3）则压平为 `<体系>/POSCAR`。重名时自动追加 `_2`、`_3`。原文件不删除。
-
-**报表合并（只对 csv 生效）**：如果打包的文件里有 `*.csv`（例如各体系的 `wf_report.csv`），打包后会询问是否额外整理成三张总表，写在**根目录**（原报表仍按原方式打包，互不影响）：
-- `wf_E_fermi.csv` —— 费米能级
-- `wf_E_vac.csv` —— 真空能级
-- `wf_work_function.csv` —— 功函数
-
-三张表是**宽表**：第一列表头为 `距离`，内容是纯数字（`2.00`、`2.10` …，按数值排序；不带 `d` 前缀），之后**每个体系占一列**（取 `CIF` 下的一级文件夹名），某体系缺某个构型时该格留空：
-```
-距离,Al,Mo,Nb,Ta,Ti_c,Ti_h,TiO2/001,TiO2/001_v2,V
-2.00,4.23916,4.18404,...
-2.10,4.25915,4.17186,...
-```
-列名取"最短唯一前缀"：通常就是 `CIF` 下的一级文件夹名；若同一体系存在多个子目录（如 `TiO2/001` 与 `TiO2/001_v2`），会自动展开成 `TiO2/001`、`TiO2/001_v2` 两列，互不覆盖。
-**这三张表同时会写进压缩包的根目录**（与各体系的原始报表并列），但也会在 `CIF` 下留一份明文副本。`--merge-csv` 强制合并、`--no-merge-csv` 强制不合并。
-```bash
-cd ~/vasp/wf/CIF
-python vaspflow.py wf pack --list                     # 看有哪些层级、各层有哪些共同文件
-python vaspflow.py wf pack --depth=4 --name=POSCAR    # 打中间层（各 d*/ 的 POSCAR）
-python vaspflow.py wf pack --depth=5 --name=LOCPOT    # 打 wf 层的 LOCPOT
-python vaspflow.py wf pack                            # 交互选层级与文件（回车默认最深层）
-```
-
-#### `wf plot [目录]` —— 平面平均静电势曲线
-**执行**：在 `wf/` 目录（或它的上级，会自动进入 `wf/`）执行。
-**作用**：把 `LOCPOT` 沿真空轴做平面平均得到 `V_avg(z)`，再减去 `OUTCAR` 的 `E_Fermi`，画出标准的功函数示意图：
-- 黑实线：`V_avg(z) − E_Fermi`
-- 红色虚线：`E_f`（= 0，因为已减去费米能级）
-- 灰色点线：真空能级平台
-- 竖直虚线：各原子层的 z 位置
-- 双箭头标注 `Φ`
-**产出**：`wf_potential.csv`（`z_Angstrom, V_avg_eV, V_minus_Ef_eV`）与 `wf_potential.png`（需要 matplotlib；缺失时只出 csv 并提示）。
-**参数**：`--both` 同时画 `V_avg`（灰）与 `V_avg − E_f`（黑），像 csv 里那样两条并排；`--shift=none` 图里只画绝对势（不减 `E_F`）；`--out=名字`；`--dpi=300`。
-**csv 内容与参数无关**：始终三列 `z_Angstrom, V_avg_eV, V_minus_Ef_eV`，两条曲线都在里面（二者只差一个常数 `E_Fermi`）。
-
-**两种模式（自动判断）**
-
-| 运行位置 | 行为 |
-|---|---|
-| `wf/` 里（有 `LOCPOT`+`OUTCAR`+`POSCAR`）| 只画这一份，产出 `wf_potential.csv` / `.png` |
-| 含一系列 `*/wf` 的目录（如 `H2O/`、`CIF/`）| 递归找所有含 `LOCPOT` 的 `wf/`，逐个画；然后把**生成的** `wf_potential.csv/.png` 打包成 `wf_potential_all.tar.gz` 放在**执行目录** |
-
-- 各 `wf/` 内的结果文件**保留不删**，压缩包里只放生成的 csv/png（不含 LOCPOT/OUTCAR 等原始文件）
-- 包内路径为「最短唯一前缀 / 文件名」，如 `d2.00/wf_potential.png`、`TiO2/001_v2/d2.00/wf_potential.png`
-- **重复执行会覆盖**同名结果（并提示「覆盖已有」）
-- **多种功函数目录**：同一构型下若同时存在 `wf/` 与 `wf_sol/`（甚至 `wf_xxx/`），会先按目录名分组让你选一类（回车默认数量最多的那类，`all` 绘制全部）；`--dir=wf_sol` 直接指定。选了 `wf_sol` 时输出名自动带后缀（`wf_potential_wf_sol.csv/.png`、`wf_potential_wf_sol_all.tar.gz`），不会和 `wf/` 的结果混淆
-- 缺 `LOCPOT`/`OUTCAR`/`POSCAR` 或没有 `E-fermi` 的 `wf/` 会被跳过并列出
-
-**批量模式额外产出（放在执行目录）**
-
-| 文件 | 内容 |
-|---|---|
-| `wf_potential_merged_raw.csv` | 第一列 `z_Angstrom`，之后每个 `d*` 占一列，值为**未扣**费米能级的绝对势 |
-| `wf_potential_merged_shifted.csv` | 同上，但每条曲线各自减去自己的 `E_Fermi` |
-| `wf_potential_merged.png` | 所有曲线叠加图（viridis 色带，红色虚线为 `E_f`）|
-
-这几份文件既留在执行目录，也会打进 `wf_potential_all.tar.gz` 的**根目录**；各 `wf/` 里的单条 `wf_potential.csv/.png` 仍然保留。
-```bash
-cd ~/vasp/wf/CIF/Al/001/H2O/d2.00
-python vaspflow.py wf plot            # 自动进 wf/
-# 得到 wf/wf_potential.png 与 wf/wf_potential.csv
-```
-
-#### `wf report [容器目录]` —— 功函数汇总报表
-**执行**：在同一容器目录执行（`wf batch` 的作业算完后）。
-**作用**：逐个读取 `<子目录>/wf/`：
-- `E_Fermi` ← `OUTCAR` 的 `E-fermi :`
-- `E_vacuum` ← `LOCPOT` 的**平面平均**在真空区的**平台值**（真空区 = 原子最高点之上，取其中段均值）
-- **功函数 = E_vacuum − E_Fermi**
-**产出**：容器目录下的 `wf_report.csv`（`config,E_fermi_eV,E_vac_eV,work_function_eV,note`）与 `wf_report.md`（带区间与平均值的表格）。
-**只出报表、不打包** —— 需要把各构型的 `LOCPOT` 收集起来时用 `wf pack --name=LOCPOT`（在体系根目录执行，保留完整层级）。
-**返回码**：全部成功 `0`，否则 `1`。
-```bash
-cd ~/vasp/wf/CIF/Mo/001/H2O
-python vaspflow.py wf batch --no-submit      # 先装配检查
-python vaspflow.py wf batch                  # 提交
-# 等作业算完
-python vaspflow.py wf report                 # 生成 wf_report.csv / .md
-```
-
-**执行**：默认输出目录 **`wf/`**。
-**作用**：表面静电势与功函数计算。自动定位真空层法向轴，开启 `LVHAR`/`LVTOT` 及对应方向的 `IDIPOL` 偶极矩修正。
-
-> 以下三个命令的代码在 `esc/charge_density/`（`chg_profile.py` / `cdd.py` / `cdd_delta.py`）。
 
 ### `cdd batch [容器]` · 别名 `cdd3` / `cdd_delta` / `cdd_sub` —— 三分量电荷密度差分
 **执行**：在 `d**` 的上两级（如 `Mo/001/H2O/`）执行，按层级选择 `d**` 层。
@@ -1164,3 +1063,139 @@ python vaspflow.py cdd --task=doped --dopant=In --ref=../nfpp_pristine --radius=
 **执行**：`python vaspflow.py help`；或直接 `python vaspflow.py`（不带参数）。
 **作用**：打印 `docs/help.md` 渲染出的彩色速查手册（超过一屏自动分页）。
 **进阶**：本详解手册即 `docs/commands.md`，速查版为 `docs/help.md`。
+
+## 🧰 TOOL 模块 — 辅助工具
+
+和具体计算类型无关的通用工具。`pack` 原属于 ESC 的功函数子模块，现已独立到这里
+（`wf pack` 仍可用，会提示改用 `pack`）。
+
+### `pack [根目录]` · 别名 `tool pack` —— 层级扫描与打包（TOOL 模块）
+**执行**：在**体系根目录**（如 `CIF/`）执行，**逐层**扫描并让你选层级。
+**层级**（以 CIF 为例，`<子目录>` 不限定叫 001）：
+| depth | 含义 | 例子 |
+|---|---|---|
+| 2 | 体系 / 子目录 | `Al/001` |
+| 3 | 分子目录 | `Al/001/H2O` |
+| **4** | **距离目录（常是中间层）** | `Al/001/H2O/d2.00` |
+| 5 | 功函数目录 | `Al/001/H2O/d2.00/wf` |
+
+工具对 1..5 每一层都算「该层所有目录的共同文件」，只保留非空的那几层，先把**可选层级**列出来，再按你选的层级列出共同文件（每个名字只列一次，带合计大小与覆盖数），最后打包到根目录。
+
+**参数**：`--depth=N` 直接指定层级（跳过选择）、`--name=X` 直接指定文件、`--list` 只列出全部层级与它们的共同文件、`--out=名字.tar.gz` 自定义输出名。
+**产出**：根目录下 `<名字>_depth<N>.tar.gz`。包内路径**不保留完整层级** —— 只留 `CIF` 下的一级文件夹名 + `d*` 距离层，其余中间层（`001`/`001_v2`/`H2O`/`wf`）压平：
+```
+Al/d2.00/LOCPOT   Al/d2.10/LOCPOT   Mo/d2.00/LOCPOT   TiO2/d2.00/LOCPOT
+```
+分子层（depth 3）则压平为 `<体系>/POSCAR`。重名时自动追加 `_2`、`_3`。原文件不删除。
+
+**报表合并（只对 csv 生效）**：如果打包的文件里有 `*.csv`（例如各体系的 `wf_report.csv`），打包后会询问是否额外整理成三张总表，写在**根目录**（原报表仍按原方式打包，互不影响）：
+- `wf_E_fermi.csv` —— 费米能级
+- `wf_E_vac.csv` —— 真空能级
+- `wf_work_function.csv` —— 功函数
+
+三张表是**宽表**：第一列表头为 `距离`，内容是纯数字（`2.00`、`2.10` …，按数值排序；不带 `d` 前缀），之后**每个体系占一列**（取 `CIF` 下的一级文件夹名），某体系缺某个构型时该格留空：
+```
+距离,Al,Mo,Nb,Ta,Ti_c,Ti_h,TiO2/001,TiO2/001_v2,V
+2.00,4.23916,4.18404,...
+2.10,4.25915,4.17186,...
+```
+列名取"最短唯一前缀"：通常就是 `CIF` 下的一级文件夹名；若同一体系存在多个子目录（如 `TiO2/001` 与 `TiO2/001_v2`），会自动展开成 `TiO2/001`、`TiO2/001_v2` 两列，互不覆盖。
+**这三张表同时会写进压缩包的根目录**（与各体系的原始报表并列），但也会在 `CIF` 下留一份明文副本。`--merge-csv` 强制合并、`--no-merge-csv` 强制不合并。
+```bash
+cd ~/vasp/wf/CIF
+python vaspflow.py pack --list                     # 看有哪些层级、各层有哪些共同文件
+python vaspflow.py pack --depth=4 --name=POSCAR    # 打中间层（各 d*/ 的 POSCAR）
+python vaspflow.py pack --depth=5 --name=LOCPOT    # 打 wf 层的 LOCPOT
+python vaspflow.py pack                            # 交互选层级与文件（回车默认最深层）
+```
+
+#### `wf plot [目录]` —— 平面平均静电势曲线
+**执行**：在 `wf/` 目录（或它的上级，会自动进入 `wf/`）执行。
+**作用**：把 `LOCPOT` 沿真空轴做平面平均得到 `V_avg(z)`，再减去 `OUTCAR` 的 `E_Fermi`，画出标准的功函数示意图：
+- 黑实线：`V_avg(z) − E_Fermi`
+- 红色虚线：`E_f`（= 0，因为已减去费米能级）
+- 灰色点线：真空能级平台
+- 竖直虚线：各原子层的 z 位置
+- 双箭头标注 `Φ`
+**产出**：`wf_potential.csv`（`z_Angstrom, V_avg_eV, V_minus_Ef_eV`）与 `wf_potential.png`（需要 matplotlib；缺失时只出 csv 并提示）。
+**参数**：`--both` 同时画 `V_avg`（灰）与 `V_avg − E_f`（黑），像 csv 里那样两条并排；`--shift=none` 图里只画绝对势（不减 `E_F`）；`--out=名字`；`--dpi=300`。
+**csv 内容与参数无关**：始终三列 `z_Angstrom, V_avg_eV, V_minus_Ef_eV`，两条曲线都在里面（二者只差一个常数 `E_Fermi`）。
+
+**两种模式（自动判断）**
+
+| 运行位置 | 行为 |
+|---|---|
+| `wf/` 里（有 `LOCPOT`+`OUTCAR`+`POSCAR`）| 只画这一份，产出 `wf_potential.csv` / `.png` |
+| 含一系列 `*/wf` 的目录（如 `H2O/`、`CIF/`）| 递归找所有含 `LOCPOT` 的 `wf/`，逐个画；然后把**生成的** `wf_potential.csv/.png` 打包成 `wf_potential_all.tar.gz` 放在**执行目录** |
+
+- 各 `wf/` 内的结果文件**保留不删**，压缩包里只放生成的 csv/png（不含 LOCPOT/OUTCAR 等原始文件）
+- 包内路径为「最短唯一前缀 / 文件名」，如 `d2.00/wf_potential.png`、`TiO2/001_v2/d2.00/wf_potential.png`
+- **重复执行会覆盖**同名结果（并提示「覆盖已有」）
+- **多种功函数目录**：同一构型下若同时存在 `wf/` 与 `wf_sol/`（甚至 `wf_xxx/`），会先按目录名分组让你选一类（回车默认数量最多的那类，`all` 绘制全部）；`--dir=wf_sol` 直接指定。选了 `wf_sol` 时输出名自动带后缀（`wf_potential_wf_sol.csv/.png`、`wf_potential_wf_sol_all.tar.gz`），不会和 `wf/` 的结果混淆
+- 缺 `LOCPOT`/`OUTCAR`/`POSCAR` 或没有 `E-fermi` 的 `wf/` 会被跳过并列出
+
+**批量模式额外产出（放在执行目录）**
+
+| 文件 | 内容 |
+|---|---|
+| `wf_potential_merged_raw.csv` | 第一列 `z_Angstrom`，之后每个 `d*` 占一列，值为**未扣**费米能级的绝对势 |
+| `wf_potential_merged_shifted.csv` | 同上，但每条曲线各自减去自己的 `E_Fermi` |
+| `wf_potential_merged.png` | 所有曲线叠加图（viridis 色带，红色虚线为 `E_f`）|
+
+这几份文件既留在执行目录，也会打进 `wf_potential_all.tar.gz` 的**根目录**；各 `wf/` 里的单条 `wf_potential.csv/.png` 仍然保留。
+```bash
+cd ~/vasp/wf/CIF/Al/001/H2O/d2.00
+python vaspflow.py wf plot            # 自动进 wf/
+# 得到 wf/wf_potential.png 与 wf/wf_potential.csv
+```
+
+#### `wf report [容器目录]` —— 功函数汇总报表
+**执行**：在同一容器目录执行（`wf batch` 的作业算完后）。
+**作用**：逐个读取 `<子目录>/wf/`：
+- `E_Fermi` ← `OUTCAR` 的 `E-fermi :`
+- `E_vacuum` ← `LOCPOT` 的**平面平均**在真空区的**平台值**（真空区 = 原子最高点之上，取其中段均值）
+- **功函数 = E_vacuum − E_Fermi**
+**产出**：容器目录下的 `wf_report.csv`（`config,E_fermi_eV,E_vac_eV,work_function_eV,note`）与 `wf_report.md`（带区间与平均值的表格）。
+**只出报表、不打包** —— 需要把各构型的 `LOCPOT` 收集起来时用 `pack --name=LOCPOT`（在体系根目录执行，保留完整层级）。
+**返回码**：全部成功 `0`，否则 `1`。
+```bash
+cd ~/vasp/wf/CIF/Mo/001/H2O
+python vaspflow.py wf batch --no-submit      # 先装配检查
+python vaspflow.py wf batch                  # 提交
+# 等作业算完
+python vaspflow.py wf report                 # 生成 wf_report.csv / .md
+```
+
+**执行**：默认输出目录 **`wf/`**。
+**作用**：表面静电势与功函数计算。自动定位真空层法向轴，开启 `LVHAR`/`LVTOT` 及对应方向的 `IDIPOL` 偶极矩修正。
+
+> 以下三个命令的代码在 `esc/charge_density/`（`chg_profile.py` / `cdd.py` / `cdd_delta.py`）。
+
+
+### 两种执行模式
+
+```
+[*] 打包模式 ——
+      [1] 单一层级：选一层，再从这一层的文件里挑几个打包
+      [2] 多层级：选几层（如 1 和 3），把每层里指定文件名的文件都打进去
+  [?] 选择模式 (1/2, 回车默认 1):
+```
+
+| 模式 | 交互 | 命令行 |
+|---|---|---|
+| **1 单一层级** | 选 depth → 看该层文件与覆盖率 → 挑文件 | `pack --mode=single --depth=3 --name=wf_report.csv` |
+| **2 多层级** | 选几个 depth（如 `1 3`）→ 输入文件名（如 `CHGCAR POSCAR`）| `pack --mode=multi --levels=1,3 --name=CHGCAR,POSCAR` |
+
+模式 2 的包内路径**保留相对层级**，所以不同深度的同名文件不会互相覆盖：
+
+```
+a/CHGCAR
+a/cdd/CHGCAR
+b/CHGCAR
+b/cdd/CHGCAR
+```
+
+`--depth=1,3` 这种逗号写法会**自动**进模式 2。
+
+---
+

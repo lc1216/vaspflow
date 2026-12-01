@@ -203,13 +203,20 @@ def main():
         else:
             model.run_model_workflow(args)
 
+    elif cmd in ['pack', 'tool', 'tools', 'util']:
+        from tools import run_pack_workflow
+        sub = args[1:] if (cmd != 'pack' and args and args[0] in ('pack', 'tar')) else args
+        run_pack_workflow(sub)
+
     elif cmd in ['wf', 'workfunction']:
         if args and args[0] == 'batch':
             esc.run_wf_batch_workflow(args[1:])
         elif args and args[0] == 'report':
             esc.run_wf_report_workflow(args[1:])
         elif args and args[0] == 'pack':
-            esc.run_wf_pack_workflow(args[1:])
+            from tools import run_pack_workflow
+            print("[i] wf pack 已移到辅助工具模块，等价命令：python vaspflow.py pack")
+            run_pack_workflow(args[1:])
         elif args and args[0] == 'plot':
             esc.run_wf_plot_workflow(args[1:])
         else:

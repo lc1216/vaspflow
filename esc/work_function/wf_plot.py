@@ -15,7 +15,7 @@ from pathlib import Path
 import numpy as np
 
 from .wf_report import _read_fermi, planar_profile, vacuum_level, vacuum_levels
-from .wf_pack import unique_labels
+from tools.pack import unique_labels
 from .wf import detect_vacuum_axis, read_poscar_geometry
 
 
