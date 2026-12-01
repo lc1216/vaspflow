@@ -197,6 +197,8 @@ def run_wf_report_workflow(args=None):
     for a in args:
         if a in ("--far", "--back"):
             use_far = True
+        elif a in ("--near", "--front"):
+            use_far = False
         elif a.startswith("--dir="):
             dir_name = a.split("=", 1)[1].strip().rstrip("/")
         elif a == "--sol":
@@ -274,7 +276,9 @@ def run_wf_report_workflow(args=None):
             e_vac = _pick[1]
             note = _note
             if len(_levels) > 1:
-                note += "（取" + ("对侧" if use_far else "近表") + "平台）"
+                _dv = _levels[-1][1] - _levels[0][1]
+                note += (f"；ΔΦ(对侧−近表) = {_dv:+.3f} eV"
+                         + "（取" + ("对侧" if use_far else "近表") + "平台）")
         # 标注母计算是否收敛（不收敛也照常出功函数，只是备注里写明）
         try:
             if inspect_calc_dir(d)["state"] != STATE_OK:
