@@ -331,7 +331,52 @@ def _print_period(geo):
               f"原子 {len(L['atoms']):>2d} 个   {comp}")
 
 
-def _print_report(state, geo, slab_thick, n_layers_total, total_c, vacuum, n_atom, comp):
+def _format_counts(counts):
+    """{'O': 24, 'Ti': 12} -> 'O24 Ti12'（按元素符号排序）。"""
+    return " ".join(f"{el}{counts[el]}" for el in sorted(counts))
+
+
+def _stoich_check(bulk_counts, slab_counts, first_comp, last_comp):
+    """化学计量 / 极性自检，返回要打印的若干行。
+
+    TiO2 之类的氧化物：只有**化学计量**且上下终止相同的 slab 才是电中性的。
+    非化学计量（例如少了半层 O）会在表面留下剩余电荷，正确做法是换终止层、
+    补/移半层原子，或换成重构面；**不建议用 H 硬补**（H 会成键、给电子，
+    把表面还原掉，功函数和带边都会变）。
+    """
+    lines = []
+    if not bulk_counts or not slab_counts:
+        return lines
+
+    # 元素比例：以体相中最少的元素为基准归一化
+    ref = min(bulk_counts, key=lambda el: bulk_counts[el] / max(sum(bulk_counts.values()), 1))
+    base_bulk = bulk_counts[ref]
+    base_slab = slab_counts.get(ref, 0)
+    if base_slab == 0:
+        return lines
+    dev = []
+    for el in sorted(bulk_counts):
+        r_bulk = bulk_counts[el] / base_bulk
+        r_slab = slab_counts.get(el, 0) / base_slab
+        if abs(r_bulk - r_slab) > 0.02:
+            dev.append(f"{el}/{ref}: 体相 {r_bulk:.2f} vs slab {r_slab:.2f}")
+
+    if dev:
+        lines.append("  ⚠ 非化学计量：" + "；".join(dev))
+        lines.append("     表面会有剩余电荷/悬挂键，建议换暴露面(term)或补/移半层原子；"
+                     "不要用 H 硬补（H 会成键给电子，把表面还原掉）")
+    else:
+        lines.append(f"  [√] 化学计量：{_format_counts(slab_counts)}（与体相比例一致，电中性）")
+
+    if first_comp != last_comp:
+        lines.append(f"  ⚠ 上下表面终止不同：顶面 {first_comp} / 底面 {last_comp}")
+        lines.append("     属于非对称 slab，会有偶极阶跃（功函数图的『两个平台』就来自这里）；"
+                     "做极性面时还需额外补偿")
+    return lines
+
+
+def _print_report(state, geo, slab_thick, n_layers_total, total_c, vacuum, n_atom, comp,
+                  bulk_counts=None, slab_counts=None):
     hkl, P, gap = geo["hkl"], geo["P"], geo["gap"]
     term = min(max(1, state["term"] or P), P)
     top_comp = composition_str([a[2] for a in geo["layers"][term - 1]["atoms"]])
@@ -352,6 +397,11 @@ def _print_report(state, geo, slab_thick, n_layers_total, total_c, vacuum, n_ato
           f"= {total_c:.4f} Å")
     print(f"  整体 z 平移     : {state['shift']:+.4f} Å")
     print(f"  原子数 / 成分   : {n_atom} 个  {comp}")
+    first_comp = composition_str([a[2] for a in geo["layers"][0]["atoms"]]) if geo["layers"] else ""
+    last_comp = (composition_str([a[2] for a in geo["layers"][n_layers_total - 1]["atoms"]])
+                 if geo["layers"] and n_layers_total <= len(geo["layers"]) else "")
+    for line in _stoich_check(bulk_counts, slab_counts, first_comp, last_comp):
+        print(line)
     print("=" * 92)
 
 
@@ -576,8 +626,15 @@ def run_model_surf_workflow(args=None):
         frac = np.array(rows, dtype=float)
         comp = composition_str(row_el)
 
+        _bulk_counts = {}
+        for _el in per_atom:
+            _bulk_counts[_el] = _bulk_counts.get(_el, 0) + 1
+        _slab_counts = {}
+        for _el in row_el:
+            _slab_counts[_el] = _slab_counts.get(_el, 0) + 1
         _print_report(state, geo, slab_thick, n_layers_total,
-                      total_c, vacuum, len(row_el), comp)
+                      total_c, vacuum, len(row_el), comp,
+                      bulk_counts=_bulk_counts, slab_counts=_slab_counts)
 
         ans = input("\n  [?] 回车生成 / q 返回上一步修改: ").strip().lower()
         if ans in ("q", "back"):
