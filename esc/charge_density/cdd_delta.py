@@ -96,7 +96,6 @@ TASK_SITEREF = "siteref"      # 掺位点比对：当前(未掺杂) ↔ 指定�
 TASK_TYPES = {
     "1": (TASK_SURFACE, "表面模型"),
     "2": (TASK_DOPED, "掺杂模型"),
-    "3": (TASK_SITEREF, "掺位点比对（当前未掺杂 ↔ 指定掺杂目录）"),
 }
 
 
@@ -107,9 +106,7 @@ def ask_task_type(interactive=True, default=TASK_SURFACE):
     print("\n[*] 差分任务类型 ——")
     print("      [1] 表面模型  基底取上层干净的 CONTCAR，分子按元素计数差切出来")
     print("      [2] 掺杂模型  你选一个元素：CONTCAR2 = 该元素本身，CONTCAR1 = 其余原子（需重算两个单点）")
-    print("      [3] 掺位点比对 当前目录放**未掺杂**结构，再指定掺杂目录；"
-          "自动按分数坐标找出掺杂物对应母体的哪个原子，Δρ = ρ(掺杂) − ρ(未掺杂)（不用重算）")
-    raw = input("  [?] 选择任务类型 (1/2/3, 回车默认 1): ").strip()
+    raw = input("  [?] 选择任务类型 (1/2, 回车默认 1): ").strip()
     if not raw:
         return default
     if raw in TASK_TYPES:
@@ -495,6 +492,78 @@ def _sphere_mask(cell, grid, site_cart, radius):
     return D < radius
 
 
+def find_reference_candidates(base_dir: Path, dopants=None):
+    """在上级目录里找"没有掺杂物"的目录，作为掺位点比对的未掺杂参考。
+
+    判据：元素集合是当前结构的子集、且原子数与当前相同（取代关系）。
+    """
+    base = Path(base_dir).resolve()
+    here = _read_poscar_full(base / "CONTCAR")
+    if here is None:
+        here = _read_poscar_full(base / "POSCAR")
+    if here is None:
+        return []
+    _c, _cell, els, cnt, _cart = here
+    mine = list(dict.fromkeys(els))
+    n_mine = sum(int(x) for x in cnt)
+    dop = set(dopants or [])
+    out = []
+    for sib in sorted(base.parent.iterdir()):
+        if not sib.is_dir() or sib.name == base.name:
+            continue
+        got = _read_poscar_full(sib / "CONTCAR")
+        if got is None:
+            got = _read_poscar_full(sib / "POSCAR")
+        if got is None:
+            continue
+        _c2, _cell2, els2, cnt2, _cart2 = got
+        n_sib = sum(int(x) for x in cnt2)
+        sib_set = set(els2)
+        if n_sib != n_mine:
+            continue
+        # 参考结构里不能含掺杂物，且当前的多余元素只应是掺杂物
+        if dop and (sib_set & dop):
+            continue
+        if not sib_set.issubset(set(mine)):
+            continue
+        extra = [e for e in mine if e not in sib_set]
+        if extra:
+            out.append((sib, extra))
+    return out
+
+
+def ask_siteref(base_dir: Path, dopants, interactive=True, default=None):
+    """掺杂元素确定之后再问：要不要与该体系的未掺杂参考做位点比对？
+
+    返回 (是否比对, 参考目录)。参考目录里应是**未掺杂**结构。
+    """
+    if not interactive:
+        return (bool(default), Path(default) if default else None)
+    print("\n[*] 掺位点比对（可选）——")
+    print("     把当前掺杂结构与一份**未掺杂**参考结构逐点相减，"
+          "并按分数坐标找出掺杂物对应母体的哪个原子。")
+    print("     参考结构必须是同晶胞的取代关系，且已有 CHGCAR。")
+    ans = input("  [?] 是否做掺位点比对？(y/n, 回车默认 n): ").strip().lower()
+    if ans != "y":
+        return (False, None)
+
+    cands = find_reference_candidates(base_dir, dopants)
+    if cands:
+        print("\n[*] 上级目录里找到这些可能的未掺杂参考：")
+        for i, (d, extra) in enumerate(cands, 1):
+            print(f"      [{i}] {d.name:<26s} 相比当前少了: {' '.join(extra)}")
+    raw = input("  [?] 未掺杂参考目录（序号或路径，如 ../nfpp_pristine）: ").strip()
+    if not raw:
+        print("  [!] 没有指定参考目录，跳过位点比对")
+        return (False, None)
+    if raw.isdigit() and cands and 1 <= int(raw) <= len(cands):
+        return (True, cands[int(raw) - 1][0])
+    p = Path(raw).expanduser()
+    if not p.is_absolute():
+        p = Path(base_dir) / p
+    return (True, p)
+
+
 def find_doped_candidates(base_dir: Path):
     """在上级目录里找"含当前结构没有的元素"的目录，作为掺杂结构候选。"""
     base = Path(base_dir).resolve()
@@ -542,7 +611,8 @@ def ask_doped_dir(base_dir: Path, interactive=True, default=None):
     return p
 
 
-def siteref_diff(pristine_dir: Path, doped_dir: Path, radius=1.6, log=print):
+def siteref_diff(pristine_dir: Path, doped_dir: Path, radius=1.6, log=print,
+                 out_dir=None):
     """掺位点比对：Δρ = ρ(掺杂) − ρ(未掺杂)，并给出掺位点附近的电荷转移。
 
     两个结构是同晶胞的取代关系，所以 CHGCAR 网格一致、可以逐点相减；
@@ -552,8 +622,8 @@ def siteref_diff(pristine_dir: Path, doped_dir: Path, radius=1.6, log=print):
     """
     pristine_dir = Path(pristine_dir)
     doped_dir = Path(doped_dir)
-    out_dir = pristine_dir / "cdd"
-    out_dir.mkdir(exist_ok=True)
+    out_dir = Path(out_dir) if out_dir is not None else (Path(doped_dir) / "cdd")
+    out_dir.mkdir(parents=True, exist_ok=True)
 
     p_chg = pristine_dir / "CHGCAR"
     d_chg = doped_dir / "CHGCAR"
@@ -677,7 +747,7 @@ def run_cdd3_workflow(args=None):
     task_sel = None
     dopant_sel = None
     nmol_sel = None
-    doped_sel = None        # 掺位点比对的掺杂目录
+    ref_sel = None          # 掺位点比对用的未掺杂参考目录
     radius_sel = 1.6        # 球内电荷转移的积分半径（Å）
     for a in args:
         if a in ("batch", "all"):
@@ -703,15 +773,15 @@ def run_cdd3_workflow(args=None):
             dopant_sel = _parse_elements(a.split("=", 1)[1])
         elif a.startswith("--nmol="):
             nmol_sel = int(a.split("=", 1)[1])
-        elif a.startswith("--doped-dir=") or a.startswith("--ref="):
-            doped_sel = a.split("=", 1)[1].strip()
+        elif a.startswith("--ref=") or a.startswith("--pristine=") or a.startswith("--doped-dir="):
+            ref_sel = a.split("=", 1)[1].strip()
         elif a.startswith("--radius="):
             try:
                 radius_sel = float(a.split("=", 1)[1])
             except ValueError:
                 print(f"  [!] --radius 无法解析，用 1.6")
         elif a == "--siteref" or a == "--site":
-            task_sel = TASK_SITEREF
+            task_sel = TASK_DOPED      # 位点比对挂在掺杂模型后面
         elif not a.startswith("-"):
             root = Path(a)
 
@@ -758,44 +828,9 @@ def run_cdd3_workflow(args=None):
     # 先选任务类型：表面模型 / 掺杂模型
     if task_sel is None:
         task_sel = ask_task_type(interactive=True)
-    if task_sel not in (TASK_SURFACE, TASK_DOPED, TASK_SITEREF):
-        print(f"[-] 不支持的任务类型 {task_sel}"
-              f"（只认 {TASK_SURFACE} / {TASK_DOPED} / {TASK_SITEREF}）")
+    if task_sel not in (TASK_SURFACE, TASK_DOPED):
+        print(f"[-] 不支持的任务类型 {task_sel}（只认 {TASK_SURFACE} / {TASK_DOPED}）")
         return 1
-
-    # ---------- 掺位点比对：不需要重算，直接读两个 CHGCAR ----------
-    if task_sel == TASK_SITEREF:
-        doped_dir = None
-        if doped_sel:
-            doped_dir = Path(doped_sel)
-            if not doped_dir.is_absolute():
-                doped_dir = root / doped_dir
-        else:
-            doped_dir = ask_doped_dir(root, interactive=True)
-        if doped_dir is None:
-            print("[-] 掺位点比对需要指定掺杂结构目录（--doped-dir=../nfpp_In）")
-            return 1
-        if not doped_dir.exists():
-            print(f"[-] 掺杂目录不存在: {doped_dir}")
-            return 1
-        if doped_dir.resolve() == root:
-            print("[-] 掺杂目录不能就是当前目录（current 放未掺杂结构）")
-            return 1
-        print(f"[*] 未掺杂（当前）: {root}")
-        print(f"[*] 掺杂        : {doped_dir}")
-        status, rows = siteref_diff(root, doped_dir, radius=radius_sel)
-        print(f"\n[√] {status}")
-        if rows:
-            print("    掺位点对应表（掺杂物 ↔ 母体被替换的原子）：")
-            for i, d_el, j, p_el, dist, q in rows:
-                print(f"      {d_el}{i:<4d} ↔ {p_el}{j:<4d}  偏差 {dist:.3f} Å   "
-                      f"球内 ΔQ = {q:+.4f} e")
-            print(f"    结果目录: {root / 'cdd'}/")
-            print("      CHGCAR          Δρ = ρ(掺杂) − ρ(未掺杂)（可直接用 VESTA 看）")
-            print("      SITE_MAP.txt    位点对应表 + 全胞积分")
-            print("      site_charge.csv 每个掺位点的球内电荷转移")
-        print("=" * 92)
-        return 0 if rows else 1
 
     if task_sel == TASK_DOPED:
         # 先把第一个 CONTCAR 里的元素清单列出来，方便选
@@ -825,6 +860,39 @@ def run_cdd3_workflow(args=None):
                 print(f"[-] 结构里没有 {' '.join(missing)}，可选：{' '.join(inv)}")
                 return 1
         print(f"[*] 掺杂模型：CONTCAR2 = {' '.join(dopant_sel)}，CONTCAR1 = 其余原子")
+
+        # ---- 掺杂元素确定之后，再问要不要与未掺杂参考做位点比对 ----
+        do_site, ref_dir = (False, None)
+        if ref_sel:
+            ref_dir = Path(ref_sel)
+            if not ref_dir.is_absolute():
+                ref_dir = root / ref_dir
+            do_site = True
+        else:
+            do_site, ref_dir = ask_siteref(root, dopant_sel, interactive=True)
+        if do_site and ref_dir is not None:
+            if not Path(ref_dir).exists():
+                print(f"[-] 参考目录不存在: {ref_dir}")
+                return 1
+            if Path(ref_dir).resolve() == root:
+                print("[-] 参考目录不能就是当前目录（当前是掺杂结构）")
+                return 1
+            print(f"\n[*] 掺杂（当前）: {root}")
+            print(f"[*] 未掺杂参考  : {ref_dir}")
+            status, rows = siteref_diff(Path(ref_dir), root, radius=radius_sel,
+                                        out_dir=root / "cdd")
+            print(f"\n[√] {status}")
+            if rows:
+                print("    掺位点对应表（掺杂物 ↔ 母体被替换的原子）：")
+                for i, d_el, j, p_el, dist, q in rows:
+                    print(f"      {d_el}{i:<4d} ↔ {p_el}{j:<4d}  偏差 {dist:.3f} Å   "
+                          f"球内 ΔQ = {q:+.4f} e")
+                print(f"    结果目录: {root / 'cdd'}/")
+                print("      CHGCAR          Δρ = ρ(掺杂) − ρ(未掺杂)（可直接用 VESTA 看）")
+                print("      SITE_MAP.txt    位点对应表 + 全胞积分")
+                print("      site_charge.csv 每个掺位点的球内电荷转移")
+            print("=" * 92)
+            return 0 if rows else 1
     else:
         print("[*] 表面模型：基底取上层干净 CONTCAR，分子按元素计数差切出")
 

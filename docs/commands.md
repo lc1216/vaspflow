@@ -1032,47 +1032,57 @@ python vaspflow.py chg                 # 批量：各 d*/CHGCAR
 **执行**：`python vaspflow.py f-band [文件夹名]`。
 **作用**：全自旋物理真禁带边缘电子态并发流水线。采用严格 **2σ 展宽判据**排除碎片微能隙，提取真禁带上下边缘 4 通道电子密度，自动提交并守护打包。
 
-### `cdd` 任务类型 3 —— 掺位点比对
+### `cdd` 掺杂模型 → 掺位点比对（掺杂元素选完之后追问）
 
-适用于**掺杂模型**：想知道 In 取代的是母体里哪个原子，以及那个位点上电荷怎么重排。
+顺序是 **先选任务类型 → 再选掺杂元素 → 最后问要不要做位点比对**（不是并列的第三项）。
 
 ```
-未掺杂（当前目录）           掺杂（--doped-dir）
-    CONTCAR (Fe…)      →         CONTCAR (In…)
-    CHGCAR                    CHGCAR
-                    ↓
-        Δρ = ρ(掺杂) − ρ(未掺杂)
-        掺位点映射：In4 ↔ Fe7（分数坐标最近，含周期镜像）
-        球内电荷转移：半径 1.6 Å 内 ΔQ = ±x e
+[*] 差分任务类型 ——
+      [1] 表面模型
+      [2] 掺杂模型  你选一个元素：CONTCAR2 = 该元素本身，CONTCAR1 = 其余原子
+  [?] 选择任务类型 (1/2, 回车默认 1): 2
+
+[*] nfpp/CONTCAR 里的元素：Fe(12) O(16) In(4)
+  [?] 掺杂元素（从 CONTCAR 里选，逗号或空格分隔，如 V 或 V,Fe）  可选：Fe O In: In
+
+[*] 掺位点比对（可选）——
+     把当前掺杂结构与一份**未掺杂**参考结构逐点相减，
+     并按分数坐标找出掺杂物对应母体的哪个原子。
+     参考结构必须是同晶胞的取代关系，且已有 CHGCAR。
+  [?] 是否做掺位点比对？(y/n, 回车默认 n): y
+
+[*] 上级目录里找到这些可能的未掺杂参考：
+      [1] nfpp_pristine            相比当前少了: In
+  [?] 未掺杂参考目录（序号或路径，如 ../nfpp_pristine）: 1
+
+[*] 掺杂（当前）: /data1/vasp/nfpp
+[*] 未掺杂参考  : /data1/vasp/nfpp_pristine
+  [i] Δρ = ρ(掺杂) − ρ(未掺杂)，全胞积分 +0.4437 e
+  [√] In6 ↔ Fe6  偏差 0.058 Å   半径 1.6 Å 内 ΔQ = +0.4437 e
 ```
 
-**不需要重算** —— 两个单点的 CHGCAR 都在就能直接出结果（几秒）。
+不做位点比对（回车 n）就还是原来的三分量流程。
+
+**不重算**：两个单点的 CHGCAR 都在就几秒出结果。
+
+命令行跳过交互：
 
 ```bash
-cd ~/vasp/wf/.../nfpp                     # 未掺杂目录（有 CONTCAR + CHGCAR）
-python vaspflow.py cdd --siteref --doped-dir=../nfpp_In
-# 或者交互：python vaspflow.py cdd  -> 选 3 -> 选目录
+python vaspflow.py cdd --task=doped --dopant=In --ref=../nfpp_pristine
+python vaspflow.py cdd --task=doped --dopant=In --ref=../nfpp_pristine --radius=2.0
 ```
 
-可调半径：
-
-```bash
-python vaspflow.py cdd --siteref --doped-dir=../nfpp_In --radius=2.0
-```
-
-产出（在未掺杂目录的 `cdd/` 下）：
+产出**在当前（掺杂）目录的 `cdd/` 下**：
 
 | 文件 | 内容 |
 |---|---|
-| `CHGCAR` | Δρ 网格（直接用 VESTA 画 3D 差分图）|
+| `CHGCAR` | Δρ 网格（VESTA 直接看 3D 差分图）|
 | `SITE_MAP.txt` | 位点对应表、偏差、全胞积分 |
 | `site_charge.csv` | 每个掺位点的球内电荷转移 ΔQ |
 
-`SITE_MAP.txt` 样例：
-
 ```
-未掺杂目录 : /home/user/vasp/.../nfpp
-掺杂目录   : /home/user/vasp/.../nfpp_In
+未掺杂目录 : /data1/vasp/nfpp_pristine
+掺杂目录   : /data1/vasp/nfpp
 球半径     : 1.6 Å
 全胞积分   : +0.4437 e
 
@@ -1080,7 +1090,7 @@ python vaspflow.py cdd --siteref --doped-dir=../nfpp_In --radius=2.0
        6  In          6  Fe     0.0574    +0.4437
 ```
 
-> 全胞积分不必为 0：In 与 Fe 的价电子数不同，取代本身就会改变总电子数。
+> 全胞积分不必为 0：In 与 Fe 价电子数不同，取代本身改变总电子数。
 
 ### `cdd [文件夹名]`
 **执行**：`python vaspflow.py cdd [文件夹名]`。
