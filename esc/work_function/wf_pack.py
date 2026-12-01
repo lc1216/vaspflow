@@ -44,10 +44,11 @@ def scan_levels(root: Path, max_depth=5, min_dirs=2):
             continue
         if len(dirs) < min_dirs:
             continue
-        common = common_files(dirs)
-        if not common:
+        cand = candidate_files(dirs)
+        # 至少要有 2 个目录共享同一个文件，才算"可打包的层级"
+        if not cand or max(cand.values()) < 2:
             continue
-        out.append((d, dirs, common))
+        out.append((d, dirs, cand))
     return out
 
 
@@ -76,6 +77,27 @@ def common_files(dirs):
             return set()
     return common or set()
 
+
+
+def candidate_files(dirs):
+    """每个文件名在各目录里的出现次数 {name: count}（非空普通文件）。
+
+    比"所有目录都有"的严格交集实用：像 wf_report.csv 这种只在部分构型里
+    生成过的文件，也应该能被选中打包。
+    """
+    counts = {}
+    for d in dirs:
+        try:
+            for p in d.iterdir():
+                if not p.is_file():
+                    continue
+                st = _safe_stat(p)
+                if st is None or st.st_size <= 0:
+                    continue
+                counts[p.name] = counts.get(p.name, 0) + 1
+        except OSError:
+            continue
+    return counts
 
 
 def unique_labels(root: Path, dirs, max_parts=3):
@@ -244,7 +266,7 @@ def _fmt(n):
     return f"{n/1024**3:.2f} GB"
 
 
-def run_wf_pack_workflow(args=None):
+def _wf_pack_main(args=None):
     """wf pack [根目录] [--depth=N] [--name=LOCPOT] [--list] [--out=名字]"""
     args = list(args or [])
     root = Path(".")
@@ -272,6 +294,9 @@ def run_wf_pack_workflow(args=None):
     print("\n" + "=" * 92)
     print(f" 📦 VASPFLOW WF PACK: 层级扫描与打包  ➡️  {root.resolve()}")
     print("=" * 92)
+    print("[i] 提示：不需要交互时可一次性给全参数，例如")
+    print("      python vaspflow.py wf pack --depth=3 --name=wf_report.csv --merge-csv")
+
 
     if not root.is_dir():
         print(f"[-] 目录不存在: {root}")
@@ -284,21 +309,24 @@ def run_wf_pack_workflow(args=None):
 
     # 列出所有可用层级，并把每层的共同文件名直接展示出来
     print(f"[*] 发现 {len(levels)} 个可打包的层级：")
-    for d, dirs, common in levels:
+    for d, dirs, cand in levels:
         sample = ", ".join(_rel(root, x) for x in dirs[:2])
         if len(dirs) > 2:
             sample += f", … 共 {len(dirs)} 个"
-        print(f"\n    depth {d}  —  {len(dirs)} 个目录，共同文件 {len(common)} 个")
+        full = sum(1 for c in cand.values() if c == len(dirs))
+        print(f"\n    depth {d}  —  {len(dirs)} 个目录，可选文件 {len(cand)} 个"
+              f"（其中 {full} 个是每个目录都有）")
         print(f"      路径示例: {sample}")
-        body = ", ".join(sorted(common))
-        if len(body) > 200:
-            body = body[:200] + " …"
-        print(f"      共同文件: {body}")
+        ordered = sorted(cand.items(), key=lambda kv: (-kv[1], kv[0]))
+        body = ", ".join(f"{n}({c}/{len(dirs)})" for n, c in ordered)
+        if len(body) > 240:
+            body = body[:240] + " …"
+        print(f"      文件: {body}")
 
     if list_only:
         print("\n[i] --list 只列出，未打包。指定层级与文件即可打包，例如：")
-        for d, _dirs, common in levels:
-            first = sorted(common)[0]
+        for d, _dirs, cand in levels:
+            first = sorted(cand.items(), key=lambda kv: (-kv[1], kv[0]))[0][0]
             print(f"      python vaspflow.py wf pack --depth={d} --name={first}")
         print("=" * 92)
         return 0
@@ -315,12 +343,12 @@ def run_wf_pack_workflow(args=None):
     if chosen_level is None:
         print(f"[-] depth {depth} 这一层没有共同文件。可选的: {[l[0] for l in levels]}")
         return 1
-    _d, dirs, common = chosen_level
-    print(f"\n[*] 使用 depth {depth}：{len(dirs)} 个目录，共同文件 {len(common)} 个")
+    _d, dirs, cand = chosen_level
+    print(f"\n[*] 使用 depth {depth}：{len(dirs)} 个目录，可选文件 {len(cand)} 个")
 
-    # 统计每个共同文件的大小与覆盖
+    # 统计每个文件的大小与覆盖（覆盖不到的目录会被跳过，不影响打包）
     rows = []
-    for fn in sorted(common):
+    for fn in cand:
         sizes, missing = 0, []
         for d in dirs:
             pth = d / fn
@@ -330,7 +358,7 @@ def run_wf_pack_workflow(args=None):
             else:
                 sizes += st.st_size
         rows.append((fn, sizes, missing))
-    rows.sort(key=lambda r: -r[1])
+    rows.sort(key=lambda r: (-len(dirs) + len(r[2]), -r[1]))
 
     print(f"\n  {'#':>3}  {'文件名':<28} {'合计大小':>12}  覆盖")
     print(f"  {'-'*3}  {'-'*28} {'-'*12}  {'-'*10}")
@@ -340,8 +368,8 @@ def run_wf_pack_workflow(args=None):
 
     # 选文件
     if name:
-        if name not in common:
-            print(f"\n[-] {name} 不是这一层所有目录都有的文件")
+        if name not in cand:
+            print(f"\n[-] 这一层没有名为 {name} 的文件。可选: {', '.join(sorted(cand))}")
             return 1
         chosen = [name]
     else:
@@ -423,3 +451,12 @@ def run_wf_pack_workflow(args=None):
     print("  原文件保留未删除。")
     print("=" * 92)
     return 0
+
+
+def run_wf_pack_workflow(args=None):
+    """wf pack 入口：Ctrl-C 时干净退出，不打印 traceback。"""
+    try:
+        return _wf_pack_main(args)
+    except KeyboardInterrupt:
+        print("\n[!] 已取消（Ctrl-C）")
+        return 130
