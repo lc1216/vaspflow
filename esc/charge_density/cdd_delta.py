@@ -611,6 +611,70 @@ def ask_doped_dir(base_dir: Path, interactive=True, default=None):
     return p
 
 
+def _resolve_dir(p):
+    """允许用户直接给 CONTCAR / POSCAR 文件路径，自动取它所在目录。"""
+    p = Path(p).expanduser()
+    if p.is_file():
+        return p.parent
+    return p
+
+
+def siteref_pair(current_dir, ref_dir, radius=1.6, out_dir=None, log=print):
+    """掺位点比对的统一入口：自动判断哪边是掺杂结构。
+
+    用户经常在**未掺杂**目录里跑命令、把掺杂目录当参考，也可能反过来，
+    所以这里按"元素集合差异"自动定向：多出元素的那一边 = 掺杂结构。
+
+    返回 (状态, 站点列表)。
+    """
+    current_dir = _resolve_dir(current_dir)
+    ref_dir = _resolve_dir(ref_dir)
+    if current_dir.resolve() == ref_dir.resolve():
+        return "当前目录与参考目录是同一个，无法比对", []
+
+    got_a = _read_poscar_full(current_dir / "CONTCAR")
+    got_b = _read_poscar_full(ref_dir / "CONTCAR")
+    if got_a is None or got_b is None:
+        return "读不到 CONTCAR（两个目录都要有 CONTCAR）", []
+
+    _c, cell_a, el_a, ct_a, cart_a = got_a
+    _c2, cell_b, el_b, ct_b, cart_b = got_b
+    set_a, set_b = set(el_a), set(el_b)
+    extra_a = sorted(set_a - set_b)
+    extra_b = sorted(set_b - set_a)
+
+    if extra_a and extra_b:
+        return (f"两边都有对方没有的元素（当前: {' '.join(extra_a)} / "
+                f"参考: {' '.join(extra_b)}），不是单纯取代关系"), []
+    if not extra_a and not extra_b:
+        return ("两个结构元素种类完全相同 —— 没有取代关系，掺位点比对本不适用"
+                "（若只是原子位置不同，用普通的两次 CHGCAR 相减即可）"), []
+
+    if extra_a:
+        doped, pristine = current_dir, ref_dir
+        log(f"  [i] 当前目录含 {' '.join(extra_a)} → 视为掺杂结构")
+    else:
+        doped, pristine = ref_dir, current_dir
+        log(f"  [i] 参考目录含 {' '.join(extra_b)} → 视为掺杂结构")
+        log(f"      （你在未掺杂目录里跑命令也可以，程序会自动反过来）")
+
+    if sum(ct_a) != sum(ct_b):
+        return (f"原子数不同（{sum(ct_a)} vs {sum(ct_b)}），不是取代关系，"
+                "不能用这种差分"), []
+
+    # 晶胞差异提醒：差别大时 FFT 网格很可能对不上
+    try:
+        va = abs(float(np.linalg.det(np.asarray(cell_a, dtype=float))))
+        vb = abs(float(np.linalg.det(np.asarray(cell_b, dtype=float))))
+        if vb > 0 and abs(va / vb - 1.0) > 0.01:
+            log(f"  [!] 两边晶胞体积差 {abs(va / vb - 1.0) * 100:.2f}%；"
+                "相减要求 FFT 网格一致，若报网格不一致请显式写相同的 NGXF/NGYF/NGZF")
+    except Exception:
+        pass
+
+    return siteref_diff(pristine, doped, radius=radius, log=log, out_dir=out_dir)
+
+
 def siteref_diff(pristine_dir: Path, doped_dir: Path, radius=1.6, log=print,
                  out_dir=None):
     """掺位点比对：Δρ = ρ(掺杂) − ρ(未掺杂)，并给出掺位点附近的电荷转移。
@@ -638,8 +702,10 @@ def siteref_diff(pristine_dir: Path, doped_dir: Path, radius=1.6, log=print,
     (nx, ny, nz), dp, cell_p = gp
     (mx, my, mz), dd, cell_d = gd
     if (nx, ny, nz) != (mx, my, mz):
-        return (f"两个 CHGCAR 的 FFT 网格不一致：{nx}x{ny}x{nz} vs {mx}x{my}x{mz}"
-                "（ENCUT/PREC/NGXF 要完全一致）"), []
+        return (f"两个 CHGCAR 的 FFT 网格不一致：{nx}x{ny}x{nz} vs {mx}x{my}x{mz}。"
+                "常见原因是两个结构的晶胞略有差异（弛豫后 a/b/c 变了），"
+                "导致自动网格取整不同。解决办法：两边 INCAR 里显式写同一组 "
+                "NGXF/NGYF/NGZF 重算一次，或把掺杂结构固定到母体晶胞（ISIF=2）"), []
     n = nx * ny * nz
     if dp.size < n or dd.size < n:
         return "CHGCAR 数据不完整", []
@@ -874,13 +940,14 @@ def run_cdd3_workflow(args=None):
             if not Path(ref_dir).exists():
                 print(f"[-] 参考目录不存在: {ref_dir}")
                 return 1
+            ref_dir = _resolve_dir(ref_dir)
             if Path(ref_dir).resolve() == root:
                 print("[-] 参考目录不能就是当前目录（当前是掺杂结构）")
                 return 1
             print(f"\n[*] 掺杂（当前）: {root}")
             print(f"[*] 未掺杂参考  : {ref_dir}")
-            status, rows = siteref_diff(Path(ref_dir), root, radius=radius_sel,
-                                        out_dir=root / "cdd")
+            status, rows = siteref_pair(root, ref_dir, radius=radius_sel,
+                                       out_dir=root / "cdd")
             print(f"\n[√] {status}")
             if rows:
                 print("    掺位点对应表（掺杂物 ↔ 母体被替换的原子）：")
