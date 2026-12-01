@@ -1032,6 +1032,56 @@ python vaspflow.py chg                 # 批量：各 d*/CHGCAR
 **执行**：`python vaspflow.py f-band [文件夹名]`。
 **作用**：全自旋物理真禁带边缘电子态并发流水线。采用严格 **2σ 展宽判据**排除碎片微能隙，提取真禁带上下边缘 4 通道电子密度，自动提交并守护打包。
 
+### `cdd` 任务类型 3 —— 掺位点比对
+
+适用于**掺杂模型**：想知道 In 取代的是母体里哪个原子，以及那个位点上电荷怎么重排。
+
+```
+未掺杂（当前目录）           掺杂（--doped-dir）
+    CONTCAR (Fe…)      →         CONTCAR (In…)
+    CHGCAR                    CHGCAR
+                    ↓
+        Δρ = ρ(掺杂) − ρ(未掺杂)
+        掺位点映射：In4 ↔ Fe7（分数坐标最近，含周期镜像）
+        球内电荷转移：半径 1.6 Å 内 ΔQ = ±x e
+```
+
+**不需要重算** —— 两个单点的 CHGCAR 都在就能直接出结果（几秒）。
+
+```bash
+cd ~/vasp/wf/.../nfpp                     # 未掺杂目录（有 CONTCAR + CHGCAR）
+python vaspflow.py cdd --siteref --doped-dir=../nfpp_In
+# 或者交互：python vaspflow.py cdd  -> 选 3 -> 选目录
+```
+
+可调半径：
+
+```bash
+python vaspflow.py cdd --siteref --doped-dir=../nfpp_In --radius=2.0
+```
+
+产出（在未掺杂目录的 `cdd/` 下）：
+
+| 文件 | 内容 |
+|---|---|
+| `CHGCAR` | Δρ 网格（直接用 VESTA 画 3D 差分图）|
+| `SITE_MAP.txt` | 位点对应表、偏差、全胞积分 |
+| `site_charge.csv` | 每个掺位点的球内电荷转移 ΔQ |
+
+`SITE_MAP.txt` 样例：
+
+```
+未掺杂目录 : /home/user/vasp/.../nfpp
+掺杂目录   : /home/user/vasp/.../nfpp_In
+球半径     : 1.6 Å
+全胞积分   : +0.4437 e
+
+掺杂物序号  元素  宿主序号  元素  偏差(Å)  球内ΔQ(e)
+       6  In          6  Fe     0.0574    +0.4437
+```
+
+> 全胞积分不必为 0：In 与 Fe 的价电子数不同，取代本身就会改变总电子数。
+
 ### `cdd [文件夹名]`
 **执行**：`python vaspflow.py cdd [文件夹名]`。
 **作用**：差分电荷密度高精度静态分析区构筑。VASPKIT 自动重构匹配 `POTCAR`/`KPOINTS`，锁定母版格点并提交任务。
