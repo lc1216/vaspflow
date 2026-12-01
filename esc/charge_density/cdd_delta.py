@@ -129,11 +129,12 @@ def ask_dopants(interactive=True, default=None, present=None):
     raw = input(f"  [?] 掺杂元素（从 CONTCAR 里选，逗号或空格分隔，如 V 或 V,Fe）{tip}: ").strip()
     els = _parse_elements(raw)
     if present:
-        # 只保留结构里真实存在的元素，其余打印提示
         unknown = [e for e in els if e not in present]
         if unknown:
-            print(f"  [!] 结构里没有 {' '.join(unknown)}，已忽略")
-        els = [e for e in els if e in present]
+            # 允许输入当前结构里没有的元素：掺杂物通常只在**掺杂目录/参考结构**里，
+            # 位点比对与"按位点建三分量"都能处理。
+            print(f"  [i] {' '.join(unknown)} 不在当前结构里 —— 保留，"
+                  "掺位点比对/掺杂目录里会用到它")
     return els or list(default or [])
 
 
@@ -170,7 +171,7 @@ def ask_nmol(interactive=True, default=None, hint=None):
     return default
 
 
-def _doped_split(calc_dir: Path, cell, per_atom, cart, nmol, dopants, log=print):
+def _doped_split(calc_dir: Path, cell, per_atom, cart, nmol, dopants, log=print, sites=None):
     """掺杂模型：CONTCAR2 = 所选掺杂元素的全部原子，CONTCAR1 = 其余原子。
 
     掺杂体系没有"干净基底"这一算，所以直接按元素切分：
@@ -180,12 +181,23 @@ def _doped_split(calc_dir: Path, cell, per_atom, cart, nmol, dopants, log=print)
     nmol 在这里不再使用（保留参数只是为了兼容旧调用）。
     """
     sel = set(dopants or [])
-    if not sel:
+    site_idx = None
+    if sites:
+        # 按**具体原子序号**切分（0 基）：用于掺位点差分，只切出那一个原子
+        site_idx = sorted({int(s) for s in sites if 0 <= int(s) < len(per_atom)})
+        if not site_idx:
+            log(f"  [-] {calc_dir.name}: 指定的原子序号无效")
+            return None
+    elif not sel:
         log(f"  [-] {calc_dir.name}: 掺杂模型必须指定掺杂元素")
         return None
 
     total = len(per_atom)
-    dop_idx = [i for i, el in enumerate(per_atom) if el in sel]
+    if site_idx is not None:
+        dop_idx = list(site_idx)
+        log("  [i] 按位点切分：" + " ".join(f"{per_atom[i]}{i + 1}" for i in dop_idx))
+    else:
+        dop_idx = [i for i, el in enumerate(per_atom) if el in sel]
     host_idx = [i for i, el in enumerate(per_atom) if el not in sel]
     if not dop_idx:
         log(f"  [-] {calc_dir.name}: 结构里没有掺杂元素 {' '.join(sorted(sel))}"
@@ -223,7 +235,7 @@ def _doped_split(calc_dir: Path, cell, per_atom, cart, nmol, dopants, log=print)
 
 
 def build_one(calc_dir: Path, submit=True, task=TASK_SURFACE, dopants=None,
-              nmol=None, log=print):
+              nmol=None, log=print, sites=None):
     """为一个 d** 目录建 cdd/ 并（可选）提交两个单点计算。返回 cdd 目录或 None。
 
     task="surface": 基底取上层干净的 CONTCAR，分子按元素计数差切出（原有行为）
@@ -245,7 +257,8 @@ def build_one(calc_dir: Path, submit=True, task=TASK_SURFACE, dopants=None,
     total = len(per_atom)
 
     if task == TASK_DOPED:
-        split = _doped_split(calc_dir, cell, per_atom, cart, nmol, dopants, log=log)
+        split = _doped_split(calc_dir, cell, per_atom, cart, nmol, dopants,
+                             log=log, sites=sites)
         if split is None:
             return None
         slab_el, slab_ct, slab_cart, mol_el, mol_ct, mol_cart = split
@@ -334,6 +347,7 @@ def build_one(calc_dir: Path, submit=True, task=TASK_SURFACE, dopants=None,
     (cdd / "CDD_INFO.txt").write_text(
         f"task     = {task}\n"
         f"dopants  = {' '.join(dopants or []) or '(none)'}\n"
+        f"sites    = {' '.join(str(s + 1) for s in (sites or [])) or '(none)'}\n"
         f"n_total  = {total}\n"
         f"part1    = {n_slab}  ({' '.join(f'{e}{c}' for e, c in zip(slab_el, slab_ct))})"
         f"   # {p1_tag}\n"
@@ -1009,8 +1023,9 @@ def run_cdd3_workflow(args=None):
         if inv:
             missing = [el for el in dopant_sel if el not in inv]
             if missing:
-                print(f"[-] 结构里没有 {' '.join(missing)}，可选：{' '.join(inv)}")
-                return 1
+                print(f"  [i] 当前结构里没有 {' '.join(missing)}（可选：{' '.join(inv)}）。"
+                      "如果它是掺杂物（只在掺杂目录里），接下来选参考目录即可；"
+                      "若要做三分量，程序会用掺杂结构来切")
         print(f"[*] 掺杂模型：CONTCAR2 = {' '.join(dopant_sel)}，CONTCAR1 = 其余原子")
 
         # ---- 掺杂元素确定之后，再问要不要与未掺杂参考做位点比对 ----
@@ -1042,8 +1057,31 @@ def run_cdd3_workflow(args=None):
                           f"球内 ΔQ = {q:+.4f} e")
                 print(f"    结果目录: {root / 'cdd'}/")
                 print("      CHGCAR          Δρ = ρ(掺杂) − ρ(未掺杂)（可直接用 VESTA 看）")
+                print("      delta.cube      同上，cube 格式（VESTA/VMD 直接打开）")
                 print("      SITE_MAP.txt    位点对应表 + 全胞积分")
                 print("      site_charge.csv 每个掺位点的球内电荷转移")
+
+            # ---- 可选：按该位点建三分量差分（CONTCAR1 = 扣掉该原子，CONTCAR2 = 该原子本身）----
+            ans3 = input("\n  [?] 是否再按该位点做**三分量**差分"
+                         "（cdd/CONTCAR1 = 扣掉该原子，CONTCAR2 = 该原子本身，需提交两个单点）？"
+                         "(y/n, 回车默认 n): ").strip().lower()
+            if ans3 == "y":
+                at_idx = rows[0][0] - 1        # 0 基下标（掺杂结构里那个掺杂物）
+                doped_path = Path(ref_dir) if (Path(ref_dir) / "CONTCAR").exists() else root
+                if not (Path(ref_dir) / "CONTCAR").exists():
+                    # 当前目录就是掺杂结构
+                    doped_path = root
+                got_build = build_one(doped_path, submit=True, task=TASK_DOPED,
+                                      dopants=[rows[0][1]], sites=[at_idx])
+                if got_build is None:
+                    print("[-] 三分量目录创建失败")
+                    return 1
+                print(f"\n[√] 已在 {doped_path}/cdd/ 建好 CONTCAR1（扣掉 "
+                      f"{rows[0][1]}{rows[0][0]}）与 CONTCAR2（该原子本身），并提交两个单点")
+                print("    两份 CHGCAR 算完后执行：")
+                print(f"        cd {doped_path}")
+                print("        python vaspflow.py cdd --diff --depth=0")
+                print("    差分 = 整体 − CONTCAR1 − CONTCAR2")
             print("=" * 92)
             return 0 if rows else 1
     else:
