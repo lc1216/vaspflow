@@ -14,7 +14,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .wf_report import _read_fermi, planar_profile, vacuum_level
+from .wf_report import _read_fermi, planar_profile, vacuum_level, vacuum_levels
 from .wf_pack import unique_labels
 from .wf import detect_vacuum_axis, read_poscar_geometry
 
@@ -42,7 +42,12 @@ def plot_one(tdir: Path, out_name="wf_potential", shift="fermi", dpi=300,
     e_fermi = _read_fermi(tdir / "OUTCAR")
     if e_fermi is None:
         return "OUTCAR 无 E-fermi（未算完）", []
-    e_vac, note = vacuum_level(tdir, axis_idx)
+    _levels, _note = vacuum_levels(tdir, axis_idx)
+    if _levels:
+        e_vac = _levels[-1][1] if SIDE["value"] == "far" else _levels[0][1]
+        note = _note
+    else:
+        e_vac, note = None, _note
     if e_vac is None:
         return f"真空能级提取失败: {note}", []
 
@@ -107,6 +112,41 @@ def plot_one(tdir: Path, out_name="wf_potential", shift="fermi", dpi=300,
     return "ok", made
 
 
+
+
+SIDE = {"value": "near"}     # near=近表平台 / far=对侧平台，由 _ask_side 设定
+
+
+def _ask_side(wf_dirs) -> str:
+    """若有构型在真空里出现多个平台，问一次取哪一侧；否则用近表。"""
+    from .wf_report import detect_vacuum_axis  # noqa: F401  (保持依赖显式)
+
+    for tdir in wf_dirs:
+        cfg = tdir.parent
+        poscar = (tdir / "POSCAR") if (tdir / "POSCAR").exists() else (cfg / "CONTCAR")
+        cell, _el, _ct, cart = read_poscar_geometry(poscar)
+        axis_idx = 2
+        if cell is not None and cart is not None:
+            axis_idx, _n, _g = detect_vacuum_axis(cell, cart)
+        levels, _note = vacuum_levels(tdir, axis_idx)
+        if not levels or len(levels) < 2:
+            continue
+        print("\n[*] 检测到真空里有 %d 个平台（非对称 slab 的偶极阶跃）：" % len(levels))
+        for index, (zc, value) in enumerate(levels, start=1):
+            if index == 1:
+                tag = "近表（吸附物这一侧）"
+            elif index == len(levels):
+                tag = "对侧（远离吸附物的那一面）"
+            else:
+                tag = "中间平台"
+            print(f"      [{index}] {tag}：z ≈ {zc:5.1f} Å，V = {value:.3f} eV")
+        _dv = levels[-1][1] - levels[0][1]
+        print(f"      两侧差 ΔΦ = {_dv:+.3f} eV（= 两侧功函数之差，也就是极板矩）")
+        raw = input("  [?] 功函数取哪一侧 (1=近表 / 2=对侧, 回车默认 1): ").strip() or "1"
+        side = "far" if raw in ("2", "far", "对侧") else "near"
+        print(f"  [√] 取{'对侧' if side == 'far' else '近表'}平台")
+        return side
+    return "near"
 
 
 def _find_wf_dirs(root: Path, max_depth=6):
@@ -209,6 +249,8 @@ def run_wf_plot_workflow(args=None):
             if out_name == "wf_potential":
                 out_name = f"wf_potential_{dir_sel}"
     print(f"\n[*] 共 {len(wf_dirs)} 个目录，逐个绘图：")
+    # 非对称 slab 可能有两个真空平台，问一次（与 wf report 保持一致）
+    SIDE["value"] = _ask_side(wf_dirs)
 
     labels = unique_labels(root, [d.parent for d in wf_dirs]) if wf_dirs else []
 

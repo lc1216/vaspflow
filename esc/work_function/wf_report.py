@@ -194,11 +194,12 @@ def run_wf_report_workflow(args=None):
     root = Path(".")
     dir_name = None
     use_far = False
+    side_chosen = False    # 命令行没指定 -> 有多平台时交互问一次
     for a in args:
         if a in ("--far", "--back"):
-            use_far = True
+            use_far, side_chosen = True, True
         elif a in ("--near", "--front"):
-            use_far = False
+            use_far, side_chosen = False, True
         elif a.startswith("--dir="):
             dir_name = a.split("=", 1)[1].strip().rstrip("/")
         elif a == "--sol":
@@ -210,7 +211,7 @@ def run_wf_report_workflow(args=None):
 
     print("\n" + "=" * 92)
     print(f" 📊 VASPFLOW WF REPORT: 功函数汇总  ➡️  {root.resolve()}")
-    if use_far:
+    if side_chosen and use_far:
         print("[*] 使用**对侧**（远离吸附物那一面）的真空平台")
     print("=" * 92)
 
@@ -251,44 +252,75 @@ def run_wf_report_workflow(args=None):
             dir_name = "wf"
     print(f"[*] 汇总目录: <构型>/{dir_name}/")
 
-    rows = []
+    # 第一遍：读出每个构型的 E_Fermi 与真空平台（含不支持的情况）
+    entries = []
     for d in series:
         tdir = d / dir_name
         if not tdir.exists():
-            rows.append((d.name, None, None, None, "未做 wf 计算"))
+            entries.append({"name": d.name, "state": "未做 wf 计算"})
             continue
         e_fermi = _read_fermi(tdir / "OUTCAR")
         if e_fermi is None:
-            rows.append((d.name, None, None, None, "wf 未算完（无 E-fermi）"))
+            entries.append({"name": d.name, "state": "wf 未算完（无 E-fermi）"})
             continue
         # 真空轴：从 wf/POSCAR 重新检测
         cell, _el, _ct, cart = read_poscar_geometry(tdir / "POSCAR")
         axis_idx = 2
         if cell is not None and cart is not None:
             axis_idx, _name, _gap = detect_vacuum_axis(cell, cart)
-        _levels, _note = vacuum_levels(tdir, axis_idx)
-        if _levels is None:
-            e_vac, note = None, _note
-        else:
-            # 非对称 slab 开 LDIPOL 后真空里有两个平台：近表（吸附物一侧）与对侧。
-            # 默认取近表平台；--far 取对侧（裸面）。
-            _pick = _levels[-1] if use_far else _levels[0]
-            e_vac = _pick[1]
-            note = _note
-            if len(_levels) > 1:
-                _dv = _levels[-1][1] - _levels[0][1]
-                note += (f"；ΔΦ(对侧−近表) = {_dv:+.3f} eV"
-                         + "（取" + ("对侧" if use_far else "近表") + "平台）")
+        levels, note = vacuum_levels(tdir, axis_idx)
+        entries.append({
+            "name": d.name, "dir": d, "state": None,
+            "e_fermi": e_fermi, "levels": levels, "note": note,
+        })
+
+    # 第二遍前：若真空里有多个平台（非对称 slab + LDIPOL 阶跃），问一次取哪一侧
+    multi = [e for e in entries if e.get("levels") and len(e["levels"]) > 1]
+    if multi and not side_chosen:
+        sample = multi[0]
+        print(f"\n[*] 检测到真空里有 {len(sample['levels'])} 个平台（非对称 slab 的偶极阶跃）：")
+        for index, (zc, value) in enumerate(sample["levels"], start=1):
+            if index == 1:
+                tag = "近表（吸附物这一侧）"
+            elif index == len(sample["levels"]):
+                tag = "对侧（远离吸附物的那一面）"
+            else:
+                tag = "中间平台"
+            print(f"      [{index}] {tag}：z ≈ {zc:5.1f} Å，V = {value:.3f} eV")
+        _dv = sample["levels"][-1][1] - sample["levels"][0][1]
+        print(f"      两侧差 ΔΦ = {_dv:+.3f} eV（= 两侧功函数之差，也就是极板矩）")
+        raw = input("  [?] 功函数取哪一侧 (1=近表 / 2=对侧, 回车默认 1): ").strip() or "1"
+        side = "far" if raw in ("2", "far", "对侧") else "near"
+        print(f"  [√] 取{'对侧' if side == 'far' else '近表'}平台"
+              f"（{len(multi)}/{len(entries)} 个构型有多个平台）")
+    else:
+        side = "far" if use_far else "near"
+
+    # 第三遍：按选择算功函数
+    rows = []
+    for entry in entries:
+        name = entry["name"]
+        if entry["state"] is not None:
+            rows.append((name, None, None, None, entry["state"]))
+            continue
+        e_fermi = entry["e_fermi"]
+        levels = entry["levels"]
+        note = entry["note"]
+        if not levels:
+            rows.append((name, e_fermi, None, None, note))
+            continue
+        e_vac = (levels[-1] if side == "far" else levels[0])[1]
+        if len(levels) > 1:
+            _dv = levels[-1][1] - levels[0][1]
+            note += (f"；ΔΦ(对侧−近表) = {_dv:+.3f} eV"
+                     + "（取" + ("对侧" if side == "far" else "近表") + "平台）")
         # 标注母计算是否收敛（不收敛也照常出功函数，只是备注里写明）
         try:
-            if inspect_calc_dir(d)["state"] != STATE_OK:
+            if inspect_calc_dir(entry["dir"])["state"] != STATE_OK:
                 note = "弛豫未收敛；" + note
         except Exception:
             pass
-        if e_vac is None:
-            rows.append((d.name, e_fermi, None, None, note))
-            continue
-        rows.append((d.name, e_fermi, e_vac, e_vac - e_fermi, note))
+        rows.append((name, e_fermi, e_vac, e_vac - e_fermi, note))
 
     ok = [r for r in rows if r[3] is not None]
     print(f"\n  构型              E_Fermi(eV)   E_vac(eV)    功函数(eV)   备注")
