@@ -383,7 +383,10 @@ def build_one(calc_dir: Path, submit=True, task=TASK_SURFACE, dopants=None,
                            capture_output=True, timeout=180)
         except Exception as exc:
             log(f"  [!] {tag}: vaspkit 生成 POTCAR 失败: {exc}")
-        if submit and (tdir / "vasp_slurm.sh").exists():
+        _has_chg = (tdir / "CHGCAR").exists() and (tdir / "CHGCAR").stat().st_size > 0
+        if _has_chg:
+            log(f"  [i] {tag}: 已有 CHGCAR，跳过提交")
+        elif submit and (tdir / "vasp_slurm.sh").exists():
             TaskSubmitter.submit_job(tdir, "vasp_slurm.sh", desc=f"CDD {tag} {calc_dir.name}")
 
     if task == TASK_DOPED:
@@ -391,6 +394,20 @@ def build_one(calc_dir: Path, submit=True, task=TASK_SURFACE, dopants=None,
             f"{' '.join(f'{e}{c}' for e, c in zip(mol_el, mol_ct))}  [{task}]")
     else:
         log(f"  [√] {calc_dir.name}/cdd/  基底 {n_slab} 原子 + 分子 {n_mol} 原子")
+
+    # 两份分量 CHGCAR 都在 -> 直接出「整体 − 分量1 − 分量2」，不用再等
+    ready = all((tdir / "CHGCAR").exists() and (tdir / "CHGCAR").stat().st_size > 0
+                for tdir in (c1, c2))
+    if ready:
+        status, dmax = diff_one(calc_dir, log=lambda *a, **k: None)
+        if status.startswith("ok"):
+            log(f"  [√] 三分量差分已完成: {cdd / 'CHGCAR'}   {status}  "
+                f"最大 |Δρ| = {dmax:.4e} e/Å³")
+        else:
+            log(f"  [!] 三分量差分未完成: {status}")
+    else:
+        log(f"  [i] 两份分量还没算完；算完后执行:  "
+            f"python vaspflow.py cdd --diff --depth=0")
     return cdd
 
 
@@ -1111,7 +1128,10 @@ def run_cdd3_workflow(args=None):
             built.append(got)
     print(f"\n[√] 准备了 {len(built)} 个 cdd 目录")
 
-    if built and submit:
+    # 已经出过差分（两份 CHGCAR 早就算好了）就不再问监视
+    done_now = [d for d in dirs if (d / "cdd" / "CHGCAR").exists()
+                and (d / "cdd" / "CHGCAR").stat().st_size > 0]
+    if built and submit and len(done_now) < len(built):
         ans = input("\n  [?] 是否启动后台监视，每个结构的两份 CHGCAR 算完就自动做差分？"
                     "(y/n, 回车默认 y): ").strip().lower() or "y"
         if ans == "y":
@@ -1119,6 +1139,8 @@ def run_cdd3_workflow(args=None):
         else:
             print("    作业算完后手动执行：")
             print(f"        python vaspflow.py cdd batch --diff --depth={depth_sel} --wait")
+    elif built and len(done_now) >= len(built):
+        print("    [√] 所有目录的三分量差分都已完成（cdd/CHGCAR）")
     elif built:
         print("    （--no-submit：未提交。算完后执行："
               f"python vaspflow.py cdd batch --diff --depth={depth_sel} --wait）")
