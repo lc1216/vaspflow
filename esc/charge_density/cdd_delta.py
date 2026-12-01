@@ -675,6 +675,72 @@ def siteref_pair(current_dir, ref_dir, radius=1.6, out_dir=None, log=print):
     return siteref_diff(pristine, doped, radius=radius, log=log, out_dir=out_dir)
 
 
+def _potcar_zval_sum(potcar: Path):
+    """POTCAR 里各物种 ZVAL × 原子数 的总和；读不到返回 None。"""
+    try:
+        text = Path(potcar).read_text(encoding="utf-8", errors="ignore")
+    except OSError:
+        return None
+    zv = None
+    total = 0.0
+    for line in text.splitlines():
+        if "ZVAL" in line and "=" in line:
+            try:
+                zv = float(line.split("=")[1].split()[0])
+            except (IndexError, ValueError):
+                zv = None
+        elif "TITEL" in line and zv is not None:
+            pass
+    return None if zv is None and total == 0 else total if total else None
+
+
+def _read_zval_per_species(potcar: Path):
+    """返回 POTCAR 里每个物种的 ZVAL 列表（按出现顺序）。"""
+    vals = []
+    try:
+        text = Path(potcar).read_text(encoding="utf-8", errors="ignore")
+    except OSError:
+        return vals
+    for line in text.splitlines():
+        if "ZVAL" in line and "=" in line:
+            try:
+                vals.append(float(line.split("=")[1].split()[0]))
+            except (IndexError, ValueError):
+                continue
+    return vals
+
+
+def _expected_dn(pristine_dir: Path, doped_dir: Path):
+    """预期 ΔN = Σ ZVAL(掺杂) − Σ ZVAL(母体)；两边 POTCAR 缺一个就返回 None。"""
+    out = []
+    for d in (pristine_dir, doped_dir):
+        got = _read_poscar_full(Path(d) / "CONTCAR")
+        if got is None:
+            return None
+        _c, _cell, els, cnt, _cart = got
+        zvals = _read_zval_per_species(Path(d) / "POTCAR")
+        if len(zvals) != len(cnt):
+            return None
+        out.append(sum(z * c for z, c in zip(zvals, cnt)))
+    return out[1] - out[0]
+
+
+def write_cube(path, cell, origin, grid, values):
+    """把三维数据写成 Gaussian cube（VESTA / VMD / Jmol 都能直接打开）。"""
+    nx, ny, nz = grid
+    cell = np.asarray(cell, dtype=float)
+    with open(path, "w", encoding="utf-8") as f:
+        f.write("CDD: rho(doped) - rho(pristine)\n")
+        f.write("vaspflow cdd siteref\n")
+        f.write(f"{0:>4d} {0.0:>12.6f} {0.0:>12.6f} {0.0:>12.6f}\n")
+        f.write(f"{nx:>4d} {cell[0][0]:>12.6f} {cell[0][1]:>12.6f} {cell[0][2]:>12.6f}\n")
+        f.write(f"{ny:>4d} {cell[1][0]:>12.6f} {cell[1][1]:>12.6f} {cell[1][2]:>12.6f}\n")
+        f.write(f"{nz:>4d} {cell[2][0]:>12.6f} {cell[2][1]:>12.6f} {cell[2][2]:>12.6f}\n")
+        flat = np.asarray(values, dtype=float).ravel(order="C")
+        for i in range(0, len(flat), 6):
+            f.write(" ".join(f"{v: .6e}" for v in flat[i:i + 6]) + "\n")
+
+
 def siteref_diff(pristine_dir: Path, doped_dir: Path, radius=1.6, log=print,
                  out_dir=None):
     """掺位点比对：Δρ = ρ(掺杂) − ρ(未掺杂)，并给出掺位点附近的电荷转移。
@@ -732,8 +798,17 @@ def siteref_diff(pristine_dir: Path, doped_dir: Path, radius=1.6, log=print,
 
     dv = vol_d / n
     total = float(delta.sum() * dv)
-    log(f"  [i] Δρ = ρ(掺杂) − ρ(未掺杂)，全胞积分 {total:+.4f} e"
-        f"（取代会改变价电子数，非零属正常）")
+    expect = _expected_dn(pristine_dir, doped_dir)
+    if expect is not None:
+        log(f"  [i] Δρ = ρ(掺杂) − ρ(未掺杂)，全胞积分 {total:+.4f} e"
+            f"（POTCAR 预期 ΔZVAL = {expect:+.1f} e）")
+        if abs(total - expect) > 0.5:
+            log(f"  [!] 积分与预期差 {abs(total - expect):.2f} e —— 常见原因："
+                "掺杂物多于 1 个但 ZVAL 抵消、CHGCAR 不是最终自洽结果、"
+                "或两个计算用的 POTCAR 不同（如 In 与 In_d）")
+    else:
+        log(f"  [i] Δρ = ρ(掺杂) − ρ(未掺杂)，全胞积分 {total:+.4f} e"
+            "（取代会改变价电子数，非零属正常）")
 
     rows = []
     for i, d_el, j, p_el, dist in mapping:
@@ -748,7 +823,10 @@ def siteref_diff(pristine_dir: Path, doped_dir: Path, radius=1.6, log=print,
         f.write(f"未掺杂目录 : {pristine_dir.resolve()}\n")
         f.write(f"掺杂目录   : {doped_dir.resolve()}\n")
         f.write(f"球半径     : {radius} Å\n")
-        f.write(f"全胞积分   : {total:+.4f} e\n\n")
+        f.write(f"全胞积分   : {total:+.4f} e\n")
+        if expect is not None:
+            f.write(f"POTCAR 预期: {expect:+.1f} e\n")
+        f.write("\n")
         f.write("掺杂物序号  元素  宿主序号  元素  偏差(Å)  球内ΔQ(e)\n")
         for i, d_el, j, p_el, dist, q in rows:
             f.write(f"{i:>8d}  {d_el:<4s} {j:>8d}  {p_el:<4s} {dist:>8.4f} {q:>+10.4f}\n")
@@ -772,6 +850,14 @@ def siteref_diff(pristine_dir: Path, doped_dir: Path, radius=1.6, log=print,
         f.write(f"  {nx}  {ny}  {nz}\n")
         for k in range(0, len(values), 6):
             f.write(" ".join(f"{v:.8e}" for v in values[k:k + 6]) + "\n")
+
+    # 额外写一个 Gaussian cube：VESTA / VMD / Jmol 都能直接读
+    try:
+        write_cube(out_dir / "delta.cube", cell_d2, (0.0, 0.0, 0.0),
+                   (nx, ny, nz), delta)
+        log(f"  [√] 另存 {out_dir / 'delta.cube'}（cube 格式，可直接用 VESTA/VMD 打开）")
+    except Exception as exc:
+        log(f"  [!] cube 写出失败: {exc}")
 
     return f"ok  掺杂物 {len(rows)} 个，全胞 {total:+.4f} e", rows
 
