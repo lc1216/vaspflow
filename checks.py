@@ -1,0 +1,229 @@
+# -*- coding: utf-8 -*-
+"""VASP 输入一致性自检 —— 提交前拦住"必然算错"的配置。
+
+最常见的三事故：
+
+1. **POTCAR 与 POSCAR 元素顺序不一致** —— VASP 只按 POTCAR 的类型编号计算，
+   POSCAR 里的元素名会被覆盖。结果是 C 被当成 Co、N 被当成 Fe 算，
+   能量照常收敛、能量值看起来也正常，但物理上完全是另一个体系。
+2. **POSCAR 元素名个数 ≠ 计数个数** —— 名字行少写/写连了（如 `FeCoO`），
+   VASP 仍按计数行读 6 个类型，后续全部错位。
+3. **INCAR 的 MAGMOM / LDAUL / LDAUU 组数与 NIONS 不符**，或 f 元素给了
+   `LDAUL = 2`（d 轨道）/ `LMAXMIX = 4`（应为 6）。
+"""
+
+import re
+from pathlib import Path
+
+# 需要 f 轨道 U 的元素（LDAUL 应为 3、LMAXMIX 应为 6）
+F_ELEMENTS = {
+    "La", "Ce", "Pr", "Nd", "Pm", "Sm", "Eu", "Gd", "Tb", "Dy", "Ho", "Er",
+    "Tm", "Yb", "Lu", "Ac", "Th", "Pa", "U", "Np", "Pu", "Am", "Cm",
+}
+
+_DIGITS = re.compile(r"^\d+$")
+
+
+def _read_lines(path: Path):
+    try:
+        return Path(path).read_text(encoding="utf-8", errors="ignore").splitlines()
+    except OSError:
+        return []
+
+
+def _split_incar_value(value: str):
+    """把 `18*0 18*0 3*4.0` 这类简写展开成数字列表。"""
+    out = []
+    for token in value.replace(",", " ").split():
+        m = re.match(r"^(\d+)\*(.+)$", token)
+        if m:
+            out.extend([m.group(2)] * int(m.group(1)))
+        else:
+            out.append(token)
+    return out
+
+
+def _incar_value(lines, key):
+    """取 INCAR 里某个键的（最后一个未被注释的）值。"""
+    found = None
+    for raw in lines:
+        line = raw.split("#")[0].split("!")[0]
+        if "=" not in line:
+            continue
+        k, v = line.split("=", 1)
+        if k.strip().upper() == key.upper():
+            found = v.strip()
+    return found
+
+
+def parse_poscar(path) -> tuple[list, list]:
+    """返回 (元素名列表, 计数列表)；读不到时给空列表。"""
+    lines = _read_lines(path)
+    if len(lines) < 7:
+        return [], []
+    # 第 6 行是元素名（0-based 5），第 7 行是计数（0-based 6）
+    names = lines[5].split()
+    counts = [x for x in lines[6].split() if _DIGITS.match(x)]
+    return names, [int(x) for x in counts]
+
+
+def parse_potcar_titles(path) -> list:
+    """从 POTCAR 里解析每个物种的元素名（TITEL 行的倒数第二段）。"""
+    titles = []
+    for line in _read_lines(path):
+        if "TITEL" not in line:
+            continue
+        # 形如:  TITEL  = PAW_PBE Fe 06Sep2000
+        body = line.split("=", 1)[-1].split()
+        if len(body) >= 2:
+            titles.append(body[1])
+    return titles
+
+
+def check_dir(path) -> list:
+    """返回 [(level, message)]；level 为 'fatal' 或 'warn'。"""
+    d = Path(path)
+    issues = []
+    poscar = d / "POSCAR" if (d / "POSCAR").exists() else d / "CONTCAR"
+    incar = d / "INCAR"
+    potcar = d / "POTCAR"
+
+    names, counts = parse_poscar(poscar)
+    if not names or not counts:
+        issues.append(("warn", f"{poscar.name} 读不到元素名/计数行，跳过结构检查"))
+        return issues
+
+    # ---- 1. POSCAR 名称行与计数行个数 ----
+    if len(names) != len(counts):
+        issues.append((
+            "fatal",
+            f"POSCAR 元素名 {len(names)} 个（{' '.join(names)}）≠ 计数 {len(counts)} 个"
+            f"（{' '.join(str(c) for c in counts)}）。名字行很可能少写或写连了"
+            f"（如 FeCoO），VASP 会按计数行读类型、后续全部错位。",
+        ))
+    nions = sum(counts)
+
+    # ---- 2. POTCAR 与 POSCAR 的元素顺序 ----
+    titles = parse_potcar_titles(potcar) if potcar.exists() else []
+    if not titles:
+        if potcar.exists():
+            issues.append(("warn", "POTCAR 里没解析到 TITEL 行（格式异常？）"))
+        else:
+            issues.append(("warn", "没有 POTCAR，无法核对元素顺序"))
+    else:
+        if len(titles) != len(counts):
+            issues.append((
+                "fatal",
+                f"POTCAR 有 {len(titles)} 个物种（{' '.join(titles)}），"
+                f"POSCAR 有 {len(counts)} 个（{' '.join(names)}）—— 数目不一致",
+            ))
+        elif [t.lower() for t in titles] != [n.lower() for n in names]:
+            issues.append((
+                "fatal",
+                "POTCAR 与 POSCAR 的元素顺序不一致：\n"
+                f"        POSCAR: {' '.join(names)}\n"
+                f"        POTCAR: {' '.join(titles)}\n"
+                "        VASP 只认 POTCAR 的类型编号，POSCAR 里的名字会被覆盖 —— "
+                "这样算出来的能量看着正常，但体系是错的（重打 POTCAR 即可）。",
+            ))
+
+    # ---- 3. INCAR 的列表类标签组数 ----
+    ilines = _read_lines(incar)
+    if ilines:
+        magmom = _incar_value(ilines, "MAGMOM")
+        if magmom:
+            vals = _split_incar_value(magmom)
+            if len(vals) != nions:
+                issues.append((
+                    "fatal",
+                    f"MAGMOM 展开后 {len(vals)} 个值，但 NIONS = {nions}。"
+                    "VASP 会把整行 token 全部计入，多写少写都会直接报错或错位。",
+                ))
+        for key in ("LDAUL", "LDAUU", "LDAUJ"):
+            val = _incar_value(ilines, key)
+            if val:
+                vals = _split_incar_value(val)
+                if len(vals) not in (len(counts), nions):
+                    issues.append((
+                        "warn",
+                        f"{key} 有 {len(vals)} 个值，元素种类 {len(counts)} 个 / NIONS {nions}，"
+                        "建议按物种个数写",
+                    ))
+
+        # ---- 4. f 元素的 U 轨道与 LMAXMIX ----
+        f_present = [n for n in names if n.capitalize() in F_ELEMENTS]
+        if f_present:
+            ldaul = _incar_value(ilines, "LDAUL")
+            if ldaul:
+                vals = _split_incar_value(ldaul)
+                for idx, name in enumerate(names):
+                    if name.capitalize() not in F_ELEMENTS or idx >= len(vals):
+                        continue
+                    if vals[idx] not in ("3", "3.0"):
+                        issues.append((
+                            "fatal",
+                            f"{name} 是 f 元素（第 {idx + 1} 个物种），但 LDAUL = {vals[idx]}；"
+                            "4f/5f 必须给 3（d 电子才是 2），否则 U 加到了错误的轨道上。",
+                        ))
+            lmaxmix = _incar_value(ilines, "LMAXMIX")
+            try:
+                lmax_val = int(float(lmaxmix)) if lmaxmix else 4
+            except ValueError:
+                lmax_val = 4
+            if lmax_val < 6:
+                issues.append((
+                    "warn",
+                    f"体系含 f 元素 {', '.join(f_present)}，但 LMAXMIX = {lmax_val}；"
+                    "建议改 6，否则电荷混合收敛慢甚至发散。",
+                ))
+
+        # ---- 5. 重复标签 ----
+        seen, dup = set(), set()
+        for line in ilines:
+            clean = line.split("#")[0].split("!")[0]
+            if "=" not in clean:
+                continue
+            key = clean.split("=", 1)[0].strip().upper()
+            if key in seen:
+                dup.add(key)
+            seen.add(key)
+        if dup:
+            issues.append(("warn", f"INCAR 里有重复标签：{', '.join(sorted(dup))}（后者生效）"))
+
+    return issues
+
+
+def format_issues(issues, title="输入自检") -> str:
+    """把检查结果排版成一段文本（无问题时返回空串）。"""
+    if not issues:
+        return ""
+    fatal = [m for lv, m in issues if lv == "fatal"]
+    warn = [m for lv, m in issues if lv != "fatal"]
+    out = [f"\n{'=' * 90}", f" 🔍 {title}"]
+    out.append("-" * 90)
+    for msg in fatal:
+        out.append("  [✗ 致命] " + msg)
+    for msg in warn:
+        out.append("  [! 提醒] " + msg)
+    out.append("=" * 90)
+    return "\n".join(out)
+
+
+def run_check_cli(args=None) -> int:
+    """vaspflow check [目录...] —— 手动自检（也可用于 CI/批处理）。"""
+    args = [a for a in (args or []) if not a.startswith("-")]
+    targets = [Path(a) for a in args] or [Path(".")]
+    bad = 0
+    for target in targets:
+        issues = check_dir(target)
+        text = format_issues(issues, title=f"输入自检 ➡️ {target.resolve()}")
+        if text:
+            print(text)
+        else:
+            print(f"  [√] {target}: POTCAR / POSCAR / INCAR 一致，未发现问题")
+        if any(lv == "fatal" for lv, _m in issues):
+            bad += 1
+    if bad:
+        print(f"\n[×] {bad} 个目录存在致命问题，修正前不要提交。")
+        return 1
+    return 0

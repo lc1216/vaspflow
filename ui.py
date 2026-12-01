@@ -236,6 +236,40 @@ class TaskSubmitter:
         except Exception:
             pass
 
+    # 每个目录只自检一次（批量循环里不重复打扰）
+    _CHECK_CACHE: dict = {}
+
+    @classmethod
+    def _precheck(cls, work_dir: Path, verbose: bool = True) -> bool:
+        """提交前核对 POTCAR/POSCAR/INCAR；有致命问题时询问是否仍然提交。"""
+        key = str(Path(work_dir).resolve())
+        if key in cls._CHECK_CACHE:
+            return cls._CHECK_CACHE[key]
+        try:
+            from checks import check_dir, format_issues
+            issues = check_dir(work_dir)
+        except Exception:
+            issues = []
+        text = format_issues(issues)
+        if text and verbose:
+            print(text)
+        fatal = [m for lv, m in issues if lv == "fatal"]
+        ok = True
+        if fatal:
+            if os.environ.get("VASPFLOW_IGNORE_CHECK") == "1":
+                print("  [!] VASPFLOW_IGNORE_CHECK=1：跳过拦截，强制提交")
+            else:
+                try:
+                    ans = input("  [?] 有致命问题，仍要提交吗？(y/N): ").strip().lower()
+                except Exception:
+                    ans = ""
+                ok = ans == "y"
+            if not ok:
+                print("  [×] 已取消提交。修好 POTCAR / INCAR 后重跑；"
+                      "确实要强制提交可设 VASPFLOW_IGNORE_CHECK=1")
+        cls._CHECK_CACHE[key] = ok
+        return ok
+
     @classmethod
     def submit_job(cls, work_dir: Path, script_name: str = "vasp_slurm.sh", desc: str = "", verbose: bool = True) -> str:
         """
@@ -247,6 +281,10 @@ class TaskSubmitter:
         if not script_path.exists():
             if verbose:
                 print(f"      [-] 调度错误: {work_dir.name}/ 目录下未找到执行脚本 '{script_name}'！")
+            return None
+
+        # 提交前自检：POTCAR/POSCAR 顺序、MAGMOM 个数、f 元素 LDAUL 等
+        if not cls._precheck(work_dir, verbose=verbose):
             return None
 
         # 提交前就地修正脚本（钩子由入口层注入；未注入 = 不改动任何东西）

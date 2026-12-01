@@ -297,6 +297,30 @@ python vaspflow.py model surf
 **纯金属体系**：`POSCAR` 只含金属元素时（如纯 Mo、FeNi），自动把 `ISMEAR` 设为 `1`（Methfessel-Paxton），并**交互询问 `SIGMA`**（默认 `0.2`，回车即可）。含非金属元素时保持模板原值不变。
 **产出**：目标目录（或原位）的 `INCAR`/`POSCAR`/`KPOINTS`/`POTCAR` 与提交脚本。
 
+### `check [目录...]` · 别名 `chk` —— 提交前自检
+
+```bash
+python vaspflow.py check              # 检查当前目录
+python vaspflow.py check d1 d2 d3     # 批量检查
+```
+
+检查项（`[✗ 致命]` 一律不要提交，`[! 提醒]` 建议改）：
+
+| 项 | 说明 |
+|---|---|
+| **POTCAR / POSCAR 元素顺序** | VASP 只认 POTCAR 的类型编号，POSCAR 的名字会被覆盖。顺序不一致 → 能量照常收敛但体系是错的 |
+| **POSCAR 名称行 vs 计数行** | 名字少写/写连（如 `FeCoO`）会让类型整体错位 |
+| MAGMOM 展开后的个数 | 必须等于 NIONS（VASP 把整行 token 全算进去）|
+| **f 元素 LDAUL** | Ce/La/U… 必须是 3（d 电子才是 2），否则 U 加错轨道 |
+| f 元素 LMAXMIX | 建议 6 |
+| 重复标签 | 后者生效，容易误判 |
+
+`TaskSubmitter.submit_job` 在 `sbatch` 前会自动跑这套检查：有致命问题时**询问是否仍然提交**（默认否）。批量脚本里想跳过：
+
+```bash
+VASPFLOW_IGNORE_CHECK=1 python vaspflow.py cell
+```
+
 ### `cell [目录名]` · 别名 `i` —— 变胞弛豫（ISIF=3）
 
 母版目录执行（需 `POSCAR`），交互顺序：

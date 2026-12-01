@@ -19,6 +19,7 @@
 * `script <类型>`       : `python vaspflow.py script cpu|sol|gpu|vtst|w90`
 ---
 ## ⚙️ OPT 模块
+* `check [目录...]`     : 提交前自检 —— POTCAR/POSCAR 元素顺序、名称/计数个数、MAGMOM 个数、f 元素 LDAUL/LMAXMIX、重复标签（别名 `chk`）
 * `cell [目录名]`       : 母版目录执行（需 `POSCAR`）；交互选自旋、**色散校正（13 种：关闭/D3-BJ/D3-zero/D2/TS/TS-HI/dDsC/ulg/MBD×2/D4/libMBD/simple-D3）**与收敛参数；`--vdw[=12|d3bj]` / `--novdw` 可跳过；给目录名则隔离到该目录（别名 `i`）
 * `geo [目录名]`        : 母版目录执行；给目录名则隔离到该目录
 * `surf [目录名]`       : 母版目录执行；**不带目录名就地重写当前目录**，给目录名则隔离输出（别名 `surf_opt`）
