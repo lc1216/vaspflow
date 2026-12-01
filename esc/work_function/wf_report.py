@@ -121,6 +121,9 @@ def planar_profile(tdir: Path, axis_idx=2):
     return z, prof, zmax, L, cart[:, axis_idx]
 
 
+DIPOL_STEP_WARN = 3.0      # eV：偶极阶跃超过这个值多半不是单纯偶极
+
+
 def vacuum_levels(tdir: Path, axis_idx=2, flat_tol=0.02, min_width=2.0):
     """找出真空区里的**所有**平台，按离表面由近到远返回。
 
@@ -289,6 +292,9 @@ def run_wf_report_workflow(args=None):
             print(f"      [{index}] {tag}：z ≈ {zc:5.1f} Å，V = {value:.3f} eV")
         _dv = sample["levels"][-1][1] - sample["levels"][0][1]
         print(f"      两侧差 ΔΦ = {_dv:+.3f} eV（= 两侧功函数之差，也就是极板矩）")
+        if abs(_dv) > DIPOL_STEP_WARN:
+            print("      ⚠ 阶跃偏大：正常在 1.5 eV 以内。可能体系带净电荷、"
+                  "cell 里混入第二块 slab，或真空轴判错 —— 先查 NELECT 与结构。")
         raw = input("  [?] 功函数取哪一侧 (1=近表 / 2=对侧, 回车默认 1): ").strip() or "1"
         side = "far" if raw in ("2", "far", "对侧") else "near"
         print(f"  [√] 取{'对侧' if side == 'far' else '近表'}平台"
@@ -314,6 +320,9 @@ def run_wf_report_workflow(args=None):
             _dv = levels[-1][1] - levels[0][1]
             note += (f"；ΔΦ(对侧−近表) = {_dv:+.3f} eV"
                      + "（取" + ("对侧" if side == "far" else "近表") + "平台）")
+            if abs(_dv) > DIPOL_STEP_WARN:
+                note += ("  ⚠ 阶跃过大：正常偶极阶跃多在 1.5 eV 以内，"
+                         "请检查体系是否带净电荷、cell 里是否混入了第二块 slab")
         # 标注母计算是否收敛（不收敛也照常出功函数，只是备注里写明）
         try:
             if inspect_calc_dir(entry["dir"])["state"] != STATE_OK:
