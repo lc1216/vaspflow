@@ -2,7 +2,7 @@
 """cohp 绘图 —— 把 COHP / COOP / COBI 曲线数据画成 PNG。
 
 调用方式：
-    from esc.cohp_plot import ensure_curve_plots
+    from .plot import ensure_curve_plots
     ensure_curve_plots(target_dir)        # 有数据就补画缺的图
 
 设计要点：

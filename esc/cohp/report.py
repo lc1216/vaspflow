@@ -268,10 +268,10 @@ def run_cohp_report_workflow(args=None):
             return 1
         print("[i] --plot-only：只补生成图片，不重做数据")
         try:
-            from .cohp_plot import ensure_curve_plots, plot_integrals
+            from .plot import ensure_curve_plots, plot_integrals
             ensure_curve_plots(target, force=force_plot)
             if not no_panels:
-                from .cohp_plot import plot_panels
+                from .plot import plot_panels
                 dat = target / "COHP_PLOT_DATA.dat"
                 if dat.is_file():
                     ok, msg = plot_panels(dat, target / "cohp_panels.png",
@@ -339,6 +339,8 @@ def run_cohp_report_workflow(args=None):
             continue
         dat = target / dat_name
         if not dat.exists() or dat.stat().st_size == 0:
+            if not car.is_file():
+                continue          # 没有原始 CAR，也没有 dat，跳过
             try:
                 build_plot_dat(car, dat)
             except Exception as exc:
@@ -415,11 +417,11 @@ def run_cohp_report_workflow(args=None):
         print("\n[i] --no-plot：跳过绘图")
     else:
         try:
-            from .cohp_plot import ensure_curve_plots, plot_integrals
+            from .plot import ensure_curve_plots, plot_integrals
             print("\n[*] 生成曲线图片：")
             ensure_curve_plots(target, force=force_plot)
             if not no_panels:
-                from .cohp_plot import plot_panels
+                from .plot import plot_panels
                 dat = target / "COHP_PLOT_DATA.dat"
                 if dat.is_file():
                     ok, msg = plot_panels(dat, target / "cohp_panels.png",

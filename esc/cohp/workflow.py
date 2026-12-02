@@ -9,9 +9,9 @@ import numpy as np
 from pathlib import Path
 
 from core import parse_poscar, TM_DATA, smart_modify_incar
-from .pdos_common import read_poscar_geometry
+from ..pdos_common import read_poscar_geometry
 from ui import TaskSubmitter
-from .esc_core import get_inherited_algo
+from ..esc_core import get_inherited_algo
 
 LOBSTER_PATH_FALLBACK = "/home/user/conda3/lobster-6.0.0/lobster-6.0.0"
 
@@ -382,9 +382,9 @@ if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
 try:
-    from esc.cohp_report import build_plot_dat
+    from esc.cohp.report import build_plot_dat
 except Exception as exc:      # 环境里没有 vaspflow 时不算失败，只提示
-    print("[!] 无法导入 esc.cohp_report（%s），跳过曲线转换" % exc)
+    print("[!] 无法导入 esc.cohp.report（%s），跳过曲线转换" % exc)
     raise SystemExit(0)
 
 BONDS = Path("COHP_BONDS_LIST.txt")
@@ -403,7 +403,7 @@ for src, dst in (("COHPCAR.lobster", "COHP_PLOT_DATA.dat"),
 
 # 顺手把曲线画成图片（COHP / COOP / COBI 各一张）
 try:
-    from esc.cohp_plot import ensure_curve_plots, plot_integrals, plot_panels
+    from esc.cohp.plot import ensure_curve_plots, plot_integrals, plot_panels
     ensure_curve_plots(Path("."))
     if Path("COHP_PLOT_DATA.dat").is_file():
         plot_panels(Path("COHP_PLOT_DATA.dat"), Path("cohp_panels.png"),

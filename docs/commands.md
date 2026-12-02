@@ -1033,6 +1033,12 @@ python vaspflow.py cdd --task=doped --dopant=In --ref=../nfpp_pristine --radius=
 **产出**：`DBC_REPORT_TOTAL.txt`。
 **说明**：**不再**输出 eg/t2g 轨道中心与 `10Dq_split`。在全局笛卡尔框架对投影态密度积分，会在低对称/八面体倾角体系下产生几何投影混叠的虚假分裂（见 `docs/README.md` 第七节）——这正是 `cfs` 存在的理由。需要本征 10Dq 请用 **`cfs`**。
 
+## 🧪 COHP 子模块（LOBSTER，代码在 `esc/cohp/`）
+
+### `cohp [目录名]` —— 构建 COHP 计算
+
+生成 `lobsterin` 并提交 VASP + LOBSTER 级联作业，产物在 `cohp/`。
+
 ### `cohp report [目录]` · 别名 `cohp csv` / `cohp post` —— COHP 数据整理
 
 LOBSTER 跑完后（目录里有 `COHPCAR.lobster` / `ICOHPLIST.lobster`），一条命令出作图数据和报表：
