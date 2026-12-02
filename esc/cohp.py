@@ -382,9 +382,9 @@ if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
 try:
-    from esc.cohp import parse_lobster_curve_to_plot_dat
+    from esc.cohp_report import build_plot_dat
 except Exception as exc:      # 环境里没有 vaspflow 时不算失败，只提示
-    print("[!] 无法导入 esc.cohp（%s），跳过曲线转换" % exc)
+    print("[!] 无法导入 esc.cohp_report（%s），跳过曲线转换" % exc)
     raise SystemExit(0)
 
 BONDS = Path("COHP_BONDS_LIST.txt")
@@ -396,7 +396,7 @@ for src, dst in (("COHPCAR.lobster", "COHP_PLOT_DATA.dat"),
         print("[i] 跳过 %s（不存在或为空）" % src)
         continue
     try:
-        parse_lobster_curve_to_plot_dat(p, Path(dst), BONDS)
+        build_plot_dat(p, Path(dst))
         print("[OK] %s -> %s" % (src, dst))
     except Exception as exc:
         print("[!] %s 解析失败: %s" % (src, exc))

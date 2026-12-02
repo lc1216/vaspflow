@@ -82,6 +82,45 @@ def _icohp_axis_label(target):
     return "integral"
 
 
+def build_plot_dat(car_path, dat_path, nbonds=None):
+    """用稳健解析器把 *CAR.lobster 转成 *_PLOT_DATA.dat（宽表）。"""
+    from .lobster_io import read_car
+
+    car_path, dat_path = Path(car_path), Path(dat_path)
+    if nbonds is None:
+        # 用 ICOHPLIST 的行数估计键数
+        try:
+            from .lobster_io import read_icohplist
+            _h, rows = read_icohplist(car_path.parent / "ICOHPLIST.lobster")
+            nbonds = len(rows) or None
+        except Exception:
+            nbonds = None
+    data = read_car(car_path, nbonds=nbonds)
+    if data is None:
+        raise ValueError("无法识别的文件格式")
+    names = data.names()
+    with open(dat_path, "w", encoding="utf-8") as f:
+        f.write("# Energy(E-Ef)(eV)  " + "  ".join(f"{n:<16s}" for n in ["Average"] + names) + "\n")
+        n_el = len(data.energies)
+        for k in range(n_el):
+            avg = sum(data.bonds[n][k] for n in names) / max(1, len(names))
+            vals = [avg] + [data.bonds[n][k] for n in names]
+            f.write(f"{data.energies[k]:16.6f}  " + "  ".join(f"{v:16.6f}" for v in vals) + "\n")
+    # 顺带把 ICOHP 表写出来（分面图要用）
+    pairs = Path(dat_path).parent / "cohp_pairs.csv"
+    try:
+        with open(pairs, "w", encoding="utf-8", newline="") as f:
+            import csv as _csv
+            w = _csv.writer(f)
+            w.writerow(["atom1", "atom2", "distance", "ICOHP"])
+            for n in names:
+                a, _, b = n.partition("-")
+                w.writerow([a, b, "", f"{data.icohp[n]:.6f}"])
+    except OSError:
+        pass
+    return dat_path, len(names)
+
+
 def _read_dat(path: Path):
     """读 *_PLOT_DATA.dat -> (表头列表, 行列表)。列以空白分隔。"""
     lines = [l for l in path.read_text(encoding="utf-8", errors="ignore").splitlines() if l.strip()]
@@ -259,8 +298,7 @@ def run_cohp_report_workflow(args=None):
         dat = target / dat_name
         if not dat.exists() or dat.stat().st_size == 0:
             try:
-                from .cohp import parse_lobster_curve_to_plot_dat
-                parse_lobster_curve_to_plot_dat(car, dat, target / "COHP_BONDS_LIST.txt")
+                build_plot_dat(car, dat)
             except Exception as exc:
                 print(f"  [!] {name} 解析失败: {exc}")
                 continue
