@@ -655,7 +655,10 @@ def _pack_main(args=None):
                 return 1
 
     # 选的是 csv 报表 -> 先合并出三张总表（放在根目录），随后一起打进压缩包
-    csv_like = [fn for fn in chosen if fn.lower().endswith(".csv")]
+    _WF_CSV_HINT = ("wf_", "workfunction", "dipole", "")
+    csv_like = [fn for fn in chosen
+                if fn.lower().endswith(".csv")
+                and not any(k in fn.lower() for k in ("curves", "pairs", "chg_profile"))]
     do_merge = merge_csv
     if csv_like and do_merge is None:
         ans = input(f"\n  [?] 选中的 {', '.join(csv_like)} 是报表，是否同时整理成"
@@ -670,6 +673,21 @@ def _pack_main(args=None):
             extra_files.extend(merge_wf_csv(root, dirs, fn))
     elif csv_like:
         print("  [i] 按要求跳过合并")
+
+    # 先估算总大小并决定压缩方式（文件名要用到 _mode）
+    _planned = 0
+    for _d in dirs:
+        for _fn in chosen:
+            _p = _d / _fn
+            if _p.exists():
+                try:
+                    _planned += _p.stat().st_size
+                except OSError:
+                    pass
+    _level = 1 if _planned > 200 * 1024 * 1024 else 6
+    _mode = compress_sel or ("fast" if _planned > 200 * 1024 * 1024 else "gzip")
+    if _mode == "fast":
+        _level, _mode = 1, "gzip"
 
     if out_name is None:
         base = "_".join(chosen) if len(chosen) <= 2 else f"{len(chosen)}files"
@@ -688,16 +706,6 @@ def _pack_main(args=None):
 
     import time as _time
 
-    _planned = 0
-    for idx, d in enumerate(dirs):
-        for fn in chosen:
-            _p = d / fn
-            if _p.exists():
-                _planned += _p.stat().st_size
-    _level = 1 if _planned > 200 * 1024 * 1024 else 6
-    _mode = compress_sel or ("fast" if _planned > 200 * 1024 * 1024 else "gzip")
-    if _mode == "fast":
-        _level, _mode = 1, "gzip"
     print(f"\n[*] 开始打包 {len(dirs)} 个目录 × {len(chosen)} 个文件"
           f"（原始合计 {_fmt(_planned)}）")
     _t0 = _time.time()
