@@ -1058,11 +1058,11 @@ python vaspflow.py cohp report
 | 产出 | 内容 |
 |---|---|
 | `cohp_curves.csv` | 宽表：第一列能量(eV，相对 E_F)，其余每列一条键（COOP/COBI 同名规则）|
-| `cohp_pairs.csv` | 每条键一行：原子对 + 数值列（键长、ICOBI/ICOOP/ICOMP 积分）|
+| `cohp_pairs.csv` / `coop_pairs.csv` / `cobi_pairs.csv` | 每条键一行：原子对 + 键长 + ICOHP / ICOP / ICOBI 积分 |
 | `cohp_report.md` | 上面两者的汇总说明 |
 | `cohp_curves.png` / `coop_curves.png` / `cobi_curves.png` | 三类曲线图：灰色细线 = 全部键，黑色粗线 = 平均，彩色 = 峰值最强的 4 条 |
 | `cohp_panels.png` | **标准 pCOHP 分面图**：4 列 × N 行，每格一条键，右上角标 键名 / d / ICOHP，虚线标 E_F |
-| `cohp_integrals.png` | 键积分**点线图**（x=键，y=ICOHP；默认按**中心原子分组**：Fe1 的所有键连在一起，再 Fe2…，组间有分隔线）|
+| `cohp_integrals.png` / `coop_integrals.png` / `cobi_integrals.png` | 键积分**点线图**（x=键，y=ICO*；默认按**中心原子分组**：Fe1 的所有键连在一起，再 Fe2…，组间有分隔线）|
 
 ### 只补图 / 重画
 

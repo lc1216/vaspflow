@@ -208,15 +208,19 @@ def read_car(path, nbonds=None):
     return CarData(energies, bonds, icohp, layout, ncols, len(rows))
 
 
-def read_icohplist(path):
-    """解析 ICOHPLIST.lobster -> (列名列表, [[atom1, atom2, nums...], ...])。"""
+def read_list(path, main_name="ICOHP"):
+    """解析 ICOHPLIST / ICOPLIST / ICOBILIST。
+
+    返回 (header, rows)：header = ['atom1','atom2','distance', ...积分列]，
+    最后一列命名为 main_name（如 ICOHP / ICOP / ICOBI），其余为 I1..In。
+    """
     path = Path(path)
     try:
         lines = path.read_text(encoding="utf-8", errors="ignore").splitlines()
     except OSError:
         return [], []
 
-    header, rows = [], []
+    rows, names = [], []
     for raw in lines:
         s = raw.strip()
         if not s:
@@ -224,12 +228,29 @@ def read_icohplist(path):
         toks = s.split()
         if not toks[0].lstrip("+-").isdigit():
             if not rows:
-                header = [t for t in s.replace("#", " ").split()
-                          if not t.replace(".", "").isdigit()]
+                names = [x for x in s.replace("#", " ").split()
+                         if not x.replace(".", "").isdigit()]
             continue
         body = toks[1:] if toks[0].lstrip("+-").isdigit() else toks
-        labels = [t for t in body if _floats(t) is None]
-        labels = [t for t in labels if any(ch.isalpha() for ch in t)]
-        nums = [float(t) for t in body if _floats(t) is not None and abs(float(t)) < 1e6]
+        labels = [x for x in body if _floats(x) is None and any(c.isalpha() for c in x)]
+        nums = [float(x) for x in body if _floats(x) is not None and abs(float(x)) < 1e6]
         rows.append([labels[0] if labels else "", labels[1] if len(labels) > 1 else ""] + nums)
-    return header, rows
+
+    if not rows:
+        return [], []
+    cols = max(len(r) - 2 for r in rows)
+    # 列名：distance + 中间列 + 最后一列用 main_name
+    head = ["atom1", "atom2", "distance"]
+    if cols <= 1:
+        head.append(main_name)
+    else:
+        head += [f"I{i}" for i in range(1, cols)]
+        head[-1] = main_name
+    for r in rows:
+        r += [""] * (2 + cols - len(r))
+    return head, rows
+
+
+def read_icohplist(path, main_name="ICOHP"):
+    """兼容旧调用：读 ICOHPLIST.lobster。"""
+    return read_list(path, main_name)

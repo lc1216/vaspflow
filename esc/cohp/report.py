@@ -108,6 +108,21 @@ def _dat_names_look_stale(dat_path):
     return any(not pat.match(n) for n in names)
 
 
+def _label_for(kind, target):
+    """给积分图挑 y 轴名：优先 CSV 里的真实列名，泛化的 I1/num1 就用 kind。"""
+    import re
+    csv_name = {"ICOHP": "cohp_pairs.csv", "ICOP": "coop_pairs.csv",
+                "ICOBI": "cobi_pairs.csv"}.get(kind)
+    try:
+        head = (Path(target) / csv_name).read_text(encoding="utf-8").splitlines()[0].split(",")
+        name = head[-1].strip()
+        if name and not re.match(r"^(num|I)\d+$", name):
+            return name
+    except (OSError, IndexError):
+        pass
+    return kind
+
+
 def build_plot_dat(car_path, dat_path, nbonds=None):
     """用稳健解析器把 *CAR.lobster 转成 *_PLOT_DATA.dat（宽表）。"""
     from .lobster_io import read_car
@@ -169,50 +184,26 @@ def _num(tok):
         return None
 
 
-def _read_icohplist(path: Path):
-    """宽松解析 ICOHPLIST.lobster。
+LIST_SOURCES = (
+    ("ICOHPLIST.lobster", "ICOHP", "cohp_pairs.csv", "COHP"),
+    ("ICOPLIST.lobster", "ICOP", "coop_pairs.csv", "COOP"),
+    ("ICOBILIST.lobster", "ICOBI", "cobi_pairs.csv", "COBI"),
+)
 
-    LOBSTER 各版本列顺序略有差异，这里只抓"能认出来的部分"：
-    以整数开头的行才算数据行，先取前两个原子标签，再把其余数字都收进来
-    （第一个带小数的通常是键长，其后是积分值）。
-    """
-    out = []
-    try:
-        lines = path.read_text(encoding="utf-8", errors="ignore").splitlines()
-    except OSError:
-        return out
-    # 表头：第一个以数字开头的行之前的行，尝试取出列名
-    global _ICOHP_HEADER
-    _ICOHP_HEADER = []
-    for raw in lines:
-        s0 = raw.strip()
-        if not s0:
-            continue
-        if s0.split()[0].lstrip("+-").isdigit():
-            break
-        _ICOHP_HEADER = [w for w in s0.replace("#", " ").split() if not w.replace(".", "").isdigit()]
-    for raw in lines:
-        s = raw.strip()
-        if not s:
-            continue
-        toks = s.split()
-        if not toks[0].lstrip("+-").isdigit():
-            continue
-        # 第一列通常是序号，不算进数值列
-        body = toks[1:] if toks[0].lstrip("+-").isdigit() else toks
-        nums = [(_num(t)) for t in body]
-        floats = [v for v in nums if v is not None and abs(v) < 1e6]
-        labels = [t for t, v in zip(body, nums) if v is None]
-        # 去掉可能的纯符号列（如 '->'）
-        labels = [t for t in labels if any(ch.isalpha() for ch in t)]
-        row = {
-            "raw": s,
-            "atom1": labels[0] if labels else "",
-            "atom2": labels[1] if len(labels) > 1 else "",
-            "numbers": floats,
-        }
-        out.append(row)
-    return out
+
+def _write_pairs(list_path, out_csv, kind):
+    """把 ICOHPLIST/ICOPLIST/ICOBILIST 转成 pairs CSV；返回行数。"""
+    from .lobster_io import read_list
+
+    head, rows = read_list(list_path, main_name=kind)
+    if not rows:
+        return 0
+    with open(out_csv, "w", encoding="utf-8", newline="") as f:
+        w = csv.writer(f)
+        w.writerow(head)
+        for r in rows:
+            w.writerow(r)
+    return len(rows)
 
 
 def _write_curves(header, rows, stem: str, tag: str, out_dir: Path):
@@ -281,6 +272,9 @@ def run_cohp_report_workflow(args=None):
         have_dat = set(have_dat) | {"COHP_PLOT_DATA.dat"}
     if (target / "cohp_pairs.csv").is_file():
         have_dat = set(have_dat) | {"COHP_PLOT_DATA.dat"}
+    if any((target / x).is_file() for x in
+           ("ICOHPLIST.lobster", "ICOPLIST.lobster", "ICOBILIST.lobster")):
+        have_dat = set(have_dat) | {"COHP_PLOT_DATA.dat"}
 
     if plot_only:
         if not present and not have_dat:
@@ -299,13 +293,14 @@ def run_cohp_report_workflow(args=None):
                                           target_dir=target, n_panels=n_panels, flip=True)
                     if ok:
                         print(f"  [√] {msg}")
-            if (target / "cohp_pairs.csv").is_file() or (target / "cohp_curves.csv").is_file():
-                ok, msg = plot_integrals(target / "cohp_pairs.csv",
-                                         target / "cohp_integrals.png",
-                                         axis_label=_icohp_axis_label(target),
-                                         top=top_n,
-                                         curves_csv=target / "cohp_curves.csv",
-                                         sort=sort_mode)
+            for kind, csv_name, png_name in (("ICOHP", "cohp_pairs.csv", "cohp_integrals.png"),
+                                             ("ICOP", "coop_pairs.csv", "coop_integrals.png"),
+                                             ("ICOBI", "cobi_pairs.csv", "cobi_integrals.png")):
+                if not (target / csv_name).is_file():
+                    continue
+                ok, msg = plot_integrals(target / csv_name, target / png_name,
+                                         axis_label=_label_for(kind, target),
+                                         top=top_n, curves_csv=None, sort=sort_mode)
                 if ok:
                     print(f"  [√] {msg}")
         except Exception as exc:
@@ -381,39 +376,31 @@ def run_cohp_report_workflow(args=None):
         made.append(out_csv)
         print(f"  [√] {name}: {len(rows)} 个能量点 × {len(header) - 1} 条键 -> {out_csv.name}")
 
-    # ---------------- 2. ICOHPLIST -> 报表 ----------------
-    icohp = target / "ICOHPLIST.lobster"
-    pairs = _read_icohplist(icohp) if icohp.is_file() else []
-    if pairs:
-        cols = max((len(p["numbers"]) for p in pairs), default=0)
-        pairs_csv = target / "cohp_pairs.csv"
-        with open(pairs_csv, "w", encoding="utf-8", newline="") as f:
-            w = csv.writer(f)
-            names = [n for n in (globals().get("_ICOHP_HEADER") or []) if len(n) > 1]
-            # 表头通常形如 No. atom1 atom2 distance ICOHP ...；去掉原子列，剩下的当数值列名
-            names = [n for n in names if n.lower() not in ("no.", "no", "atom1", "atom2", "index")]
-            if len(names) >= cols:
-                colnames = names[:cols]
-            elif cols == 2:
-                colnames = ["distance", "ICOHP"]
-            elif cols == 3:
-                colnames = ["distance", "ICOBI", "ICOHP"]
-            elif cols == 4:
-                colnames = ["distance", "ICOBI", "ICOHP", "ICOHP/atom"]
-            elif cols == 5:
-                # LOBSTER 6 自旋体系：ICOBI, ICOHP_up, ICOHP_dn, ICOHP_total
-                colnames = ["distance", "ICOBI", "ICOHP_up", "ICOHP_dn", "ICOHP"]
-            else:
-                colnames = ["distance"] + [f"I{i}" for i in range(1, cols)]
-            head = ["atom1", "atom2"] + colnames
-            w.writerow(head)
-            for p in pairs:
-                vals = [f"{v:g}" for v in p["numbers"]] + [""] * (cols - len(p["numbers"]))
-                w.writerow([p["atom1"], p["atom2"]] + vals)
-        made.append(pairs_csv)
-        print(f"  [√] ICOHPLIST.lobster: {len(pairs)} 条键 -> {pairs_csv.name}")
-    else:
-        print("  [i] 没有 ICOHPLIST.lobster（只出曲线数据）")
+    # ---------------- 2. ICOHPLIST / ICOPLIST / ICOBILIST -> 三份 pairs CSV ----------------
+    list_counts = {}
+    for list_name, kind, csv_name, _tag in LIST_SOURCES:
+        src = target / list_name
+        if not src.is_file() or src.stat().st_size == 0:
+            continue
+        try:
+            n = _write_pairs(src, target / csv_name, kind)
+        except Exception as exc:
+            print(f"  [!] {list_name} 解析失败: {exc}")
+            continue
+        if n:
+            list_counts[kind] = n
+            print(f"  [√] {list_name}: {n} 条键 -> {csv_name}")
+
+    pairs = list_counts.get("ICOHP", 0)
+    cols = 0
+    if (target / "cohp_pairs.csv").is_file():
+        try:
+            cols = len((target / "cohp_pairs.csv").read_text(encoding="utf-8")
+                       .splitlines()[0].split(",")) - 2
+        except (OSError, IndexError):
+            cols = 0
+    if not list_counts:
+        print("  [i] 没有 ICOHPLIST/ICOPLIST/ICOBILIST（只出曲线数据）")
 
     # ---------------- 3. Markdown 汇总 ----------------
     md = target / "cohp_report.md"
@@ -428,24 +415,25 @@ def run_cohp_report_workflow(args=None):
             header, rows = _read_dat(dat)
             f.write(f"| {tag.upper()}CAR.lobster | {len(rows)} | {max(len(header) - 1, 0)} "
                     f"| `{tag}_curves.csv` |\n")
-        if pairs:
-            f.write("\n## 每条键的积分值\n\n")
-            f.write("> 数值列按文件原样保留（不同 LOBSTER 版本列顺序略有差异），"
-                    "`num1` 通常是键长(Å)，其后依次是 ICOBI / ICOHP / ICOOP 的积分。\n\n")
+        for kind, csv_name in (("ICOHP", "cohp_pairs.csv"),
+                               ("ICOP", "coop_pairs.csv"),
+                               ("ICOBI", "cobi_pairs.csv")):
+            if not (target / csv_name).is_file():
+                continue
             try:
-                _hdr = (target / "cohp_pairs.csv").read_text(encoding="utf-8").splitlines()[0].split(",")
-                _names = [h.strip() for h in _hdr[2:]]
+                _rows = (target / csv_name).read_text(encoding="utf-8").splitlines()
+                _names = [h.strip() for h in _rows[0].split(",")][2:]
             except (OSError, IndexError):
-                _names = [f"num{i + 1}" for i in range(cols)]
-            f.write("| 原子1 | 原子2 | " + " | ".join(_names) + " |\n")
-            f.write("|---" * (2 + cols) + "|\n")
-            for p in pairs[:200]:
-                vals = [f"{v:g}" for v in p["numbers"]] + [""] * (cols - len(p["numbers"]))
-                f.write(f"| {p['atom1']} | {p['atom2']} | " + " | ".join(vals) + " |\n")
-            if len(pairs) > 200:
-                f.write(f"\n（共 {len(pairs)} 条，完整数据见 `cohp_pairs.csv`）\n")
-    made.append(md)
-    print(f"  [√] {md.name}")
+                continue
+            f.write(f"\n## {kind} 积分（{len(_rows) - 1} 条键）\n\n")
+            f.write("| 键 | " + " | ".join(_names) + " |\n")
+            f.write("|---" * (1 + len(_names)) + "|\n")
+            for line in _rows[1:]:
+                parts = [p.strip() for p in line.split(",")]
+                if len(parts) < 2:
+                    continue
+                f.write(f"| {parts[0]}-{parts[1]} | " + " | ".join(parts[2:]) + " |\n")
+            continue
 
     # ---------------- 4. 曲线图片（缺哪张补哪张） ----------------
     if no_plot:
@@ -467,16 +455,20 @@ def run_cohp_report_workflow(args=None):
                         made.append(target / "cohp_panels.png")
                     else:
                         print(f"  [!] 分面图失败: {msg}")
-            if (target / "cohp_pairs.csv").is_file() or (target / "cohp_curves.csv").is_file():
-                ok, msg = plot_integrals(target / "cohp_pairs.csv",
-                                         target / "cohp_integrals.png",
-                                         axis_label=_icohp_axis_label(target),
+            for kind, csv_name, png_name in (("ICOHP", "cohp_pairs.csv", "cohp_integrals.png"),
+                                             ("ICOP", "coop_pairs.csv", "coop_integrals.png"),
+                                             ("ICOBI", "cobi_pairs.csv", "cobi_integrals.png")):
+                csv_p = target / csv_name
+                if not csv_p.is_file():
+                    continue
+                ok, msg = plot_integrals(csv_p, target / png_name,
+                                         axis_label=_label_for(kind, target),
                                          top=top_n,
-                                         curves_csv=target / "cohp_curves.csv",
+                                         curves_csv=None,
                                          sort=sort_mode)
                 if ok:
                     print(f"  [√] {msg}")
-                    made.append(target / "cohp_integrals.png")
+                    made.append(target / png_name)
                 else:
                     print(f"  [i] 积分图跳过: {msg}")
         except Exception as exc:
