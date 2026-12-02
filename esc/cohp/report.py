@@ -390,6 +390,9 @@ def run_cohp_report_workflow(args=None):
         if n:
             list_counts[kind] = n
             print(f"  [√] {list_name}: {n} 条键 -> {csv_name}")
+        else:
+            print(f"  [!] {list_name} 存在但没解析出数据行（格式可能不同），"
+                  f"请把 head -3 {list_name} 发给开发者")
 
     pairs = list_counts.get("ICOHP", 0)
     cols = 0

@@ -209,37 +209,50 @@ def read_car(path, nbonds=None):
 
 
 def read_list(path, main_name="ICOHP"):
-    """解析 ICOHPLIST / ICOPLIST / ICOBILIST。
+    """解析 ICOHPLIST / ICOPLIST / ICOBILIST（格式不完全一致，这里都兼容）。
+
+    数据行的判定很宽松：一行里同时有 **≥2 个"元素+编号"标记** 和 **≥1 个数字**，
+    就算一条键。序号列可有可无（有的版本没有）。
 
     返回 (header, rows)：header = ['atom1','atom2','distance', ...积分列]，
-    最后一列命名为 main_name（如 ICOHP / ICOP / ICOBI），其余为 I1..In。
+    最后一列命名为 main_name（ICOHP / ICOP / ICOBI），其余为 I1..In。
     """
+    import re
+
     path = Path(path)
     try:
         lines = path.read_text(encoding="utf-8", errors="ignore").splitlines()
     except OSError:
         return [], []
 
+    el_pat = re.compile(r"^[A-Z][a-z]?\d*$")
     rows, names = [], []
     for raw in lines:
         s = raw.strip()
-        if not s:
+        if not s or s.startswith("#"):
             continue
         toks = s.split()
-        if not toks[0].lstrip("+-").isdigit():
-            if not rows:
-                names = [x for x in s.replace("#", " ").split()
-                         if not x.replace(".", "").isdigit()]
+        # 两个"元素+编号"标记的位置
+        lab_idx = [i for i, x in enumerate(toks) if el_pat.match(x)]
+        if len(lab_idx) < 2:
+            if not rows and len(names) < 12:
+                names.append(s)          # 表头行
             continue
-        body = toks[1:] if toks[0].lstrip("+-").isdigit() else toks
-        labels = [x for x in body if _floats(x) is None and any(c.isalpha() for c in x)]
-        nums = [float(x) for x in body if _floats(x) is not None and abs(float(x)) < 1e6]
-        rows.append([labels[0] if labels else "", labels[1] if len(labels) > 1 else ""] + nums)
+        i1, i2 = lab_idx[0], lab_idx[1]
+        # 数值只取第二个原子名之后的（这样前导序号不会被当成键长）
+        nums = []
+        for x in toks[i2 + 1:]:
+            try:
+                nums.append(float(x))
+            except ValueError:
+                continue
+        if len(nums) < 1:
+            continue
+        rows.append([toks[i1], toks[i2]] + nums)
 
     if not rows:
         return [], []
     cols = max(len(r) - 2 for r in rows)
-    # 列名：distance + 中间列 + 最后一列用 main_name
     head = ["atom1", "atom2", "distance"]
     if cols <= 1:
         head.append(main_name)
