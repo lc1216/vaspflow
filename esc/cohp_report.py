@@ -68,6 +68,20 @@ def _nbands_from_outcar(path: Path):
     return int(m.group(1)) if m else None
 
 
+def _icohp_axis_label(target):
+    """从 cohp_pairs.csv 的表头推出积分列的展示名。"""
+    from pathlib import Path as _P
+    try:
+        first = (_P(target) / "cohp_pairs.csv").read_text(encoding="utf-8").splitlines()[0]
+        cols = [c.strip() for c in first.split(",")]
+        last = cols[-1] if cols else ""
+        if last and not last.startswith("num"):
+            return last
+    except (OSError, IndexError):
+        pass
+    return "integral"
+
+
 def _read_dat(path: Path):
     """读 *_PLOT_DATA.dat -> (表头列表, 行列表)。列以空白分隔。"""
     lines = [l for l in path.read_text(encoding="utf-8", errors="ignore").splitlines() if l.strip()]
@@ -102,6 +116,16 @@ def _read_icohplist(path: Path):
         lines = path.read_text(encoding="utf-8", errors="ignore").splitlines()
     except OSError:
         return out
+    # 表头：第一个以数字开头的行之前的行，尝试取出列名
+    global _ICOHP_HEADER
+    _ICOHP_HEADER = []
+    for raw in lines:
+        s0 = raw.strip()
+        if not s0:
+            continue
+        if s0.split()[0].lstrip("+-").isdigit():
+            break
+        _ICOHP_HEADER = [w for w in s0.replace("#", " ").split() if not w.replace(".", "").isdigit()]
     for raw in lines:
         s = raw.strip()
         if not s:
@@ -248,7 +272,12 @@ def run_cohp_report_workflow(args=None):
         pairs_csv = target / "cohp_pairs.csv"
         with open(pairs_csv, "w", encoding="utf-8", newline="") as f:
             w = csv.writer(f)
-            head = ["atom1", "atom2"] + [f"num{i + 1}" for i in range(cols)]
+            names = [n for n in (globals().get("_ICOHP_HEADER") or []) if len(n) > 1]
+            # 表头通常形如 No. atom1 atom2 distance ICOHP ...；去掉原子列，剩下的当数值列名
+            names = [n for n in names if n.lower() not in ("no.", "no", "atom1", "atom2", "index")]
+            colnames = names[:cols] if len(names) >= cols else \
+                ["distance(A)"] + [f"I{i}" for i in range(1, cols)]
+            head = ["atom1", "atom2"] + colnames
             w.writerow(head)
             for p in pairs:
                 vals = [f"{v:g}" for v in p["numbers"]] + [""] * (cols - len(p["numbers"]))
@@ -295,7 +324,8 @@ def run_cohp_report_workflow(args=None):
             ensure_curve_plots(target, force=force_plot)
             if (target / "cohp_pairs.csv").is_file():
                 ok, msg = plot_integrals(target / "cohp_pairs.csv",
-                                         target / "cohp_integrals.png")
+                                         target / "cohp_integrals.png",
+                                         axis_label=_icohp_axis_label(target))
                 if ok:
                     print(f"  [√] {msg}")
                     made.append(target / "cohp_integrals.png")

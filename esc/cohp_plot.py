@@ -124,7 +124,7 @@ def plot_curve(dat_path, png_path, ylabel="COHP", title=None,
     return True, f"{png_path.name}（{ncol - 1} 条曲线，高亮 {len(picked)} 条）"
 
 
-def plot_integrals(csv_path, png_path, top=20, dpi=300):
+def plot_integrals(csv_path, png_path, top=20, dpi=300, axis_label=None):
     """把 cohp_pairs.csv 里的积分值画成条形图（有就画）。"""
     try:
         import matplotlib
@@ -153,6 +153,7 @@ def plot_integrals(csv_path, png_path, top=20, dpi=300):
     if val_idx is None:
         return False, "cohp_pairs.csv 里没有可画的数值列"
 
+    axis_label = axis_label or head[val_idx]
     items = []
     for r in body:
         try:
@@ -172,8 +173,8 @@ def plot_integrals(csv_path, png_path, top=20, dpi=300):
     colors = ["#2ca02c" if v > 0 else "#d62728" for v in vals]
     ax.barh(labels, vals, color=colors, alpha=0.85)
     ax.axvline(0, color="k", lw=0.6)
-    ax.set_xlabel(head[val_idx])
-    ax.set_title(f"I 积分（前 {len(items)} 条键）", fontsize=10)
+    ax.set_xlabel(axis_label)
+    ax.set_title(f"Bond integrals (top {len(items)})", fontsize=10)
     ax.tick_params(labelsize=7)
     fig.tight_layout()
     fig.savefig(png_path, dpi=dpi)
@@ -194,7 +195,7 @@ def ensure_curve_plots(target_dir=".", force=False, log=print):
             made.append(png)
             continue
         ok, msg = plot_curve(dat, png, ylabel=ylabel,
-                             title=f"{tag}  {'-'+tag if tag == 'COHP' else tag} vs E-E$_F$",
+                             title=f"{'-' if tag == 'COHP' else ''}{tag} vs E - E$_F$",
                              flip=(tag == "COHP"))
         if ok:
             log(f"  [√] {msg}")
