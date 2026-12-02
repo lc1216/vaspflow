@@ -360,8 +360,65 @@ def find_bonds_by_center(center_idx, coords, cell, atom_symbols, r_max, ligand_e
     return bonds
 
 
+def _vaspflow_root() -> Path:
+    """vaspflow 包的根目录（esc/cohp.py -> 上两级）。"""
+    return Path(__file__).resolve().parents[1]
+
+
+POST_SCRIPT = """# -*- coding: utf-8 -*-
+# LOBSTER 跑完后的曲线数据转换（由 lobster_slurm.sh 调用）。
+import sys
+from pathlib import Path
+
+ROOT = r"{root}"
+if ROOT not in sys.path:
+    sys.path.insert(0, ROOT)
+
+try:
+    from esc.cohp import parse_lobster_curve_to_plot_dat
+except Exception as exc:      # 环境里没有 vaspflow 时不算失败，只提示
+    print("[!] 无法导入 esc.cohp（%s），跳过曲线转换" % exc)
+    raise SystemExit(0)
+
+BONDS = Path("COHP_BONDS_LIST.txt")
+for src, dst in (("COHPCAR.lobster", "COHP_PLOT_DATA.dat"),
+                 ("COOPCAR.lobster", "COOP_PLOT_DATA.dat"),
+                 ("COBICAR.lobster", "COBI_PLOT_DATA.dat")):
+    p = Path(src)
+    if not p.is_file() or p.stat().st_size == 0:
+        print("[i] 跳过 %s（不存在或为空）" % src)
+        continue
+    try:
+        parse_lobster_curve_to_plot_dat(p, Path(dst), BONDS)
+        print("[OK] %s -> %s" % (src, dst))
+    except Exception as exc:
+        print("[!] %s 解析失败: %s" % (src, exc))
+"""
+
+
+def _potcar_variants(potcar: Path):
+    """返回 POTCAR 里带变体后缀的物种（Na_pv / Sc_sv / Fe_pv …）。"""
+    out = []
+    try:
+        for line in Path(potcar).read_text(encoding="utf-8", errors="ignore").splitlines():
+            if "TITEL" not in line:
+                continue
+            body = line.split("=", 1)[-1].split()
+            if len(body) >= 2:
+                name = body[1]
+                if "_" in name:
+                    out.append(name)
+    except OSError:
+        pass
+    return out
+
+
 def create_lobster_slurm_script(target_dir, lobster_bin, lobster_cores):
-    """单独生成 LOBSTER 专用提交脚本，并在计算完成后自动触发曲线规整化导出"""
+    """生成 LOBSTER 专用提交脚本 + 后处理脚本 post_lobster.py。"""
+    target_dir = Path(target_dir)
+    (target_dir / "post_lobster.py").write_text(
+        POST_SCRIPT.replace("{root}", str(_vaspflow_root())), encoding="utf-8")
+
     slurm_file = target_dir / "lobster_slurm.sh"
     content = f"""#!/bin/bash
 #SBATCH -p debug                # 分区（队列）
@@ -390,12 +447,24 @@ LOBSTER_EXE="{lobster_bin}"
 echo "LOBSTER Job started at: $(date)"
 echo "Running on nodes: $SLURM_JOB_NODELIST"
 echo "Allocated OpenMP threads: {lobster_cores}"
+echo "LOBSTER binary: $LOBSTER_EXE"
+
+if [ ! -x "$LOBSTER_EXE" ]; then
+    echo "Error: LOBSTER 可执行文件不存在或不可执行: $LOBSTER_EXE"
+    exit 1
+fi
 
 if [ ! -f "CONTCAR" ] && [ -f "POSCAR" ]; then
     cp POSCAR CONTCAR
 fi
 
-for file in POSCAR POTCAR WAVECAR lobsterin; do
+# LOBSTER 需要波函数：WAVECAR 或 vaspwave.h5
+if [ ! -f "WAVECAR" ] && [ ! -f "vaspwave.h5" ]; then
+    echo "Error: 既没有 WAVECAR 也没有 vaspwave.h5 —— LOBSTER 必须有波函数"
+    exit 1
+fi
+
+for file in POSCAR POTCAR lobsterin; do
     if [ ! -f "$file" ]; then
         echo "Error: $file not found for LOBSTER calculation!"
         exit 1
@@ -403,23 +472,25 @@ for file in POSCAR POTCAR WAVECAR lobsterin; do
 done
 
 $LOBSTER_EXE > lobsterout 2>&1
-
+rc=$?
+echo "LOBSTER exit code: $rc"
 echo "LOBSTER Job finished at: $(date)"
 
 # ==========================================
-# 自动后处理：解析并规整化 COHP / COOP / COBI 绘图数据
+# 自动后处理：解析 COHP / COOP / COBI 绘图数据
 # ==========================================
-if [ -f "lobsterout" ] && ! grep -iq "error" lobsterout; then
-    echo "[*] 正在执行全自动曲线数据转换提取..."
-    python3 -c "from esc.cohp import parse_lobster_curve_to_plot_dat; from pathlib import Path; \\
-parse_lobster_curve_to_plot_dat(Path('COHPCAR.lobster'), Path('COHP_PLOT_DATA.dat'), Path('COHP_BONDS_LIST.txt')); \\
-parse_lobster_curve_to_plot_dat(Path('COOPCAR.lobster'), Path('COOP_PLOT_DATA.dat'), Path('COHP_BONDS_LIST.txt')); \\
-parse_lobster_curve_to_plot_dat(Path('COBICAR.lobster'), Path('COBI_PLOT_DATA.dat'), Path('COHP_BONDS_LIST.txt'))"
-    echo "[√] 绘图数据已就绪: COHP_PLOT_DATA.dat / COOP_PLOT_DATA.dat / COBI_PLOT_DATA.dat"
+if [ -f "lobsterout" ]; then
+    if grep -qi "basis set not supported\\|ERROR" lobsterout; then
+        echo "[!] lobsterout 里有报错，仍尝试转换已生成的数据"
+    fi
+    echo "[*] 正在执行曲线数据转换..."
+    python3 post_lobster.py || echo "[!] post_lobster.py 执行失败，看上面的报错"
 fi
+
+echo "Done. 结果: COHPCAR.lobster / COOPCAR.lobster / COBI_CAR 与 *_PLOT_DATA.dat"
 """
-    with open(slurm_file, 'w', encoding='utf-8') as f:
-        f.write(content)
+    slurm_file.write_text(content, encoding="utf-8")
+    slurm_file.chmod(0o755)
     return slurm_file
 
 
@@ -627,6 +698,16 @@ def run_cohp_workflow(args=None):
     smart_modify_incar(tp / "INCAR", overrides, to_disable=['ISIF', 'EDIFFG', 'POTIM'])
 
     lobster_bin = ensure_lobster_available()
+    print(f"  [√] LOBSTER 可执行: {lobster_bin}")
+
+    # LOBSTER 的基组是 PAW-PBE 标准版本，_pv/_sv/_d 等半芯态版本常报
+    # "basis set not supported"，提前提醒，省得排到一半才失败
+    variants = _potcar_variants(tp / "POTCAR")
+    if variants:
+        print(f"  [!] POTCAR 里有变体赝势: {' '.join(variants)}")
+        print("      LOBSTER 只支持标准 PAW_PBE 基组；若 lobsterout 报 "
+              "'basis set not supported'，需要换成普通版本重算 SCF")
+
     create_lobster_slurm_script(tp, lobster_bin, lobster_cores)
 
     # 必须走 TaskSubmitter：否则 --no-submit 演练模式拦不住这里的直接 sbatch
