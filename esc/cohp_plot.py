@@ -193,6 +193,56 @@ def plot_integrals(csv_path, png_path, top=20, dpi=300, axis_label=None):
     return True, f"{png_path.name}（{len(items)} 条键，点线图）"
 
 
+def _trapz_integral(energies, values):
+    """对 COHP(E) 做梯形积分到 E=0（E_F），返回 ICOHP。"""
+    tot = 0.0
+    for k in range(1, len(energies)):
+        e0, e1 = energies[k - 1], energies[k]
+        if e0 >= 0:
+            break
+        e1c = min(e1, 0.0)
+        if e1c <= e0:
+            continue
+        tot += 0.5 * (values[k - 1] + values[k]) * (e1c - e0)
+    return tot
+
+
+def _bond_meta(target_dir):
+    """从 cohp_pairs.csv 取 键名 -> (键长, ICOHP)。"""
+    import csv as _csv
+    meta = {}
+    p = Path(target_dir) / "cohp_pairs.csv"
+    if not p.is_file():
+        return meta
+    try:
+        rows = list(_csv.reader(p.read_text(encoding="utf-8").splitlines()))
+    except OSError:
+        return meta
+    if len(rows) < 2:
+        return meta
+    head = [h.strip() for h in rows[0]]
+    dist_i = next((i for i, h in enumerate(head) if "dist" in h.lower()), None)
+    icohp_i = next((i for i, h in enumerate(head) if h.lower().startswith("icohp")), None)
+    for r in rows[1:]:
+        if len(r) < 3:
+            continue
+        name = f"{r[0]}-{r[1]}"
+        dist = None
+        if dist_i is not None and dist_i < len(r):
+            try:
+                dist = float(r[dist_i])
+            except ValueError:
+                pass
+        icohp = None
+        if icohp_i is not None and icohp_i < len(r):
+            try:
+                icohp = float(r[icohp_i])
+            except ValueError:
+                pass
+        meta[name] = (dist, icohp)
+    return meta
+
+
 def plot_panels(dat_path, png_path, target_dir=".", n_panels=8, ncols=4,
                 erange=None, dpi=300, flip=True, title=None):
     """标准 pCOHP 分面图：每格一条键，标注 键名 / 键长 / ICOHP。"""
