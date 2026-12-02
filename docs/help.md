@@ -8,7 +8,7 @@
 * `help` / `-h`         : 显示本页
 * `<指令> [目录名]`     : 目录名省略时用该模块默认位置
 ---
-## ⚙️ SETUP（外部程序配置）
+## ⚙️ SETUP（外部程序配置，代码在 tools/setup.py）
 * `setup`               : 交互式登记外部程序（LOBSTER / bader / chgsum），自动在给定目录里找可执行文件；写入 `~/.vaspflow.json`（别名 `config`）
 * `setup --list`        : 看已登记的工具与当前生效路径
 * `setup --tool=lobster --path=~/vasp/lobster-6.0.0` : 非交互，单条设置

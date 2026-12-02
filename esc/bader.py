@@ -39,7 +39,7 @@ def get_inherited_algo():
 def get_bader_cmd():
     """解析 bader 执行程序：setup 配置 -> ~/.bashrc 别名 -> PATH。"""
     try:
-        from settings import resolve as _resolve
+        from tools.setup import resolve as _resolve
         got = _resolve("bader")
         if got and got != "bader":
             return got

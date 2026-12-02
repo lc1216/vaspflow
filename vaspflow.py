@@ -64,7 +64,7 @@ def main():
         slurm_gen.generate_slurm_script(target_type)
 
     elif cmd in ['setup', 'config']:
-        from settings import run_setup_workflow
+        from tools.setup import run_setup_workflow
         raise SystemExit(run_setup_workflow(args))
 
     elif cmd in ['check', 'chk', 'checkinp']:

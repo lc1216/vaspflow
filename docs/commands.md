@@ -1064,7 +1064,7 @@ python vaspflow.py cdd --task=doped --dopant=In --ref=../nfpp_pristine --radius=
 **作用**：打印 `docs/help.md` 渲染出的彩色速查手册（超过一屏自动分页）。
 **进阶**：本详解手册即 `docs/commands.md`，速查版为 `docs/help.md`。
 
-## ⚙️ SETUP — 外部程序配置
+## ⚙️ SETUP — 外部程序配置（`tools/setup.py`）
 
 `cohp`（LOBSTER）、`bader` 等命令依赖外部程序。`setup` 把它们的位置记下来，之后各模块自动使用。
 
@@ -1118,7 +1118,7 @@ python vaspflow.py setup --reset                                   # 清空
 
 ### 想加新的外部程序
 
-编辑 `settings.py` 顶部的 `TOOLS`，加一条即可 —— 交互提问、探测、保存、各模块读取全部自动生效：
+编辑 `tools/setup.py` 顶部的 `TOOLS`，加一条即可 —— 交互提问、探测、保存、各模块读取全部自动生效：
 
 ```python
 TOOLS = {

@@ -161,7 +161,7 @@ def _lobster_candidates():
 def ensure_lobster_available():
     """确保 lobster 可执行：setup 配置 -> PATH -> $LOBSTER_BIN -> 常见解压位置。"""
     try:
-        from settings import resolve as _resolve
+        from tools.setup import resolve as _resolve
         got = _resolve("lobster")
         if got and got != "lobster":
             return got
