@@ -301,13 +301,22 @@ def build_one(calc_dir: Path, submit=True, task=TASK_SURFACE, dopants=None,
     per_atom = _per_atom(elements, counts)
     total = len(per_atom)
 
+    _host_idx = None       # 拆分后各部分原子在母版里的序号（用于对齐 MAGMOM）
+    _dop_idx = None
+    _slab_idx = None       # 表面模型：基底是前 n_slab 个原子
+    _mol_idx = None        #           分子是后面 n_mol 个原子
+
     if task == TASK_DOPED:
         split = _doped_split(calc_dir, cell, per_atom, cart, nmol, dopants,
                              log=log, sites=sites)
         if split is None:
             return None
-        (slab_el, slab_ct, slab_cart, mol_el, mol_ct, mol_cart,
-         _host_idx, _dop_idx) = split
+        if len(split) == 8:
+            (slab_el, slab_ct, slab_cart, mol_el, mol_ct, mol_cart,
+             _host_idx, _dop_idx) = split
+        else:
+            slab_el, slab_ct, slab_cart, mol_el, mol_ct, mol_cart = split
+            _host_idx = _dop_idx = None
         n_slab = len(slab_cart)
         n_mol = len(mol_cart)
     elif nmol:
@@ -382,14 +391,16 @@ def build_one(calc_dir: Path, submit=True, task=TASK_SURFACE, dopants=None,
             if _v:
                 mother_ldau[_k] = _v.split()
 
-    _host_idx = None       # 仅掺杂模型给出（可按原子精确对齐 MAGMOM）
-    _dop_idx = None
-
     cdd = calc_dir / "cdd"
     c1 = cdd / "CONTCAR1"
     c2 = cdd / "CONTCAR2"
     c1.mkdir(parents=True, exist_ok=True)
     c2.mkdir(parents=True, exist_ok=True)
+
+    if task != TASK_DOPED:
+        # 表面模型：基底取整体结构的前 n_slab 个原子，分子是剩下的
+        _slab_idx = list(range(n_slab))
+        _mol_idx = list(range(n_slab, total))
 
     (c1 / "POSCAR").write_text(
         _poscar_text(cell, slab_el, slab_ct, slab_cart,
@@ -438,12 +449,15 @@ def build_one(calc_dir: Path, submit=True, task=TASK_SURFACE, dopants=None,
         # 母版这些是"整体结构"的长度/物种数，直接沿用会让 VASP 报
         # "MAGMOM 有 104 个值但 NIONS=103" 或把 U 加到错的物种上。
         _els = slab_el if tdir is c1 else mol_el
-        _idx = _host_idx if tdir is c1 else _dop_idx
+        if task == TASK_DOPED:
+            _idx = _host_idx if tdir is c1 else _dop_idx
+        else:
+            _idx = _slab_idx if tdir is c1 else _mol_idx
         if mother_mag is not None and _idx is not None:
-            # 知道具体保留了哪些原子 -> 逐个取母版的初值，精确对齐
+            # 逐个取母版的初值 —— ISPIN=2 时**必须**保留 MAGMOM，
+            # 否则 VASP 会用默认 1 μB/原子，初始磁态完全跑偏
             overrides["MAGMOM"] = " ".join(f"{mother_mag[i]:g}" for i in _idx)
         elif mother_mag is not None:
-            # 表面模型只按元素计数切，原子序号不可靠 -> 注掉，避免长度不符
             disable.append("MAGMOM")
         for _key, _vals in mother_ldau.items():
             if not _vals:
