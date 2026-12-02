@@ -189,6 +189,22 @@ def _incar_val(path: Path, key: str):
     return found
 
 
+def _compact_magmom(values):
+    """把逐原子磁矩压成 VASP 的简写形式：`0 0 0 4 4 4` -> `3*0 3*4`。"""
+    out = []
+    i = 0
+    vals = [float(v) for v in values]
+    while i < len(vals):
+        j = i
+        while j + 1 < len(vals) and abs(vals[j + 1] - vals[i]) < 1e-9:
+            j += 1
+        run = j - i + 1
+        txt = f"{vals[i]:g}"
+        out.append(f"{run}*{txt}" if run > 1 else txt)
+        i = j + 1
+    return " ".join(out)
+
+
 def _expand_magmom(raw: str, nions: int):
     """把 `18*0 3*4.0 2.0` 展开成 per-atom 列表；长度不符返回 None。"""
     if not raw:
@@ -456,7 +472,7 @@ def build_one(calc_dir: Path, submit=True, task=TASK_SURFACE, dopants=None,
         if mother_mag is not None and _idx is not None:
             # 逐个取母版的初值 —— ISPIN=2 时**必须**保留 MAGMOM，
             # 否则 VASP 会用默认 1 μB/原子，初始磁态完全跑偏
-            overrides["MAGMOM"] = " ".join(f"{mother_mag[i]:g}" for i in _idx)
+            overrides["MAGMOM"] = _compact_magmom([mother_mag[i] for i in _idx])
         elif mother_mag is not None:
             disable.append("MAGMOM")
         for _key, _vals in mother_ldau.items():
