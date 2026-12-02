@@ -29,8 +29,14 @@ def run_cell_workflow(args=None):
     print("=" * 80)
 
     if not (base_dir / "POSCAR").exists():
-        print("[-] VASPFLOW 错误: 当前执行目录下缺失核心母版 POSCAR 文件！")
-        return
+        # 只有 CONTCAR 时自动复制一份，省掉手动 mv
+        contcar = base_dir / "CONTCAR"
+        if contcar.exists() and contcar.stat().st_size > 0:
+            shutil.copy2(contcar, base_dir / "POSCAR")
+            print("  [i] 当前目录没有 POSCAR，已从 CONTCAR 复制一份")
+        else:
+            print("[-] VASPFLOW 错误: 当前目录下缺失核心母版 POSCAR（也没有 CONTCAR）！")
+            return
 
     # ISIF=3 会让晶胞（含真空层）一起变。平板模型的真空层会被压实，
     # 表面原子随之被"推飞"——这类结构必须用 surf 的 ISIF=2。

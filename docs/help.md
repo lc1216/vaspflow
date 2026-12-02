@@ -20,7 +20,6 @@
 ---
 ## ⚙️ OPT 模块
 * `check [目录...]`     : 提交前自检 `POTCAR`/`POSCAR`/`INCAR`（别名 `chk`）
-* `static`              : 当前目录（需 `POSCAR`，缺则用 `CONTCAR`）；生成单点能 `INCAR`（别名 `sp` / `single` / `ene`）
 * `cell [目录名]`       : 母版目录（需 `POSCAR`）；`ISIF=3` 变胞弛豫；给目录名则输出到该目录（别名 `i`）
 * `geo [目录名]`        : 母版目录；给目录名则输出到该目录
 * `surf [目录名]`       : 母版目录；不给目录名就就地覆写（别名 `surf_opt`）

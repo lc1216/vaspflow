@@ -321,59 +321,6 @@ python vaspflow.py check d1 d2 d3     # 批量检查
 VASPFLOW_IGNORE_CHECK=1 python vaspflow.py cell
 ```
 
-### `static` · 别名 `sp` / `single` / `ene` —— 单点能
-
-只算一次电子自洽，不做任何离子步。适合：拿到弛豫好的结构后重算更精确的能量/电荷密度、
-或给后续 `chg` / `cdd` / `bader` / `dos` 提供高质量的单点结果。
-
-```bash
-cd <计算目录>
-python vaspflow.py static
-```
-
-```
-[?] 是否开启自旋极化? (y/n, 回车默认 y): y
-
-[*] 色散校正（vdW） ——        ← 13 种方法同 cell
-  [?] 选择 (回车默认 0): 1
-
- 🕹️  单点计算参数（其余全部继承母版 INCAR，回车用默认值）
-  -> ALGO (Normal/Fast/VeryFast, 默认 Fast):
-  -> 最大电子步 NELM (默认 400):
-  -> 电子步收敛 EDIFF (默认 1E-06，单点建议更紧):
-  -> ISYM (0=关闭, 2=GGA, 默认 0):
-  -> LREAL (Auto/.FALSE./.TRUE., 默认 Auto):
-  -> K-Spacing（0 = 锁定 Gamma 1x1x1，默认沿用):
-
-[?] 是否写出 CHGCAR / WAVECAR？(y/n, 回车默认 y): y
-```
-
-生成后打印关键标签，并询问是否提交。
-
-**强制写进 INCAR 的项**
-
-| 标签 | 值 | 说明 |
-|---|---|---|
-| `NSW` | `0` | 不做离子步 |
-| `IBRION` | `-1` | 静态计算 |
-| `LCHARG` | `.TRUE.` | 写 CHGCAR（chg/cdd/bader 要用）|
-| `LWAVE` | `.TRUE.` | 写 WAVECAR（能带/DOS 可复用）|
-| `ISTART` / `ICHARG` | `0` / `2` | 从头自洽 |
-| `EDIFFG` / `POTIM` / `ISIF` | **注释掉** | 单点用不到 |
-
-其余（`ENCUT`、`ISMEAR/SIGMA`、`LDAU*`、`IVDW`、`PREC`…）全部从母版 INCAR 继承；
-纯金属会自动切 `ISMEAR=1`。
-
-**只生成不提交**
-
-```bash
-python vaspflow.py static --no-submit
-python vaspflow.py static --novdw          # 顺手关掉色散
-python vaspflow.py static --vdw=12         # 指定 D3-BJ
-```
-
-**没有 POSCAR 也能跑**：只有 `CONTCAR` 时会自动复制一份，不用手动 `mv`。
-
 ### `cell [目录名]` · 别名 `i` —— 变胞弛豫（ISIF=3）
 
 母版目录执行（需 `POSCAR`），交互顺序：

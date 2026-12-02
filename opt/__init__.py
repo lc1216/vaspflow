@@ -1,6 +1,5 @@
 # -*- coding: utf-8 -*-
 from .cell_opt import run_cell_workflow
-from .energy_opt import run_energy_workflow
 from .geo_opt import run_geo_workflow
 from .defect_opt import run_defect_workflow
 from .surf_opt import run_surf_opt_workflow
