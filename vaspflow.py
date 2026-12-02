@@ -67,7 +67,7 @@ def main():
         from checks import run_check_cli
         raise SystemExit(run_check_cli(args))
 
-    elif cmd in ['energy', 'ene', 'single', 'sp']:
+    elif cmd in ['static', 'sp', 'single', 'ene']:
         opt.run_energy_workflow(args)
 
     elif cmd in ['cell', 'i']:

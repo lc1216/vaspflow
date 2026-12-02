@@ -321,14 +321,14 @@ python vaspflow.py check d1 d2 d3     # 批量检查
 VASPFLOW_IGNORE_CHECK=1 python vaspflow.py cell
 ```
 
-### `energy` · 别名 `ene` / `single` / `sp` —— 单点能
+### `static` · 别名 `sp` / `single` / `ene` —— 单点能
 
 只算一次电子自洽，不做任何离子步。适合：拿到弛豫好的结构后重算更精确的能量/电荷密度、
 或给后续 `chg` / `cdd` / `bader` / `dos` 提供高质量的单点结果。
 
 ```bash
 cd <计算目录>
-python vaspflow.py energy
+python vaspflow.py static
 ```
 
 ```
@@ -367,9 +367,9 @@ python vaspflow.py energy
 **只生成不提交**
 
 ```bash
-python vaspflow.py energy --no-submit
-python vaspflow.py energy --novdw          # 顺手关掉色散
-python vaspflow.py energy --vdw=12         # 指定 D3-BJ
+python vaspflow.py static --no-submit
+python vaspflow.py static --novdw          # 顺手关掉色散
+python vaspflow.py static --vdw=12         # 指定 D3-BJ
 ```
 
 **没有 POSCAR 也能跑**：只有 `CONTCAR` 时会自动复制一份，不用手动 `mv`。

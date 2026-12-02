@@ -20,6 +20,7 @@
 ---
 ## ⚙️ OPT 模块
 * `check [目录...]`     : 提交前自检 —— POTCAR/POSCAR 元素顺序、名称/计数个数、MAGMOM 个数、f 元素 LDAUL/LMAXMIX、重复标签（别名 `chk`）
+* `static`              : 当前目录执行（需 `POSCAR`，只有 `CONTCAR` 会自动复制）；生成**只做单点能**的 INCAR（`NSW=0`、`IBRION=-1`、`LCHARG/LWAVE=.TRUE.`，注释 `ISIF/EDIFFG/POTIM`）；交互问自旋/色散/ALGO/NELM/EDIFF；`--no-submit` 只生成不提交（别名 `sp` / `single` / `ene`）
 * `cell [目录名]`       : 母版目录执行（需 `POSCAR`）；交互选自旋、**色散校正（13 种：关闭/D3-BJ/D3-zero/D2/TS/TS-HI/dDsC/ulg/MBD×2/D4/libMBD/simple-D3）**与收敛参数；`--vdw[=12|d3bj]` / `--novdw` 可跳过；给目录名则隔离到该目录（别名 `i`）
 * `geo [目录名]`        : 母版目录执行；给目录名则隔离到该目录
 * `surf [目录名]`       : 母版目录执行；**不带目录名就地重写当前目录**，给目录名则隔离输出（别名 `surf_opt`）
