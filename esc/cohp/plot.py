@@ -125,6 +125,52 @@ def plot_curve(dat_path, png_path, ylabel="COHP", title=None,
     return True, f"{png_path.name}（{ncol - 1} 条曲线，高亮 {len(picked)} 条）"
 
 
+def _value_col_index(head, body):
+    """在 pairs CSV 里挑选积分列：优先名字含 ICOHP（但排除 /atom），否则取最后数值列。"""
+    def numeric(i):
+        try:
+            float(body[0][i])
+            return True
+        except (ValueError, IndexError):
+            return False
+
+    cand = [i for i in range(2, len(head)) if numeric(i)]
+    if not cand:
+        return None
+    for i in cand:
+        name = head[i].strip().upper()
+        if name == "ICOHP":
+            return i
+    for i in cand:
+        name = head[i].strip().upper()
+        if "ICOHP" in name and "ATOM" not in name:
+            return i
+    return cand[-1]
+
+
+def _pairs_from_csv(csv_path):
+    """读 cohp_pairs.csv -> ([(name, value)], 列名)。"""
+    p = Path(csv_path)
+    try:
+        import csv as _csv
+        rows = list(_csv.reader(p.read_text(encoding="utf-8").splitlines()))
+    except OSError:
+        return [], ""
+    if len(rows) < 2:
+        return [], ""
+    head, body = rows[0], rows[1:]
+    idx = _value_col_index(head, body)
+    if idx is None:
+        return [], ""
+    out = []
+    for r in body:
+        try:
+            out.append((f"{r[0]}-{r[1]}", float(r[idx])))
+        except (ValueError, IndexError):
+            continue
+    return out, head[idx].strip()
+
+
 def _split_bond(name):
     """从任意写法里抠出两个 (元素, 编号)，如 'No.10:Fe18->O70(2.0)' -> ('Fe',18,'O',70)。"""
     import re
@@ -182,12 +228,20 @@ def plot_integrals(csv_path, png_path, top=None, dpi=300, axis_label=None,
 
     axis_label = axis_label or "ICOHP (eV)"
 
-    # 优先用曲线数据自己积分（列名与符号都可靠），否则退回 cohp_pairs.csv
-    items = []
-    if curves_csv and Path(curves_csv).is_file():
+    # 以 LOBSTER 自报的 ICOHPLIST 为准（与 cohp_pairs.csv 完全一致），
+    # 避免"对累积积分再积分"导致数值和表对不上。
+    items, col_name = ([], "")
+    if csv_path and Path(csv_path).is_file():
+        items, col_name = _pairs_from_csv(csv_path)
+
+    if not items and curves_csv and Path(curves_csv).is_file():
         items = _pairs_from_curves(curves_csv)
-        if items:
-            axis_label = "ICOHP (eV)"
+        col_name = ""
+
+    # 列名有意义就用它，泛化的 I1/I2… 一律显示成 ICOHP (eV)
+    import re as _re
+    if col_name and not _re.match(r"^(num|I)\d+$", col_name.strip()):
+        axis_label = col_name
 
     if not items:
         try:
@@ -310,10 +364,10 @@ def _bond_meta(target_dir):
         return meta
     if len(rows) < 2:
         return meta
-    head = [h.strip() for h in rows[0]]
+    head, body = rows[0], rows[1:]
     dist_i = next((i for i, h in enumerate(head) if "dist" in h.lower()), None)
-    icohp_i = next((i for i, h in enumerate(head) if h.lower().startswith("icohp")), None)
-    for r in rows[1:]:
+    val_i = _value_col_index(head, body)
+    for r in body:
         if len(r) < 3:
             continue
         name = f"{r[0]}-{r[1]}"
@@ -324,9 +378,9 @@ def _bond_meta(target_dir):
             except ValueError:
                 pass
         icohp = None
-        if icohp_i is not None and icohp_i < len(r):
+        if val_i is not None and val_i < len(r):
             try:
-                icohp = float(r[icohp_i])
+                icohp = float(r[val_i])
             except ValueError:
                 pass
         meta[name] = (dist, icohp)
@@ -351,7 +405,6 @@ def plot_panels(dat_path, png_path, target_dir=".", n_panels=8, ncols=4,
     ncol = min(len(header), min(len(r) for r in rows))
     energies = [r[0] for r in rows]
 
-    # 逐列算 ICOHP（到 E_F），用来挑最强的键
     cands = []
     for c in range(1, ncol):
         name = header[c]
@@ -407,12 +460,10 @@ def plot_panels(dat_path, png_path, target_dir=".", n_panels=8, ncols=4,
         if r_i == nrows - 1:
             ax.set_xlabel("-COHP" if flip else "COHP", fontsize=9, fontweight="bold")
 
-    # 空位隐藏
     for idx in range(len(picked), nrows * ncols):
         r_i, c_i = divmod(idx, ncols)
         axes[r_i][c_i].axis("off")
 
-    # 最右一格标 E_F
     last_r, last_c = divmod(len(picked) - 1, ncols)
     axes[last_r][last_c].text(1.02, 0.5, r"$E_F$", transform=axes[last_r][last_c].transAxes,
                               fontsize=10, fontweight="bold", va="center")

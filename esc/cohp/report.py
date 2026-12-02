@@ -85,7 +85,12 @@ def _icohp_value_index(target):
 
 
 def _icohp_axis_label(target):
+    import re
     _i, name = _icohp_value_index(target)
+    name = (name or "").strip()
+    # 泛化的 num1 / I4 之类的列名对读者没意义，统一显示成 ICOHP (eV)
+    if not name or re.match(r"^(num|I)\d+$", name):
+        return "ICOHP (eV)"
     return name
 
 
@@ -274,6 +279,8 @@ def run_cohp_report_workflow(args=None):
 
     if (target / "cohp_curves.csv").is_file():
         have_dat = set(have_dat) | {"COHP_PLOT_DATA.dat"}
+    if (target / "cohp_pairs.csv").is_file():
+        have_dat = set(have_dat) | {"COHP_PLOT_DATA.dat"}
 
     if plot_only:
         if not present and not have_dat:
@@ -364,6 +371,8 @@ def run_cohp_report_workflow(args=None):
             except Exception as exc:
                 print(f"  [!] {name} 解析失败: {exc}")
                 continue
+        if not dat.is_file():
+            continue          # 只有 cohp_pairs.csv、没有曲线数据
         header, rows = _read_dat(dat)
         if not rows:
             print(f"  [!] {dat.name} 里没有数据行")
@@ -385,12 +394,15 @@ def run_cohp_report_workflow(args=None):
             names = [n for n in names if n.lower() not in ("no.", "no", "atom1", "atom2", "index")]
             if len(names) >= cols:
                 colnames = names[:cols]
-            elif cols == 4:
-                colnames = ["distance", "ICOBI", "ICOHP", "ICOHP/atom"]
-            elif cols == 3:
-                colnames = ["distance", "ICOBI", "ICOHP"]
             elif cols == 2:
                 colnames = ["distance", "ICOHP"]
+            elif cols == 3:
+                colnames = ["distance", "ICOBI", "ICOHP"]
+            elif cols == 4:
+                colnames = ["distance", "ICOBI", "ICOHP", "ICOHP/atom"]
+            elif cols == 5:
+                # LOBSTER 6 自旋体系：ICOBI, ICOHP_up, ICOHP_dn, ICOHP_total
+                colnames = ["distance", "ICOBI", "ICOHP_up", "ICOHP_dn", "ICOHP"]
             else:
                 colnames = ["distance"] + [f"I{i}" for i in range(1, cols)]
             head = ["atom1", "atom2"] + colnames
@@ -420,7 +432,12 @@ def run_cohp_report_workflow(args=None):
             f.write("\n## 每条键的积分值\n\n")
             f.write("> 数值列按文件原样保留（不同 LOBSTER 版本列顺序略有差异），"
                     "`num1` 通常是键长(Å)，其后依次是 ICOBI / ICOHP / ICOOP 的积分。\n\n")
-            f.write("| 原子1 | 原子2 | " + " | ".join(f"num{i + 1}" for i in range(cols)) + " |\n")
+            try:
+                _hdr = (target / "cohp_pairs.csv").read_text(encoding="utf-8").splitlines()[0].split(",")
+                _names = [h.strip() for h in _hdr[2:]]
+            except (OSError, IndexError):
+                _names = [f"num{i + 1}" for i in range(cols)]
+            f.write("| 原子1 | 原子2 | " + " | ".join(_names) + " |\n")
             f.write("|---" * (2 + cols) + "|\n")
             for p in pairs[:200]:
                 vals = [f"{v:g}" for v in p["numbers"]] + [""] * (cols - len(p["numbers"]))
