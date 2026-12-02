@@ -108,6 +108,52 @@ def _dat_names_look_stale(dat_path):
     return any(not pat.match(n) for n in names)
 
 
+def _pairs_from_curve_csv(curves_csv, out_csv, kind):
+    """用 *_curves.csv 积分出积分值，补出缺失的 pairs CSV；返回行数。"""
+    curves_csv, out_csv = Path(curves_csv), Path(out_csv)
+    if not curves_csv.is_file():
+        return 0
+    lines = [l for l in curves_csv.read_text(encoding="utf-8", errors="ignore").splitlines() if l.strip()]
+    if len(lines) < 3:
+        return 0
+    head = [h.strip() for h in lines[0].split(",")]
+    rows = []
+    for line in lines[1:]:
+        try:
+            rows.append([float(x) for x in line.split(",")])
+        except ValueError:
+            continue
+    if not rows:
+        return 0
+    energies = [r[0] for r in rows]
+
+    def trapz(vals):
+        tot = 0.0
+        for k in range(1, len(energies)):
+            if energies[k - 1] >= 0:
+                break
+            e1 = min(energies[k], 0.0)
+            if e1 > energies[k - 1]:
+                tot += 0.5 * (vals[k - 1] + vals[k]) * (e1 - energies[k - 1])
+        return tot
+
+    out = []
+    for c in range(1, len(head)):
+        name = head[c]
+        if not name or "average" in name.lower() or c >= len(rows[0]):
+            continue
+        out.append((name, trapz([r[c] for r in rows])))
+    if not out:
+        return 0
+    with open(out_csv, "w", encoding="utf-8", newline="") as fh:
+        w = csv.writer(fh)
+        w.writerow(["atom1", "atom2", "distance", kind])
+        for name, val in out:
+            a, _, b = name.partition("-")
+            w.writerow([a, b, "", f"{val:.6f}"])
+    return len(out)
+
+
 def _label_for(kind, target):
     """给积分图挑 y 轴名：优先 CSV 里的真实列名，泛化的 I1/num1 就用 kind。"""
     import re
@@ -380,7 +426,10 @@ def run_cohp_report_workflow(args=None):
     list_counts = {}
     for list_name, kind, csv_name, _tag in LIST_SOURCES:
         src = target / list_name
-        if not src.is_file() or src.stat().st_size == 0:
+        if not src.is_file():
+            continue
+        if src.stat().st_size == 0:
+            print(f"  [i] {list_name} 是空文件（LOBSTER 这次没写 COOP/COBI 积分）")
             continue
         try:
             n = _write_pairs(src, target / csv_name, kind)
@@ -393,6 +442,19 @@ def run_cohp_report_workflow(args=None):
         else:
             print(f"  [!] {list_name} 存在但没解析出数据行（格式可能不同），"
                   f"请把 head -3 {list_name} 发给开发者")
+
+    # 某些 LOBSTER 版本不写 ICOPLIST/ICOBILIST（或写成空文件），
+    # 这时用对应的 *CAR 曲线积分补出同一份报表，保证三套数据都齐。
+    for kind, curves_name, csv_name in (("ICOHP", "cohp_curves.csv", "cohp_pairs.csv"),
+                                        ("ICOP", "coop_curves.csv", "coop_pairs.csv"),
+                                        ("ICOBI", "cobi_curves.csv", "cobi_pairs.csv")):
+        if (target / csv_name).is_file():
+            continue
+        n = _pairs_from_curve_csv(target / curves_name, target / csv_name, kind)
+        if n:
+            list_counts[kind] = n
+            print(f"  [i] {csv_name.split('_')[0].upper()}LIST 缺失 -> 由 "
+                  f"{curves_name} 积分得到 {n} 条键的 {kind}")
 
     pairs = list_counts.get("ICOHP", 0)
     cols = 0
