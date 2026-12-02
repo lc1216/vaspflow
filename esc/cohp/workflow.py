@@ -228,9 +228,13 @@ class LobsterinGenerator:
 
         self.skip_dos = False
         self.skip_pop = False
-        self.save_proj = True
-        self.fatband = True
-        self.skip_car = True
+        # 这三个开关默认全关：
+        #   saveProjectionToFile / createFatband 会写巨量投影文件，实测某些体系
+        #   会让 LOBSTER 直接 SKIPPING writing COHPCAR/COOPCAR/COBICAR；
+        #   skipCar 只影响 CAR 电荷文件，没必要默认加。
+        self.save_proj = False
+        self.fatband = False
+        self.skip_car = False
         self.write_real_space_hamiltonian = False
         self.use_cohp_generator = False
         self.bonds = []
