@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+import glob
 import os
 import sys
 import shutil
@@ -123,17 +124,57 @@ def parse_lobster_curve_to_plot_dat(lobster_car_path: Path, output_dat_path: Pat
     return True
 
 
+LOBSTER_CANDIDATE_GLOBS = (
+    "~/vasp/lobster-*/lobster-*/bin/lobster",
+    "~/vasp/lobster-*/lobster-*/lobster",
+    "~/vasp/lobster-*/bin/lobster",
+    "~/vasp/lobster-*/lobster",
+    "~/lobster-*/lobster-*/bin/lobster",
+    "~/lobster-*/lobster-*/lobster",
+    "~/lobster-*/bin/lobster",
+    "~/opt/lobster*/bin/lobster",
+    "~/opt/lobster*/lobster",
+    "~/software/lobster*/bin/lobster",
+)
+
+
+def _lobster_candidates():
+    """按优先级列出可能的 lobster 可执行文件。"""
+    out = []
+    env_bin = os.environ.get("LOBSTER_BIN")
+    if env_bin:
+        out.append(Path(env_bin).expanduser())
+    for pat in LOBSTER_CANDIDATE_GLOBS:
+        try:
+            out.extend(sorted(Path(p).expanduser() for p in glob.glob(pat)))
+        except Exception:
+            continue
+    out.append(Path(LOBSTER_PATH_FALLBACK))
+    return out
+
+
 def ensure_lobster_available():
-    """确保 lobster 可执行，优先系统全局，其次 fallback 路径"""
+    """确保 lobster 可执行：PATH -> $LOBSTER_BIN -> 常见解压位置。"""
     if shutil.which("lobster"):
         return "lobster"
 
-    fallback_p = Path(LOBSTER_PATH_FALLBACK)
-    if fallback_p.exists():
-        if not os.access(fallback_p, os.X_OK):
-            fallback_p.chmod(0o755)
-        return str(fallback_p.resolve())
+    for cand in _lobster_candidates():
+        if not cand.is_file():
+            continue
+        try:
+            if not os.access(cand, os.X_OK):
+                cand.chmod(0o755)
+            return str(cand.resolve())
+        except OSError:
+            continue
 
+    # 一个也没找到：把常见路径打出来，省得用户瞎猜
+    print("  [!] 没找到 lobster 可执行文件。已尝试：")
+    print("        PATH 里的 lobster")
+    print("        $LOBSTER_BIN")
+    for pat in LOBSTER_CANDIDATE_GLOBS[:5]:
+        print(f"        {pat}")
+    print("      解压后请 chmod +x，并 export PATH=.../bin:$PATH 或设 LOBSTER_BIN")
     return "lobster"
 
 
