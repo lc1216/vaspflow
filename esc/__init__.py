@@ -10,6 +10,7 @@ from .dos import run_dos_workflow, run_dos_90_workflow
 from .charge_density import (run_chg_plot_workflow, run_cdd_workflow, run_cdd3_workflow)
 from .parchg import run_parchg_workflow, run_fband_workflow
 from .cohp import run_cohp_workflow, LobsterinGenerator
+from .cohp_report import run_cohp_report_workflow
 from .cfs import run_cfs_workflow
 from .pbc import run_pbc_workflow
 from .dbc import run_dbc_workflow
@@ -35,6 +36,7 @@ __all__ = [
     'run_parchg_workflow',
     'run_fband_workflow',
     'run_cohp_workflow',
+    'run_cohp_report_workflow',
     'run_cfs_workflow',
     'run_pbc_workflow',
     'run_chgspin',

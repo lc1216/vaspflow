@@ -81,6 +81,7 @@
 * `elf [目录名]`        : 算完目录；产出 `elf/`
 * `elf batch`           : 同 `bader batch`
 * `cohp [目录名]`       : 计算目录；产出 `cohp/`
+* `cohp report [目录]` : LOBSTER 跑完的目录执行；产出 `*_curves_wide.csv` / `*_curves_long.csv` / `cohp_pairs.csv` / `cohp_report.md`（缺 `COHPCAR.lobster` 时提示怎么补）
 * `rsh`                 : 含 LOBSTER 输出（别名 `hamiltonian` / `hopping`）
 > 能带 / 电荷分析
 * `parchg`              : 含 `EIGENVAL`

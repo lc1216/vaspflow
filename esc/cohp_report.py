@@ -1,0 +1,211 @@
+# -*- coding: utf-8 -*-
+"""cohp report —— 把 LOBSTER 的输出整理成可直接作图的 CSV 与一份数值报表。
+
+输入（同目录）：
+    COHPCAR.lobster / COOPCAR.lobster / COBICAR.lobster    曲线原始数据
+    ICOHPLIST.lobster                                     每条键的积分值（ICOBI/ICOOP…）
+
+产出：
+    COHP_PLOT_DATA.dat / COOP_PLOT_DATA.dat / COBI_PLOT_DATA.dat   （已存在则复用）
+    cohp_curves_wide.csv    宽表：能量_eV, 各键（或各键的 UP/DOWN）
+    cohp_curves_long.csv    长表：能量_eV, 曲线名, 数值        （画图/透视更方便）
+    cohp_pairs.csv          每条键一行：键名、键长、ICOBI/ICOOP/ICOMP 积分
+    cohp_report.md          上面两部分的汇总说明
+"""
+
+import csv
+from pathlib import Path
+
+CURVES = (
+    ("COHPCAR.lobster", "COHP_PLOT_DATA.dat", "COHP"),
+    ("COOPCAR.lobster", "COOP_PLOT_DATA.dat", "COOP"),
+    ("COBICAR.lobster", "COBI_PLOT_DATA.dat", "COBI"),
+)
+
+
+def _read_dat(path: Path):
+    """读 *_PLOT_DATA.dat -> (表头列表, 行列表)。列以空白分隔。"""
+    lines = [l for l in path.read_text(encoding="utf-8", errors="ignore").splitlines() if l.strip()]
+    if not lines:
+        return [], []
+    header = lines[0].split()
+    rows = []
+    for line in lines[1:]:
+        try:
+            rows.append([float(x) for x in line.split()])
+        except ValueError:
+            continue
+    return header, rows
+
+
+def _num(tok):
+    try:
+        return float(tok)
+    except (TypeError, ValueError):
+        return None
+
+
+def _read_icohplist(path: Path):
+    """宽松解析 ICOHPLIST.lobster。
+
+    LOBSTER 各版本列顺序略有差异，这里只抓"能认出来的部分"：
+    以整数开头的行才算数据行，先取前两个原子标签，再把其余数字都收进来
+    （第一个带小数的通常是键长，其后是积分值）。
+    """
+    out = []
+    try:
+        lines = path.read_text(encoding="utf-8", errors="ignore").splitlines()
+    except OSError:
+        return out
+    for raw in lines:
+        s = raw.strip()
+        if not s:
+            continue
+        toks = s.split()
+        if not toks[0].lstrip("+-").isdigit():
+            continue
+        # 第一列通常是序号，不算进数值列
+        body = toks[1:] if toks[0].lstrip("+-").isdigit() else toks
+        nums = [(_num(t)) for t in body]
+        floats = [v for v in nums if v is not None and abs(v) < 1e6]
+        labels = [t for t, v in zip(body, nums) if v is None]
+        # 去掉可能的纯符号列（如 '->'）
+        labels = [t for t in labels if any(ch.isalpha() for ch in t)]
+        row = {
+            "raw": s,
+            "atom1": labels[0] if labels else "",
+            "atom2": labels[1] if len(labels) > 1 else "",
+            "numbers": floats,
+        }
+        out.append(row)
+    return out
+
+
+def _write_curves(header, rows, stem: str, tag: str, out_dir: Path):
+    """把一条曲线的数据写成宽表 + 长表 CSV。返回 (宽表路径, 长表路径)。"""
+    wide = out_dir / f"{stem}_wide.csv"
+    long = out_dir / f"{stem}_long.csv"
+
+    with open(wide, "w", encoding="utf-8", newline="") as f:
+        w = csv.writer(f)
+        w.writerow(header)
+        for r in rows:
+            w.writerow([f"{v:.8f}" if i else f"{v:.6f}" for i, v in enumerate(r)])
+
+    with open(long, "w", encoding="utf-8", newline="") as f:
+        w = csv.writer(f)
+        w.writerow(["energy_eV", "curve", "value"])
+        for r in rows:
+            if not r:
+                continue
+            e = r[0]
+            for name, v in zip(header[1:], r[1:]):
+                w.writerow([f"{e:.6f}", name, f"{v:.8f}"])
+    return wide, long
+
+
+def run_cohp_report_workflow(args=None):
+    """cohp report [目录] —— 生成 CSV 曲线数据 + 数值报表。"""
+    args = list(args or [])
+    target = Path(".")
+    for a in args:
+        if not a.startswith("-"):
+            target = Path(a)
+    target = target.resolve()
+
+    print("\n" + "=" * 88)
+    print(f" 📊 VASPFLOW COHP REPORT  ➡️  {target}")
+    print("=" * 88)
+
+    cars = {name: target / name for name, _dat, _tag in CURVES}
+    present = {k: v for k, v in cars.items() if v.is_file() and v.stat().st_size > 0}
+    # 已经解析过（只有 *_PLOT_DATA.dat）也算能用
+    have_dat = {dat for _car, dat, _tag in CURVES
+                if (target / dat).is_file() and (target / dat).stat().st_size > 0}
+
+    if not present and not have_dat:
+        print("[-] 没有找到 COHPCAR.lobster / COOPCAR.lobster / COBICAR.lobster")
+        print("    常见原因：lobsterin 里写了 skipCOHP/skipCOOP/skipCOBI，")
+        print("    或者运行 LOBSTER 时选的曲线模式是『不输出曲线』。")
+        print("    处理办法：")
+        print("      1) grep -n 'skip' lobsterin          # 看有没有 skip*")
+        print("      2) 删掉对应那行（或重新跑 cohp 选模式 1/2/3）")
+        print("      3) sbatch lobster_slurm.sh           # WAVECAR 在，不用重算 VASP")
+        print("=" * 88)
+        return 1
+
+    made = []
+    # ---------------- 1. 曲线 -> .dat -> CSV ----------------
+    for name, dat_name, tag in CURVES:
+        car = target / name
+        if name not in present and dat_name not in have_dat:
+            continue
+        dat = target / dat_name
+        if not dat.exists() or dat.stat().st_size == 0:
+            try:
+                from .cohp import parse_lobster_curve_to_plot_dat
+                parse_lobster_curve_to_plot_dat(car, dat, target / "COHP_BONDS_LIST.txt")
+            except Exception as exc:
+                print(f"  [!] {name} 解析失败: {exc}")
+                continue
+        header, rows = _read_dat(dat)
+        if not rows:
+            print(f"  [!] {dat.name} 里没有数据行")
+            continue
+        wide, long = _write_curves(header, rows, f"{tag.lower()}_curves", tag, target)
+        made += [wide, long]
+        print(f"  [√] {name}: {len(rows)} 个能量点 × {len(header) - 1} 条曲线")
+        print(f"        {wide.name} / {long.name}")
+
+    # ---------------- 2. ICOHPLIST -> 报表 ----------------
+    icohp = target / "ICOHPLIST.lobster"
+    pairs = _read_icohplist(icohp) if icohp.is_file() else []
+    if pairs:
+        cols = max((len(p["numbers"]) for p in pairs), default=0)
+        pairs_csv = target / "cohp_pairs.csv"
+        with open(pairs_csv, "w", encoding="utf-8", newline="") as f:
+            w = csv.writer(f)
+            head = ["atom1", "atom2"] + [f"num{i + 1}" for i in range(cols)]
+            w.writerow(head)
+            for p in pairs:
+                vals = [f"{v:g}" for v in p["numbers"]] + [""] * (cols - len(p["numbers"]))
+                w.writerow([p["atom1"], p["atom2"]] + vals)
+        made.append(pairs_csv)
+        print(f"  [√] ICOHPLIST.lobster: {len(pairs)} 条键 -> {pairs_csv.name}")
+    else:
+        print("  [i] 没有 ICOHPLIST.lobster（只出曲线数据）")
+
+    # ---------------- 3. Markdown 汇总 ----------------
+    md = target / "cohp_report.md"
+    with open(md, "w", encoding="utf-8") as f:
+        f.write(f"# COHP 报表 — {target.name}\n\n")
+        f.write("## 曲线数据\n\n")
+        f.write("| 来源 | 能量点 | 曲线数 | CSV |\n|---|---|---|---|\n")
+        for tag in ("cohp", "coop", "cobi"):
+            dat = target / f"{tag.upper()}_PLOT_DATA.dat"
+            if not dat.exists():
+                continue
+            header, rows = _read_dat(dat)
+            f.write(f"| {tag.upper()}CAR.lobster | {len(rows)} | {max(len(header) - 1, 0)} "
+                    f"| `{tag}_curves_wide.csv` / `{tag}_curves_long.csv` |\n")
+        if pairs:
+            f.write("\n## 每条键的积分值\n\n")
+            f.write("> 数值列按文件原样保留（不同 LOBSTER 版本列顺序略有差异），"
+                    "`num1` 通常是键长(Å)，其后依次是 ICOBI / ICOHP / ICOOP 的积分。\n\n")
+            f.write("| 原子1 | 原子2 | " + " | ".join(f"num{i + 1}" for i in range(cols)) + " |\n")
+            f.write("|---" * (2 + cols) + "|\n")
+            for p in pairs[:200]:
+                vals = [f"{v:g}" for v in p["numbers"]] + [""] * (cols - len(p["numbers"]))
+                f.write(f"| {p['atom1']} | {p['atom2']} | " + " | ".join(vals) + " |\n")
+            if len(pairs) > 200:
+                f.write(f"\n（共 {len(pairs)} 条，完整数据见 `cohp_pairs.csv`）\n")
+    made.append(md)
+    print(f"  [√] {md.name}")
+
+    print("\n[*] 产出文件：")
+    for p in made:
+        print(f"      {p.name}")
+    print("\n    作图：宽表第一列是能量(eV，相对 E_F)，其余每列一条键；")
+    print("         长表适合 pandas/matplotlib 直接 groupby 画。")
+    print("=" * 88)
+    return 0

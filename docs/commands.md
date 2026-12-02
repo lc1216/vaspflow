@@ -1033,6 +1033,41 @@ python vaspflow.py cdd --task=doped --dopant=In --ref=../nfpp_pristine --radius=
 **产出**：`DBC_REPORT_TOTAL.txt`。
 **说明**：**不再**输出 eg/t2g 轨道中心与 `10Dq_split`。在全局笛卡尔框架对投影态密度积分，会在低对称/八面体倾角体系下产生几何投影混叠的虚假分裂（见 `docs/README.md` 第七节）——这正是 `cfs` 存在的理由。需要本征 10Dq 请用 **`cfs`**。
 
+### `cohp report [目录]` · 别名 `cohp csv` / `cohp post` —— COHP 数据整理
+
+LOBSTER 跑完后（目录里有 `COHPCAR.lobster` / `ICOHPLIST.lobster`），一条命令出作图数据和报表：
+
+```bash
+cd <cohp 目录>
+python vaspflow.py cohp report
+```
+
+```
+  [√] COHPCAR.lobster: 401 个能量点 × 3 条曲线
+        cohp_curves_wide.csv / cohp_curves_long.csv
+  [√] ICOHPLIST.lobster: 24 条键 -> cohp_pairs.csv
+  [√] cohp_report.md
+```
+
+| 产出 | 内容 |
+|---|---|
+| `cohp_curves_wide.csv` | 宽表：第一列能量(eV，相对 E_F)，其余每列一条键 |
+| `cohp_curves_long.csv` | 长表：`energy_eV, curve, value`（pandas/matplotlib 直接 groupby）|
+| `cohp_pairs.csv` | 每条键一行：原子对 + 数值列（键长、ICOBI/ICOOP/ICOMP 积分）|
+| `cohp_report.md` | 上面两者的汇总说明 |
+
+缺 `COHPCAR.lobster` 时不会瞎算，而是直接告诉你原因和处理步骤：
+
+```
+[-] 没有找到 COHPCAR.lobster / COOPCAR.lobster / COBICAR.lobster
+    常见原因：lobsterin 里写了 skipCOHP/skipCOOP/skipCOBI，
+    或者运行 LOBSTER 时选的曲线模式是『不输出曲线』。
+    处理办法：
+      1) grep -n 'skip' lobsterin
+      2) 删掉对应那行（或重新跑 cohp 选模式 1/2/3）
+      3) sbatch lobster_slurm.sh           # WAVECAR 在，不用重算 VASP
+```
+
 ### `rsh` · 别名 `hamiltonian` / `hopping`
 **执行**：在含 LOBSTER 实空间哈密顿矩阵的计算目录执行，**交互式**（配对被原子、`R_cut`、ZSA 参考 `U_eff`）。只依赖 `numpy`。
 **作用**：LOBSTER 实空间哈密顿矩阵解析。提取 `R_cut` 内的 t_dp/t_dd 轨间跳跃积分，按轨道对称性解耦 σ/π 成键，给出归一化杂化混合系数 `α = t/√(t²+(Δ/2)²)`、`α²`、以及微扰近似共价混合权重 `t²/Δ²`（见 `docs/README.md` 第七节），并给出闭式两能级相干周期 `τ_coh` 与最大转移概率 `P_max`。

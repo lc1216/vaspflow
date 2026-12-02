@@ -183,6 +183,9 @@ def main():
     elif cmd in ['dos_90', 'dos90', 'wannier_dos']:
         esc.run_dos_90_workflow(args)
 
+    elif cmd == 'cohp' and args and args[0] in ('report', 'csv', 'post'):
+        esc.run_cohp_report_workflow(args[1:])
+
     elif cmd == 'cohp':
         esc.run_cohp_workflow(args)
         
