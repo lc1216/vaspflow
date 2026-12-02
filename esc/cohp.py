@@ -125,8 +125,13 @@ def parse_lobster_curve_to_plot_dat(lobster_car_path: Path, output_dat_path: Pat
 
 
 LOBSTER_CANDIDATE_GLOBS = (
+    # 官方 zip 解压后：外层 lobster-6.0.0/，里面直接是名为 lobster-6.0.0 的可执行文件
+    "~/vasp/lobster-*/lobster-*",
+    "~/lobster-*/lobster-*",
     "~/vasp/lobster-*/lobster-*/bin/lobster",
     "~/vasp/lobster-*/lobster-*/lobster",
+    "~/vasp/lobster-*/lobster-*/bin/lobster-*",
+    "~/vasp/lobster-*/lobster-*/lobster.x",
     "~/vasp/lobster-*/bin/lobster",
     "~/vasp/lobster-*/lobster",
     "~/lobster-*/lobster-*/bin/lobster",
