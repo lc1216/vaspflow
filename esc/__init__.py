@@ -11,7 +11,8 @@ from .charge_density import (run_chg_plot_workflow, run_cdd_workflow, run_cdd3_w
 from .parchg import run_parchg_workflow, run_fband_workflow
 from .cohp import (run_cohp_workflow, LobsterinGenerator,
                    run_cohp_report_workflow, ensure_curve_plots,
-                   plot_curve, plot_integrals, plot_panels)
+                   plot_curve, plot_integrals, plot_panels,
+                   run_cohp_compare_workflow)
 from .cfs import run_cfs_workflow
 from .pbc import run_pbc_workflow
 from .dbc import run_dbc_workflow
@@ -38,6 +39,7 @@ __all__ = [
     'run_fband_workflow',
     'run_cohp_workflow',
     'run_cohp_report_workflow',
+    'run_cohp_compare_workflow',
     'ensure_curve_plots',
     'plot_curve',
     'plot_integrals',

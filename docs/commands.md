@@ -1091,6 +1091,41 @@ LOBSTER 那一侧的 `post_lobster.py` 跑完也会自动生成这些图片，�
       3) sbatch lobster_slurm.sh           # WAVECAR 在，不用重算 VASP
 ```
 
+### `cohp compare [A] [B]` · 别名 `cohp cmp` / `cohp diff` —— 两个结构对比
+
+比较两个 COHP 结果（如 `nfpp/cohp` 与 `nfpp_In/cohp`），自动把两套原子一一对应。
+
+```bash
+cd /data1/vasp/In
+python ~/vasp/vaspflow/vaspflow.py cohp compare nfpp/cohp nfpp_In/cohp
+```
+
+不带参数则交互询问两个目录。产物写在**执行命令的目录**：
+
+| 文件 | 内容 |
+|---|---|
+| `cohp_compare.csv` | `bond_A, ICOHP_A, bond_B, ICOHP_B, delta` —— 对应的键放相邻列 |
+| `cohp_compare.png` | 两条点线图叠加（蓝=结构A，红方=结构B），横轴按中心原子分组 |
+| `cohp_compare.md` | 目录与产物说明 |
+| `coop_compare.*` / `cobi_compare.*` | 有 ICOP/ICOBI 数据时同样输出 |
+
+**原子对应规则**
+
+1. 读两边 `CONTCAR`（或 `POSCAR`）
+2. 同元素内按**最小像距离最近**配对（默认 1.6 Å 内）
+3. 对方结构里没有的元素（掺杂，如 In）→ **跳过**
+4. 本方多出来的原子（被取代掉的 Fe）→ 该键在表里留空
+
+例子：
+
+```
+bond_A,ICOHP_A,bond_B,ICOHP_B,delta(ICOHP)
+Fe5-O11,-1.000000,Fe5-O11,-0.700000,0.300000
+Fe6-O12,-0.800000,Fe6-O12,,
+```
+
+第三行是「被 In 取代的那个 Fe」——B 里没有对应键，所以只列 A 的值。
+
 ### `rsh` · 别名 `hamiltonian` / `hopping`
 **执行**：在含 LOBSTER 实空间哈密顿矩阵的计算目录执行，**交互式**（配对被原子、`R_cut`、ZSA 参考 `U_eff`）。只依赖 `numpy`。
 **作用**：LOBSTER 实空间哈密顿矩阵解析。提取 `R_cut` 内的 t_dp/t_dd 轨间跳跃积分，按轨道对称性解耦 σ/π 成键，给出归一化杂化混合系数 `α = t/√(t²+(Δ/2)²)`、`α²`、以及微扰近似共价混合权重 `t²/Δ²`（见 `docs/README.md` 第七节），并给出闭式两能级相干周期 `τ_coh` 与最大转移概率 `P_max`。

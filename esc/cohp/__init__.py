@@ -12,6 +12,7 @@
     run_cohp_report_workflow   把已有结果整理成 CSV + 图片 + 报表
 """
 
+from .compare import run_cohp_compare_workflow
 from .lobster_io import read_car, read_icohplist
 from .plot import (ensure_curve_plots, plot_curve, plot_integrals, plot_panels)
 from .report import build_plot_dat, run_cohp_report_workflow
@@ -26,6 +27,7 @@ __all__ = [
     "required_bands",
     # report
     "run_cohp_report_workflow",
+    "run_cohp_compare_workflow",
     "build_plot_dat",
     # plot
     "ensure_curve_plots",
