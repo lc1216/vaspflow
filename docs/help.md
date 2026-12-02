@@ -81,7 +81,7 @@
 * `elf [目录名]`        : 算完目录；产出 `elf/`
 * `elf batch`           : 同 `bader batch`
 * `cohp [目录名]`       : 计算目录；产出 `cohp/`
-* `cohp report [目录]` : LOBSTER 跑完的目录执行；产出 `cohp_curves.csv` / `coop_curves.csv` / `cobi_curves.csv` / `cohp_pairs.csv` / `cohp_report.md` 以及 `cohp_curves.png` / `coop_curves.png` / `cobi_curves.png` / `cohp_panels.png`（标准 pCOHP 分面图：每格一条键 + 键长/ICOHP 标注）/ `cohp_integrals.png`；`--panels=N` 控制分面数量，`--top=N` 控制积分图点数；已算完只需补图用 `--plot-only`，重画用 `--replot`，不画用 `--no-plot`
+* `cohp report [目录]` : LOBSTER 跑完的目录执行；产出 `cohp_curves.csv` / `coop_curves.csv` / `cobi_curves.csv` / `cohp_pairs.csv` / `cohp_report.md` 以及 `cohp_curves.png` / `coop_curves.png` / `cobi_curves.png` / `cohp_panels.png`（标准 pCOHP 分面图：每格一条键 + 键长/ICOHP 标注）/ `cohp_integrals.png`；`--panels=N` 控制分面数量，`--top=N` 控制积分图点数，`--sort=value` 改为按值排序；已算完只需补图用 `--plot-only`，重画用 `--replot`，不画用 `--no-plot`
 * `rsh`                 : 含 LOBSTER 输出（别名 `hamiltonian` / `hopping`）
 > 能带 / 电荷分析
 * `parchg`              : 含 `EIGENVAL`

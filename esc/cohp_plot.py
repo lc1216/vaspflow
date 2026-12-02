@@ -125,69 +125,148 @@ def plot_curve(dat_path, png_path, ylabel="COHP", title=None,
     return True, f"{png_path.name}（{ncol - 1} 条曲线，高亮 {len(picked)} 条）"
 
 
-def plot_integrals(csv_path, png_path, top=None, dpi=300, axis_label=None):
-    """把 cohp_pairs.csv 里的积分画成点线图（x = 键，y = 积分值）。"""
+def _split_bond(name):
+    """'Fe17-O97' -> ('Fe', 17, 'O', 97)；解析失败返回 (name, 0, '', 0)。"""
+    import re
+    m = re.match(r"^([A-Za-z]+)(\d+)[-–]([A-Za-z]+)(\d+)$", name.strip())
+    if m:
+        return m.group(1), int(m.group(2)), m.group(3), int(m.group(4))
+    return name, 0, "", 0
+
+
+def _pairs_from_curves(curves_csv):
+    """从 cohp_curves.csv（能量 + 各键）积分出 ICOHP，返回 [(name, icohp), ...]。"""
+    p = Path(curves_csv)
+    if not p.is_file():
+        return []
+    lines = [l for l in p.read_text(encoding="utf-8", errors="ignore").splitlines() if l.strip()]
+    if len(lines) < 3:
+        return []
+    head = [h.strip() for h in lines[0].split(",")]
+    rows = []
+    for line in lines[1:]:
+        try:
+            rows.append([float(x) for x in line.split(",")])
+        except ValueError:
+            continue
+    if not rows:
+        return []
+    energies = [r[0] for r in rows]
+    out = []
+    for c in range(1, len(head)):
+        if c >= len(rows[0]):
+            break
+        vals = [r[c] for r in rows]
+        out.append((head[c], _trapz_integral(energies, vals)))
+    return out
+
+
+def plot_integrals(csv_path, png_path, top=None, dpi=300, axis_label=None,
+                   curves_csv=None, sort="element"):
+    """键积分点线图。
+
+    sort="element"（默认）：按中心原子分组连续排列（Fe1 的所有键在一起，再 Fe2…），
+    组内按配体编号排序；
+    sort="value"：按 |积分| 从弱到强排列。
+    """
     try:
         import matplotlib
         matplotlib.use("Agg")
         import matplotlib.pyplot as plt
     except ImportError:
         return False, "未安装 matplotlib"
-    try:
-        import csv as _csv
-        rows = list(_csv.reader(Path(csv_path).read_text(encoding="utf-8").splitlines()))
-    except OSError:
-        return False, "没有 cohp_pairs.csv"
-    if len(rows) < 2:
-        return False, "cohp_pairs.csv 里没有数据"
 
-    head, body = rows[0], rows[1:]
-    # 找数值列：优先取最后一列（通常是 ICOHP / ICOHP·atom⁻¹）
-    val_idx = None
-    for i in range(len(head) - 1, 1, -1):
-        try:
-            float(body[0][i])
-            val_idx = i
-            break
-        except (ValueError, IndexError):
-            continue
-    if val_idx is None:
-        return False, "cohp_pairs.csv 里没有可画的数值列"
+    axis_label = axis_label or "ICOHP (eV)"
 
-    axis_label = axis_label or head[val_idx]
-
+    # 优先用曲线数据自己积分（列名与符号都可靠），否则退回 cohp_pairs.csv
     items = []
-    for r in body:
+    if curves_csv and Path(curves_csv).is_file():
+        items = _pairs_from_curves(curves_csv)
+        if items:
+            axis_label = "ICOHP (eV)"
+
+    if not items:
         try:
-            v = float(r[val_idx])
-        except (ValueError, IndexError):
-            continue
-        items.append((v, f"{r[0]}-{r[1]}"))
+            import csv as _csv
+            rows = list(_csv.reader(Path(csv_path).read_text(encoding="utf-8").splitlines()))
+        except OSError:
+            return False, "没有可用的数据（cohp_curves.csv / cohp_pairs.csv）"
+        if len(rows) < 2:
+            return False, "cohp_pairs.csv 里没有数据"
+        head, body = rows[0], rows[1:]
+        val_idx = None
+        for i in range(len(head) - 1, 1, -1):
+            try:
+                float(body[0][i])
+                val_idx = i
+                break
+            except (ValueError, IndexError):
+                continue
+        if val_idx is None:
+            return False, "cohp_pairs.csv 里没有可画的数值列"
+        axis_label = axis_label if axis_label != "ICOHP (eV)" else head[val_idx]
+        for r in body:
+            try:
+                v = float(r[val_idx])
+            except (ValueError, IndexError):
+                continue
+            items.append((f"{r[0]}-{r[1]}", v))
+
     if not items:
         return False, "没有可画的键"
 
-    # 按绝对值排序；默认画全部，给了 top 才截断
-    items.sort(key=lambda x: abs(x[0]), reverse=True)
-    if top:
-        items = items[:top]
-    items = items[::-1]
-    labels = [n for _v, n in items]
-    vals = [v for v, _n in items]
+    if sort == "value":
+        items.sort(key=lambda x: abs(x[1]), reverse=True)
+        if top:
+            items = items[:top]
+        items = items[::-1]
+    else:
+        # 按中心原子分组、组内按配体编号
+        items.sort(key=lambda x: (_split_bond(x[0])[0], _split_bond(x[0])[1], _split_bond(x[0])[3]))
+        if top:
+            # 限制数量时保留 |积分| 最大的 top 条，但仍按元素分组
+            keep = {n for n, _v in sorted(items, key=lambda x: abs(x[1]), reverse=True)[:top]}
+            items = [it for it in items if it[0] in keep]
 
+    labels = [n for n, _v in items]
+    vals = [v for _n, v in items]
     xs = list(range(1, len(vals) + 1))
-    fig, ax = plt.subplots(figsize=(6.2, 4.2))
-    ax.plot(xs, vals, "-o", color="#d62728", lw=1.2, ms=4.2,
-            markerfacecolor="white", markeredgewidth=1.1)
+
+    fig, ax = plt.subplots(figsize=(7.6, 4.4))
+    ax.plot(xs, vals, "-o", color="#d62728", lw=1.1, ms=4.0,
+            markerfacecolor="white", markeredgewidth=1.0)
     ax.axhline(0.0, color="k", lw=0.6)
-    n = len(xs)
-    step = max(1, int(math.ceil(n / 16.0)))
-    ax.set_xticks(xs[::step])
-    ax.set_xticklabels(labels[::step], rotation=60, ha="right",
-                       fontsize=7 if n <= 24 else 6.2)
+
+    # 组边界：竖直虚线 + 顶部组名
+    groups = []
+    for idx, lab in enumerate(labels):
+        el, num, _l2, _n2 = _split_bond(lab)
+        key = f"{el}{num}" if num else lab
+        if not groups or groups[-1][0] != key:
+            groups.append([key, idx])
+
+    if sort == "element" and len(groups) > 1:
+        for _key, idx in groups[1:]:
+            ax.axvline(idx + 0.5, color="0.75", lw=0.6, ls="--", zorder=0)
+        for k, (_key, idx) in enumerate(groups):
+            end = groups[k + 1][1] if k + 1 < len(groups) else len(labels)
+            ax.text((idx + 1 + end) / 2.0, 1.005, _key, transform=ax.get_xaxis_transform(),
+                    ha="center", va="bottom", fontsize=6.8, fontweight="bold")
+        ax.set_xticks(xs)
+        ax.set_xticklabels(labels, rotation=90, fontsize=5.4)
+    else:
+        n = len(xs)
+        step = max(1, int(math.ceil(n / 16.0)))
+        ax.set_xticks(xs[::step])
+        ax.set_xticklabels(labels[::step], rotation=60, ha="right",
+                           fontsize=7 if n <= 24 else 6.2)
+
     ax.set_xlim(0.4, len(xs) + 0.6)
     ax.set_ylabel(axis_label, fontsize=9, fontweight="bold")
-    ax.set_xlabel("Bond (sorted by |integral|)", fontsize=9, fontweight="bold")
-    ax.set_title(f"Bond integrals ({len(items)} bonds)", fontsize=10)
+    ax.set_xlabel("Bond (grouped by central atom)" if sort == "element"
+                  else "Bond (sorted by |integral|)", fontsize=9, fontweight="bold")
+    ax.set_title(f"Bond integrals ({len(items)} bonds)", fontsize=10,
+                 pad=24 if sort == "element" and len(groups) > 1 else 6)
     ax.tick_params(axis="y", labelsize=8)
     for s in ("top", "right"):
         ax.spines[s].set_visible(False)
@@ -196,7 +275,8 @@ def plot_integrals(csv_path, png_path, top=None, dpi=300, axis_label=None):
     png_path.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(png_path, dpi=dpi)
     plt.close(fig)
-    return True, f"{png_path.name}（{len(items)} 条键，点线图）"
+    _mode = "按中心原子分组" if sort == "element" else "按 |积分| 排序"
+    return True, f"{png_path.name}（{len(items)} 条键，{_mode}）"
 
 
 def _trapz_integral(energies, values):

@@ -228,6 +228,10 @@ def run_cohp_report_workflow(args=None):
                 pass
     no_panels = "--no-panels" in args
     top_n = None
+    sort_mode = "element"
+    for a in args:
+        if a.startswith("--sort="):
+            sort_mode = a.split("=", 1)[1].strip().lower()
     for a in args:
         if a.startswith("--top="):
             try:
@@ -236,7 +240,7 @@ def run_cohp_report_workflow(args=None):
                 pass
     args = [a for a in args
             if not a.startswith("--panels=") and not a.startswith("--top=")
-            and a != "--no-panels"]
+            and not a.startswith("--sort=") and a != "--no-panels"]
     args = [a for a in args if a not in ("--replot", "-f", "--plot-only", "--no-plot")]
     target = Path(".")
     for a in args:
@@ -253,6 +257,49 @@ def run_cohp_report_workflow(args=None):
     # 已经解析过（只有 *_PLOT_DATA.dat）也算能用
     have_dat = {dat for _car, dat, _tag in CURVES
                 if (target / dat).is_file() and (target / dat).stat().st_size > 0}
+
+    if (target / "cohp_curves.csv").is_file():
+        have_dat = set(have_dat) | {"COHP_PLOT_DATA.dat"}
+
+    if plot_only:
+        if not present and not have_dat:
+            print("[-] --plot-only 需要已有 COHPCAR.lobster / *_PLOT_DATA.dat / cohp_curves.csv")
+            print("=" * 88)
+            return 1
+        print("[i] --plot-only：只补生成图片，不重做数据")
+        try:
+            from .cohp_plot import ensure_curve_plots, plot_integrals
+            ensure_curve_plots(target, force=force_plot)
+            if not no_panels:
+                from .cohp_plot import plot_panels
+                dat = target / "COHP_PLOT_DATA.dat"
+                if dat.is_file():
+                    ok, msg = plot_panels(dat, target / "cohp_panels.png",
+                                          target_dir=target, n_panels=n_panels, flip=True)
+                    if ok:
+                        print(f"  [√] {msg}")
+            if (target / "cohp_pairs.csv").is_file() or (target / "cohp_curves.csv").is_file():
+                ok, msg = plot_integrals(target / "cohp_pairs.csv",
+                                         target / "cohp_integrals.png",
+                                         axis_label=_icohp_axis_label(target),
+                                         top=top_n,
+                                         curves_csv=target / "cohp_curves.csv",
+                                         sort=sort_mode)
+                if ok:
+                    print(f"  [√] {msg}")
+        except Exception as exc:
+            print(f"  [!] 绘图模块出错: {exc}")
+        print("=" * 88)
+        return 0
+
+    # 清掉旧版本留下的 _wide/_long 文件，避免混淆
+    for stale_pat in ("*_curves_wide.csv", "*_curves_long.csv"):
+        for stale in target.glob(stale_pat):
+            try:
+                stale.unlink()
+                print(f"  [i] 已删除旧格式文件 {stale.name}")
+            except OSError:
+                pass
 
     if not present and not have_dat:
         print("[-] 没有找到 COHPCAR.lobster / COOPCAR.lobster / COBICAR.lobster")
@@ -283,30 +330,6 @@ def run_cohp_report_workflow(args=None):
             print("      3) sbatch lobster_slurm.sh           # WAVECAR 在，不用重算 VASP")
         print("=" * 88)
         return 1
-
-    if plot_only:
-        print("[i] --plot-only：只补生成图片，不重做数据")
-        try:
-            from .cohp_plot import ensure_curve_plots, plot_integrals
-            ensure_curve_plots(target, force=force_plot)
-            if (target / "cohp_pairs.csv").is_file():
-                ok, msg = plot_integrals(target / "cohp_pairs.csv",
-                                         target / "cohp_integrals.png")
-                if ok:
-                    print(f"  [√] {msg}")
-        except Exception as exc:
-            print(f"  [!] 绘图模块出错: {exc}")
-        print("=" * 88)
-        return 0
-
-    # 清掉旧版本留下的 _wide/_long 文件，避免混淆
-    for stale_pat in ("*_curves_wide.csv", "*_curves_long.csv"):
-        for stale in target.glob(stale_pat):
-            try:
-                stale.unlink()
-                print(f"  [i] 已删除旧格式文件 {stale.name}")
-            except OSError:
-                pass
 
     made = []
     # ---------------- 1. 曲线 -> .dat -> CSV ----------------
@@ -407,11 +430,13 @@ def run_cohp_report_workflow(args=None):
                         made.append(target / "cohp_panels.png")
                     else:
                         print(f"  [!] 分面图失败: {msg}")
-            if (target / "cohp_pairs.csv").is_file():
+            if (target / "cohp_pairs.csv").is_file() or (target / "cohp_curves.csv").is_file():
                 ok, msg = plot_integrals(target / "cohp_pairs.csv",
                                          target / "cohp_integrals.png",
                                          axis_label=_icohp_axis_label(target),
-                                         top=top_n)
+                                         top=top_n,
+                                         curves_csv=target / "cohp_curves.csv",
+                                         sort=sort_mode)
                 if ok:
                     print(f"  [√] {msg}")
                     made.append(target / "cohp_integrals.png")
