@@ -126,12 +126,13 @@ def plot_curve(dat_path, png_path, ylabel="COHP", title=None,
 
 
 def _split_bond(name):
-    """'Fe17-O97' -> ('Fe', 17, 'O', 97)；解析失败返回 (name, 0, '', 0)。"""
+    """从任意写法里抠出两个 (元素, 编号)，如 'No.10:Fe18->O70(2.0)' -> ('Fe',18,'O',70)。"""
     import re
-    m = re.match(r"^([A-Za-z]+)(\d+)[-–]([A-Za-z]+)(\d+)$", name.strip())
-    if m:
-        return m.group(1), int(m.group(2)), m.group(3), int(m.group(4))
-    return name, 0, "", 0
+    pairs = re.findall(r"([A-Z][a-z]?)\s*(\d+)", str(name))
+    if len(pairs) >= 2:
+        (e1, n1), (e2, n2) = pairs[-2], pairs[-1]
+        return e1, int(n1), e2, int(n2)
+    return str(name), 0, "", 0
 
 
 def _pairs_from_curves(curves_csv):
@@ -156,8 +157,11 @@ def _pairs_from_curves(curves_csv):
     for c in range(1, len(head)):
         if c >= len(rows[0]):
             break
+        name = head[c].strip()
+        if not name or "average" in name.lower():
+            continue          # Average 不是一条键
         vals = [r[c] for r in rows]
-        out.append((head[c], _trapz_integral(energies, vals)))
+        out.append((name, _trapz_integral(energies, vals)))
     return out
 
 

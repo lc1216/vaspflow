@@ -53,23 +53,30 @@ def _trapz_to_ef(energies, values):
     return tot
 
 
+def _norm_atom(chunk):
+    """从 'No.10:Fe18' / 'Fe18' / 'Fe18(*)' 里取出 'Fe18'。"""
+    import re
+    chunk = chunk.split("(")[0]
+    chunk = chunk.split(":")[-1].strip()
+    m = re.search(r"([A-Z][a-z]?)\s*(\d+)", chunk)
+    return f"{m.group(1)}{m.group(2)}" if m else chunk
+
+
 def _bond_labels(path: Path):
-    """从 *CAR.lobster 的标签行（含 '->'）取键名，如 Fe1->O17。"""
+    """从 *CAR.lobster 的标签行取键名，统一成 'Fe18-O70'。"""
+    import re
     names = []
     try:
         for raw in path.read_text(encoding="utf-8", errors="ignore").splitlines():
             s = raw.strip()
             if "->" not in s:
                 continue
-            # 形如: No.:1:Fe1->O17(1.96)  或  1:Fe1->O17
-            part = s.split(":", 2)[-1] if s.count(":") >= 2 else s
-            part = part.split("(")[0].strip()
-            if "->" in part:
-                a, b = part.split("->", 1)
-                names.append(f"{a.strip()}-{b.strip()}")
+            left, right = s.split("->", 1)
+            a, b = _norm_atom(left), _norm_atom(right)
+            if a and b and re.match(r"^[A-Z][a-z]?\d+$", a) and re.match(r"^[A-Z][a-z]?\d+$", b):
+                names.append(f"{a}-{b}")
     except OSError:
         pass
-    # 去重保序
     seen, out = set(), []
     for n in names:
         if n not in seen:

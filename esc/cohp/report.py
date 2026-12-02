@@ -89,6 +89,20 @@ def _icohp_axis_label(target):
     return name
 
 
+def _dat_names_look_stale(dat_path):
+    """dat 表头里的键名是否没归一（含 No. 前缀 / BondNN 之类）。"""
+    import re
+    try:
+        first = Path(dat_path).read_text(encoding="utf-8", errors="ignore").splitlines()[0]
+    except (OSError, IndexError):
+        return False
+    pat = re.compile(r"^[A-Z][a-z]?\d+-[A-Z][a-z]?\d+$")
+    names = [n for n in first.split() if "-" in n]
+    if not names:
+        return False
+    return any(not pat.match(n) for n in names)
+
+
 def build_plot_dat(car_path, dat_path, nbonds=None):
     """用稳健解析器把 *CAR.lobster 转成 *_PLOT_DATA.dat（宽表）。"""
     from .lobster_io import read_car
@@ -338,9 +352,13 @@ def run_cohp_report_workflow(args=None):
         if name not in present and dat_name not in have_dat:
             continue
         dat = target / dat_name
-        if not dat.exists() or dat.stat().st_size == 0:
-            if not car.is_file():
-                continue          # 没有原始 CAR，也没有 dat，跳过
+        # 有原始 CAR 就重建 dat：旧版本写出的键名可能没归一（No.10-Fe18-O70），
+        # 重建后分组才能按中心原子对齐。
+        need_build = car.is_file() and (
+            not dat.exists() or dat.stat().st_size == 0
+            or dat.stat().st_mtime < car.stat().st_mtime
+            or _dat_names_look_stale(dat))
+        if need_build:
             try:
                 build_plot_dat(car, dat)
             except Exception as exc:
