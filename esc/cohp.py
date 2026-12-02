@@ -429,6 +429,44 @@ def _potcar_variants(potcar: Path):
     return out
 
 
+def _kmesh_from_cell(cell, spacing=0.25):
+    """按 KSPACING 习惯（Å⁻¹）从晶胞算一个 k 网格。"""
+    import math
+    try:
+        import numpy as np
+        cell = np.asarray(cell, dtype=float)
+        # 倒格矢长度 |b_i| = 2π * |a_j × a_k| / V
+        vol = abs(float(np.linalg.det(cell)))
+        if vol < 1e-8:
+            return (1, 1, 1)
+        rec = [2.0 * math.pi * np.linalg.norm(np.cross(cell[(i + 1) % 3], cell[(i + 2) % 3])) / vol
+               for i in range(3)]
+        return tuple(max(1, int(math.ceil(r / spacing - 1e-9))) for r in rec)
+    except Exception:
+        return None
+
+
+def _is_single_kpoint(kpoints_path) -> bool:
+    """KPOINTS 是否只有一个 k 点（Gamma 1x1x1 之类）。"""
+    try:
+        lines = [l.split("#")[0].strip() for l in
+                 Path(kpoints_path).read_text(encoding="utf-8", errors="ignore").splitlines()]
+        lines = [l for l in lines if l]
+    except OSError:
+        return False
+    if not lines:
+        return False
+    # 传统格式：第 2 行是 0（自动生成），第 4 行是网格
+    try:
+        nk = int(lines[1].split()[0])
+        if nk == 0 and len(lines) >= 4:
+            grid = [int(float(x)) for x in lines[3].split()[:3]]
+            return all(g <= 1 for g in grid)
+    except (ValueError, IndexError):
+        pass
+    return False
+
+
 def required_bands(lobsterin_path, elements, counts):
     """按 lobsterin 里的 basisfunctions 行，算 LOBSTER 重建 Hamilton 矩阵所需的能带数。
 
@@ -464,8 +502,14 @@ def required_bands(lobsterin_path, elements, counts):
 def create_lobster_slurm_script(target_dir, lobster_bin, lobster_cores):
     """生成 LOBSTER 专用提交脚本 + 后处理脚本 post_lobster.py。"""
     target_dir = Path(target_dir)
-    (target_dir / "post_lobster.py").write_text(
+    post_py = target_dir / "post_lobster.py"
+    post_py.write_text(
         POST_SCRIPT.replace("{root}", str(_vaspflow_root())), encoding="utf-8")
+
+    # 用"当前这个解释器"跑后处理：集群上 /usr/bin/python3 往往没有 numpy，
+    # 而 conda 环境里的 python 才有。
+    import sys as _sys
+    interp = _sys.executable or "python3"
 
     slurm_file = target_dir / "lobster_slurm.sh"
     content = f"""#!/bin/bash
@@ -532,7 +576,7 @@ if [ -f "lobsterout" ]; then
         echo "[!] lobsterout 里有报错，仍尝试转换已生成的数据"
     fi
     echo "[*] 正在执行曲线数据转换..."
-    python3 post_lobster.py || echo "[!] post_lobster.py 执行失败，看上面的报错"
+    {interp} post_lobster.py || echo "[!] post_lobster.py 执行失败，看上面的报错"
 fi
 
 echo "Done. 结果: COHPCAR.lobster / COOPCAR.lobster / COBI_CAR 与 *_PLOT_DATA.dat"
@@ -728,6 +772,27 @@ def run_cohp_workflow(args=None):
         src_f = base_dir / f
         if src_f.exists() and src_f.stat().st_size > 0:
             shutil.copy2(src_f, tp / f)
+
+    # LOBSTER 画 COHP 曲线需要四面体法（多 k 点）；Gamma 单点会退回
+    # Gaussian smearing，此时它只写 ICOHPLIST、不写 COHPCAR。
+    if _is_single_kpoint(tp / "KPOINTS"):
+        print("\n[!] 当前 KPOINTS 只有 1 个 k 点（Gamma 单点）")
+        print("    LOBSTER 无法用四面体法 -> 退回 Gaussian smearing -> 不输出 COHPCAR.lobster")
+        print("    （ICOHPLIST 仍会正常写，但画不出 COHP/COOP/COBI 曲线）")
+        ans = input("  [?] 是否自动改成 k 网格？(y/n, 回车默认 y): ").strip().lower() or "y"
+        if ans == "y":
+            geom = _read_poscar_full(tp / "POSCAR")
+            cell = geom[1] if geom else None
+            mesh = _kmesh_from_cell(cell) if cell is not None else None
+            if mesh:
+                (tp / "KPOINTS").write_text(
+                    "Automatic mesh\n0\nGamma\n{} {} {}\n0 0 0\n".format(*mesh),
+                    encoding="utf-8")
+                print(f"  [√] KPOINTS 已改为 {mesh[0]}x{mesh[1]}x{mesh[2]}（KSPACING≈0.25 Å⁻¹）")
+            else:
+                (tp / "KPOINTS").write_text(
+                    "Automatic mesh\n0\nGamma\n3 3 3\n0 0 0\n", encoding="utf-8")
+                print("  [√] 无法从晶胞估网格，已退回 3x3x3")
 
     if (base_dir / "INCAR").exists():
         shutil.copy2(base_dir / "INCAR", tp / "INCAR")
