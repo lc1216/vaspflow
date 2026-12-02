@@ -23,6 +23,57 @@ except ImportError:
 NON_METALS = {'H', 'He', 'B', 'C', 'N', 'O', 'F', 'Ne', 'Si', 'P', 'S', 'Cl', 'Ar',
               'As', 'Se', 'Br', 'Kr', 'Te', 'I', 'Xe', 'At', 'Rn'}
 
+# 含 4f/5f 电子的元素 —— 它们需要 LMAXMIX = 6（d 元素只要 4）
+F_BLOCK_ELEMENTS = {
+    "La", "Ce", "Pr", "Nd", "Pm", "Sm", "Eu", "Gd", "Tb", "Dy", "Ho", "Er",
+    "Tm", "Yb", "Lu",
+    "Ac", "Th", "Pa", "U", "Np", "Pu", "Am", "Cm", "Bk", "Cf", "Es", "Fm",
+}
+
+
+def has_f_block(elements) -> bool:
+    """结构里是否有 f 区元素。"""
+    return any(str(e).strip().capitalize() in F_BLOCK_ELEMENTS for e in (elements or []))
+
+
+def apply_f_block_lmaxmix(incar_path, elements=None):
+    """含 f 元素时把 LMAXMIX 提到 6。
+
+    LMAXMIX 决定电荷混合时保留到多高阶的赝势分量：d 电子 4、f 电子 6。
+    f 体系若只给 4，SCF 常常收敛很慢甚至发散。只在当前值 < 6 时才改，
+    已经 ≥6 的保持用户设置。返回 True 表示做过修改。
+    """
+    from pathlib import Path as _Path
+
+    if not has_f_block(elements):
+        return False
+    path = _Path(incar_path)
+    if not path.exists():
+        return False
+    cur = None
+    try:
+        for raw in path.read_text(encoding="utf-8", errors="ignore").splitlines():
+            line = raw.split("#")[0].split("!")[0]
+            if "=" not in line:
+                continue
+            k, v = line.split("=", 1)
+            if k.strip().upper() == "LMAXMIX":
+                cur = v.strip()
+    except OSError:
+        return False
+    try:
+        cur_val = int(float(cur)) if cur else 0
+    except (TypeError, ValueError):
+        cur_val = 0
+    if cur_val >= 6:
+        return False
+    try:
+        smart_modify_incar(path, {"LMAXMIX": 6})
+        return True
+    except Exception:
+        return False
+
+
 TM_DATA = {
     'Sc': {'mag': 1.0, 'u_default': 0.0, 'u_range': '0.0 - 3.0'},
     'Ti': {'mag': 2.0, 'u_default': 3.0, 'u_range': '2.5 - 4.0'},

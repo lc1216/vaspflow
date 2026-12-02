@@ -282,6 +282,11 @@ def run_aimd_workflow(args=None):
             aimd_overrides.update({'LDAU': ".TRUE.", 'LDAUTYPE': 2, 'LDAUL': ldaul, 'LDAUU': ldauu, 'LDAUJ': ldauj})
 
     smart_modify_incar(dest_incar, aimd_overrides, to_disable=to_disable)
+
+    # 含 f 元素自动把 LMAXMIX 提到 6
+    from core import apply_f_block_lmaxmix
+    if apply_f_block_lmaxmix(dest_incar, p_elements):
+        print("  [√] 检测到 f 区元素 -> LMAXMIX 自动设为 6")
     print(f"  [√] 母版 INCAR 静态参数继承完毕，AIMD 控制参数注入成功！")
 
     print("\n" + "=" * 90)

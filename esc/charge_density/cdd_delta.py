@@ -498,6 +498,11 @@ def build_one(calc_dir: Path, submit=True, task=TASK_SURFACE, dopants=None,
             overrides[_key] = " ".join(pick)
 
         smart_modify_incar(tdir / "INCAR", overrides, to_disable=disable)
+        from core import apply_f_block_lmaxmix
+        # 用"整个体系"的元素判断：三分量必须用同一套设置，
+        # 而且 f 是与母版 CHGCAR 对比，LMAXMIX 只在混合阶段起作用。
+        if apply_f_block_lmaxmix(tdir / "INCAR", per_atom):
+            log(f"  [√] {tag}: 体系含 f 区元素 -> LMAXMIX = 6")
         try:
             subprocess.run(["vaspkit"], cwd=tdir, input="103\n", text=True,
                            capture_output=True, timeout=180)

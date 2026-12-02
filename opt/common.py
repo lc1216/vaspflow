@@ -259,3 +259,8 @@ def deploy_single_cell_calc(target_dir, base_dir, spin_choice, user_inputs, pare
     apply_dispersion(overrides, to_disable, vdw, incar_path=target_incar)
 
     smart_modify_incar(target_incar, overrides, to_disable=to_disable)
+
+    # 含 f 元素自动把 LMAXMIX 提到 6（d 元素 4 就够，f 不够会收敛很慢）
+    from core import apply_f_block_lmaxmix
+    if apply_f_block_lmaxmix(target_incar, p_elements):
+        print("  [√] 检测到 f 区元素 -> LMAXMIX 自动设为 6")

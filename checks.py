@@ -16,10 +16,13 @@ import re
 from pathlib import Path
 
 # 需要 f 轨道 U 的元素（LDAUL 应为 3、LMAXMIX 应为 6）
-F_ELEMENTS = {
-    "La", "Ce", "Pr", "Nd", "Pm", "Sm", "Eu", "Gd", "Tb", "Dy", "Ho", "Er",
-    "Tm", "Yb", "Lu", "Ac", "Th", "Pa", "U", "Np", "Pu", "Am", "Cm",
-}
+try:
+    from core import F_BLOCK_ELEMENTS as F_ELEMENTS
+except Exception:      # core 不可用时退回内置副本
+    F_ELEMENTS = {
+        "La", "Ce", "Pr", "Nd", "Pm", "Sm", "Eu", "Gd", "Tb", "Dy", "Ho", "Er",
+        "Tm", "Yb", "Lu", "Ac", "Th", "Pa", "U", "Np", "Pu", "Am", "Cm",
+    }
 
 _DIGITS = re.compile(r"^\d+$")
 
