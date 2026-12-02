@@ -23,6 +23,25 @@ CURVES = (
 )
 
 
+def _diagnose_lobster_out(path: Path):
+    """从 lobsterout 里挑出解释"为什么没出曲线"的关键行。"""
+    try:
+        text = path.read_text(encoding="utf-8", errors="ignore").splitlines()
+    except OSError:
+        return []
+    keys = ("pcoHP analyses will be disabled".lower(), "bands", "skipping writing",
+            "not enough memory", "memory", "not supported")
+    out = []
+    for line in text:
+        s = line.strip()
+        if not s or len(out) >= 4:
+            continue
+        low = s.lower()
+        if any(k in low for k in keys):
+            out.append(s[:110])
+    return out
+
+
 def _read_dat(path: Path):
     """读 *_PLOT_DATA.dat -> (表头列表, 行列表)。列以空白分隔。"""
     lines = [l for l in path.read_text(encoding="utf-8", errors="ignore").splitlines() if l.strip()]
@@ -125,12 +144,22 @@ def run_cohp_report_workflow(args=None):
 
     if not present and not have_dat:
         print("[-] 没有找到 COHPCAR.lobster / COOPCAR.lobster / COBICAR.lobster")
-        print("    常见原因：lobsterin 里写了 skipCOHP/skipCOOP/skipCOBI，")
-        print("    或者运行 LOBSTER 时选的曲线模式是『不输出曲线』。")
-        print("    处理办法：")
-        print("      1) grep -n 'skip' lobsterin          # 看有没有 skip*")
-        print("      2) 删掉对应那行（或重新跑 cohp 选模式 1/2/3）")
-        print("      3) sbatch lobster_slurm.sh           # WAVECAR 在，不用重算 VASP")
+        _why = _diagnose_lobster_out(target / "lobsterout")
+        if _why:
+            print("    LOBSTER 自己给出的原因：")
+            for line in _why:
+                print(f"      {line}")
+            print("    处理办法（按顺序试）：")
+            print("      1) 降低 NBANDS 后重跑 VASP 单点 + LOBSTER（空带太多时 LOBSTER 会关闭 pCOHP）")
+            print("      2) 收窄 lobsterin 里的 COHPstartEnergy / COHPendEnergy")
+            print("      3) 减小体系（原子数越少，投影矩阵越小）")
+        else:
+            print("    常见原因：lobsterin 里写了 skipCOHP/skipCOOP/skipCOBI，")
+            print("    或者运行 LOBSTER 时选的曲线模式是『不输出曲线』。")
+            print("    处理办法：")
+            print("      1) grep -n 'skip' lobsterin          # 看有没有 skip*")
+            print("      2) 删掉对应那行（或重新跑 cohp 选模式 1/2/3）")
+            print("      3) sbatch lobster_slurm.sh           # WAVECAR 在，不用重算 VASP")
         print("=" * 88)
         return 1
 
