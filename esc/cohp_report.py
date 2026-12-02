@@ -42,6 +42,32 @@ def _diagnose_lobster_out(path: Path):
     return out
 
 
+def _bands_need_from_out(path: Path):
+    """从 lobsterout 里取 LOBSTER 要求的能带数（'you need to use at least N bands'）。"""
+    import re
+    try:
+        text = path.read_text(encoding="utf-8", errors="ignore")
+    except OSError:
+        return None
+    m = re.search(r"You are employing too few bands[\s\S]{0,300}?at least\s+(\d+)\s+bands",
+                  text, re.IGNORECASE)
+    if m:
+        return int(m.group(1))
+    m = re.search(r"at least\s+(\d+)\s+bands", text, re.IGNORECASE)
+    return int(m.group(1)) if m else None
+
+
+def _nbands_from_outcar(path: Path):
+    """从 OUTCAR 取实际 NBANDS。"""
+    import re
+    try:
+        text = path.read_text(encoding="utf-8", errors="ignore")
+    except OSError:
+        return None
+    m = re.search(r"NBANDS\s*=\s*(\d+)", text)
+    return int(m.group(1)) if m else None
+
+
 def _read_dat(path: Path):
     """读 *_PLOT_DATA.dat -> (表头列表, 行列表)。列以空白分隔。"""
     lines = [l for l in path.read_text(encoding="utf-8", errors="ignore").splitlines() if l.strip()]
@@ -144,14 +170,23 @@ def run_cohp_report_workflow(args=None):
 
     if not present and not have_dat:
         print("[-] 没有找到 COHPCAR.lobster / COOPCAR.lobster / COBICAR.lobster")
+        _need = _bands_need_from_out(target / "lobsterout")
+        _have = _nbands_from_outcar(target / "OUTCAR")
         _why = _diagnose_lobster_out(target / "lobsterout")
+        if _need:
+            _fix = _need + 20
+            print(f"    LOBSTER 的硬性要求: NBANDS ≥ {_need} 条（基函数总数）")
+            if _have:
+                print(f"    你当前 OUTCAR: NBANDS = {_have}"
+                      + ("  ← 太少，pCOHP 被禁用" if _have < _need else ""))
+            print(f"    → 把 INCAR 里 NBANDS 设成 {_fix} 左右，重算单点后重跑 LOBSTER")
         if _why:
             print("    LOBSTER 自己给出的原因：")
             for line in _why:
                 print(f"      {line}")
             print("    处理办法（按顺序试）：")
-            print("      1) 降低 NBANDS 后重跑 VASP 单点 + LOBSTER（空带太多时 LOBSTER 会关闭 pCOHP）")
-            print("      2) 收窄 lobsterin 里的 COHPstartEnergy / COHPendEnergy")
+            print("      1) 核对 INCAR 的 NBANDS：LOBSTER 要求 ≥ 基函数总数（少了会禁用 pCOHP）")
+            print("      2) 收窄 lobsterin 里的 COHPstartEnergy / COHPendEnergy 或减少成键对")
             print("      3) 减小体系（原子数越少，投影矩阵越小）")
         else:
             print("    常见原因：lobsterin 里写了 skipCOHP/skipCOOP/skipCOBI，")

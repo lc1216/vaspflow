@@ -420,6 +420,38 @@ def _potcar_variants(potcar: Path):
     return out
 
 
+def required_bands(lobsterin_path, elements, counts):
+    """按 lobsterin 里的 basisfunctions 行，算 LOBSTER 重建 Hamilton 矩阵所需的能带数。
+
+    LOBSTER 要求 NBANDS ≥ Σ(每个元素每原子的基函数个数)，少了就直接禁用 pCOHP
+    （lobsterout 里会写 "you need to use at least N bands"）。
+    """
+    per_el = {}
+    try:
+        for raw in Path(lobsterin_path).read_text(encoding="utf-8", errors="ignore").splitlines():
+            s = raw.strip()
+            if not s or s.startswith("#"):
+                continue
+            toks = s.split()
+            if toks and toks[0].lower() == "basisfunctions" and len(toks) >= 3:
+                el = toks[1]
+                orbs = [x for x in toks[2:] if not x.startswith("#")]
+                # 每个轨道符号代表 1/3/5/7 个基函数：s/p/d/f
+                deg = {"s": 1, "p": 3, "d": 5, "f": 7}
+                nb = sum(deg.get(o.strip()[-1].lower(), 1) for o in orbs if o.strip())
+                per_el[el] = max(per_el.get(el, 0), nb)
+    except OSError:
+        return None
+    if not per_el:
+        return None
+    total = 0
+    for el, cnt in zip(elements, counts):
+        if el not in per_el:
+            return None          # 有元素没写 basisfunctions，无法估算
+        total += per_el[el] * int(cnt)
+    return total
+
+
 def create_lobster_slurm_script(target_dir, lobster_bin, lobster_cores):
     """生成 LOBSTER 专用提交脚本 + 后处理脚本 post_lobster.py。"""
     target_dir = Path(target_dir)
@@ -703,6 +735,29 @@ def run_cohp_workflow(args=None):
         'ALGO': inherited_algo
     }
     smart_modify_incar(tp / "INCAR", overrides, to_disable=['ISIF', 'EDIFFG', 'POTIM'])
+
+    # LOBSTER 的 pCOHP 要求 NBANDS ≥ 基函数总数，少了会直接禁用 pCOHP
+    # （lobsterout: "you need to use at least N bands"）。这里提前核对并抬高。
+    need = required_bands(tp / "lobsterin", p_elements, p_counts)
+    if need:
+        cur = None
+        try:
+            for raw in (tp / "INCAR").read_text(encoding="utf-8", errors="ignore").splitlines():
+                line = raw.split("#")[0].split("!")[0]
+                if "=" in line and line.split("=", 1)[0].strip().upper() == "NBANDS":
+                    cur = int(float(line.split("=", 1)[1].strip()))
+        except Exception:
+            cur = None
+        target = need + 20
+        if cur is None or cur < need:
+            smart_modify_incar(tp / "INCAR", {"NBANDS": target})
+            if cur is None:
+                print(f"  [i] 未指定 NBANDS -> 设为 {target}（LOBSTER 需要 ≥ {need}）")
+            else:
+                print(f"  [!] NBANDS = {cur} < LOBSTER 要求的 {need} -> 自动提高到 {target}")
+                print("      否则 LOBSTER 会报 'too few bands' 并禁用 pCOHP")
+        else:
+            print(f"  [√] NBANDS = {cur} ≥ LOBSTER 要求的 {need}")
 
     lobster_bin = ensure_lobster_available()
     print(f"  [√] LOBSTER 可执行: {lobster_bin}")
