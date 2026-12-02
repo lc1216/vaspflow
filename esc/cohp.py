@@ -738,7 +738,7 @@ def run_cohp_workflow(args=None):
 
     # LOBSTER 的 pCOHP 要求 NBANDS ≥ 基函数总数，少了会直接禁用 pCOHP
     # （lobsterout: "you need to use at least N bands"）。这里提前核对并抬高。
-    need = required_bands(tp / "lobsterin", p_elements, p_counts)
+    need = required_bands(tp / "lobsterin", elements, counts)
     if need:
         cur = None
         try:
