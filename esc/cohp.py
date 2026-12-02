@@ -777,9 +777,9 @@ def run_cohp_workflow(args=None):
     # Gaussian smearing，此时它只写 ICOHPLIST、不写 COHPCAR。
     if _is_single_kpoint(tp / "KPOINTS"):
         print("\n[!] 当前 KPOINTS 只有 1 个 k 点（Gamma 单点）")
-        print("    LOBSTER 无法用四面体法 -> 退回 Gaussian smearing -> 不输出 COHPCAR.lobster")
-        print("    （ICOHPLIST 仍会正常写，但画不出 COHP/COOP/COBI 曲线）")
-        ans = input("  [?] 是否自动改成 k 网格？(y/n, 回车默认 y): ").strip().lower() or "y"
+        print("    LOBSTER 会用 Gaussian smearing 代替四面体法做积分（能出 COHPCAR，但精度略低、更慢）")
+        print("    想要更可靠的 COHP，建议至少 3x3x3 或按 KSPACING≈0.25 Å⁻¹ 加密")
+        ans = input("  [?] 是否自动改成 k 网格？(y/n, 回车默认 n): ").strip().lower() or "n"
         if ans == "y":
             geom = _read_poscar_full(tp / "POSCAR")
             cell = geom[1] if geom else None
