@@ -12,6 +12,7 @@
     * 没装 matplotlib 时给出明确提示而不是崩溃。
 """
 
+import math
 from pathlib import Path
 
 # 与 cohp_report 保持一致的对应关系
@@ -124,7 +125,7 @@ def plot_curve(dat_path, png_path, ylabel="COHP", title=None,
     return True, f"{png_path.name}（{ncol - 1} 条曲线，高亮 {len(picked)} 条）"
 
 
-def plot_integrals(csv_path, png_path, top=20, dpi=300, axis_label=None):
+def plot_integrals(csv_path, png_path, top=None, dpi=300, axis_label=None):
     """把 cohp_pairs.csv 里的积分画成点线图（x = 键，y = 积分值）。"""
     try:
         import matplotlib
@@ -165,9 +166,11 @@ def plot_integrals(csv_path, png_path, top=20, dpi=300, axis_label=None):
     if not items:
         return False, "没有可画的键"
 
-    # 按绝对值排序，取前 top 条；作图按从弱到强
+    # 按绝对值排序；默认画全部，给了 top 才截断
     items.sort(key=lambda x: abs(x[0]), reverse=True)
-    items = items[:top][::-1]
+    if top:
+        items = items[:top]
+    items = items[::-1]
     labels = [n for _v, n in items]
     vals = [v for v, _n in items]
 
@@ -176,12 +179,15 @@ def plot_integrals(csv_path, png_path, top=20, dpi=300, axis_label=None):
     ax.plot(xs, vals, "-o", color="#d62728", lw=1.2, ms=4.2,
             markerfacecolor="white", markeredgewidth=1.1)
     ax.axhline(0.0, color="k", lw=0.6)
-    ax.set_xticks(xs)
-    ax.set_xticklabels(labels, rotation=55, ha="right", fontsize=7)
+    n = len(xs)
+    step = max(1, int(math.ceil(n / 16.0)))
+    ax.set_xticks(xs[::step])
+    ax.set_xticklabels(labels[::step], rotation=60, ha="right",
+                       fontsize=7 if n <= 24 else 6.2)
     ax.set_xlim(0.4, len(xs) + 0.6)
     ax.set_ylabel(axis_label, fontsize=9, fontweight="bold")
     ax.set_xlabel("Bond (sorted by |integral|)", fontsize=9, fontweight="bold")
-    ax.set_title(f"Bond integrals (top {len(items)})", fontsize=10)
+    ax.set_title(f"Bond integrals ({len(items)} bonds)", fontsize=10)
     ax.tick_params(axis="y", labelsize=8)
     for s in ("top", "right"):
         ax.spines[s].set_visible(False)

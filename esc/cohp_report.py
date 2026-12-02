@@ -67,18 +67,26 @@ def _nbands_from_outcar(path: Path):
     return int(m.group(1)) if m else None
 
 
-def _icohp_axis_label(target):
-    """从 cohp_pairs.csv 的表头推出积分列的展示名。"""
+def _icohp_value_index(target):
+    """挑出真正要画的积分列：优先 ICOHP，其次最后一个数值列。"""
     from pathlib import Path as _P
     try:
         first = (_P(target) / "cohp_pairs.csv").read_text(encoding="utf-8").splitlines()[0]
         cols = [c.strip() for c in first.split(",")]
-        last = cols[-1] if cols else ""
-        if last and not last.startswith("num"):
-            return last
     except (OSError, IndexError):
-        pass
-    return "integral"
+        return None, "integral"
+    for i, name in enumerate(cols):
+        if name.upper() == "ICOHP":
+            return i, name
+    for i, name in enumerate(cols):
+        if name.upper().startswith("ICOHP") and "ATOM" not in name.upper():
+            return i, name
+    return None, (cols[-1] if cols else "integral")
+
+
+def _icohp_axis_label(target):
+    _i, name = _icohp_value_index(target)
+    return name
 
 
 def build_plot_dat(car_path, dat_path, nbonds=None):
@@ -219,7 +227,16 @@ def run_cohp_report_workflow(args=None):
             except ValueError:
                 pass
     no_panels = "--no-panels" in args
-    args = [a for a in args if not a.startswith("--panels=") and a != "--no-panels"]
+    top_n = None
+    for a in args:
+        if a.startswith("--top="):
+            try:
+                top_n = max(1, int(a.split("=", 1)[1]))
+            except ValueError:
+                pass
+    args = [a for a in args
+            if not a.startswith("--panels=") and not a.startswith("--top=")
+            and a != "--no-panels"]
     args = [a for a in args if a not in ("--replot", "-f", "--plot-only", "--no-plot")]
     target = Path(".")
     for a in args:
@@ -323,8 +340,16 @@ def run_cohp_report_workflow(args=None):
             names = [n for n in (globals().get("_ICOHP_HEADER") or []) if len(n) > 1]
             # 表头通常形如 No. atom1 atom2 distance ICOHP ...；去掉原子列，剩下的当数值列名
             names = [n for n in names if n.lower() not in ("no.", "no", "atom1", "atom2", "index")]
-            colnames = names[:cols] if len(names) >= cols else \
-                ["distance(A)"] + [f"I{i}" for i in range(1, cols)]
+            if len(names) >= cols:
+                colnames = names[:cols]
+            elif cols == 4:
+                colnames = ["distance", "ICOBI", "ICOHP", "ICOHP/atom"]
+            elif cols == 3:
+                colnames = ["distance", "ICOBI", "ICOHP"]
+            elif cols == 2:
+                colnames = ["distance", "ICOHP"]
+            else:
+                colnames = ["distance"] + [f"I{i}" for i in range(1, cols)]
             head = ["atom1", "atom2"] + colnames
             w.writerow(head)
             for p in pairs:
@@ -385,7 +410,8 @@ def run_cohp_report_workflow(args=None):
             if (target / "cohp_pairs.csv").is_file():
                 ok, msg = plot_integrals(target / "cohp_pairs.csv",
                                          target / "cohp_integrals.png",
-                                         axis_label=_icohp_axis_label(target))
+                                         axis_label=_icohp_axis_label(target),
+                                         top=top_n)
                 if ok:
                     print(f"  [√] {msg}")
                     made.append(target / "cohp_integrals.png")
