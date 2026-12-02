@@ -179,6 +179,15 @@ def run_cohp_report_workflow(args=None):
     force_plot = "--replot" in args or "-f" in args
     plot_only = "--plot-only" in args
     no_plot = "--no-plot" in args
+    n_panels = 8
+    for a in args:
+        if a.startswith("--panels="):
+            try:
+                n_panels = max(1, int(a.split("=", 1)[1]))
+            except ValueError:
+                pass
+    no_panels = "--no-panels" in args
+    args = [a for a in args if not a.startswith("--panels=") and a != "--no-panels"]
     args = [a for a in args if a not in ("--replot", "-f", "--plot-only", "--no-plot")]
     target = Path(".")
     for a in args:
@@ -322,6 +331,18 @@ def run_cohp_report_workflow(args=None):
             from .cohp_plot import ensure_curve_plots, plot_integrals
             print("\n[*] 生成曲线图片：")
             ensure_curve_plots(target, force=force_plot)
+            if not no_panels:
+                from .cohp_plot import plot_panels
+                dat = target / "COHP_PLOT_DATA.dat"
+                if dat.is_file():
+                    ok, msg = plot_panels(dat, target / "cohp_panels.png",
+                                          target_dir=target, n_panels=n_panels,
+                                          flip=True)
+                    if ok:
+                        print(f"  [√] {msg}")
+                        made.append(target / "cohp_panels.png")
+                    else:
+                        print(f"  [!] 分面图失败: {msg}")
             if (target / "cohp_pairs.csv").is_file():
                 ok, msg = plot_integrals(target / "cohp_pairs.csv",
                                          target / "cohp_integrals.png",

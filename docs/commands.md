@@ -1056,6 +1056,7 @@ python vaspflow.py cohp report
 | `cohp_pairs.csv` | 每条键一行：原子对 + 数值列（键长、ICOBI/ICOOP/ICOMP 积分）|
 | `cohp_report.md` | 上面两者的汇总说明 |
 | `cohp_curves.png` / `coop_curves.png` / `cobi_curves.png` | 三类曲线图：灰色细线 = 全部键，黑色粗线 = 平均，彩色 = 峰值最强的 4 条 |
+| `cohp_panels.png` | **标准 pCOHP 分面图**：4 列 × N 行，每格一条键，右上角标 键名 / d / ICOHP，虚线标 E_F |
 | `cohp_integrals.png` | 键积分条形图（按绝对值取前 20）|
 
 ### 只补图 / 重画
@@ -1064,6 +1065,8 @@ python vaspflow.py cohp report
 python vaspflow.py cohp report --plot-only   # 数据已算完，只补 PNG
 python vaspflow.py cohp report --replot      # 强制重画（改过样式后）
 python vaspflow.py cohp report --no-plot     # 只要 CSV，不画图
+python vaspflow.py cohp report --panels=16   # 分面图放 16 条键（默认 8）
+python vaspflow.py cohp report --no-panels   # 不画分面图
 ```
 
 LOBSTER 那一侧的 `post_lobster.py` 跑完也会自动生成这些图片，一般不需要额外操作。

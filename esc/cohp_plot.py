@@ -182,6 +182,151 @@ def plot_integrals(csv_path, png_path, top=20, dpi=300, axis_label=None):
     return True, png_path.name
 
 
+def _trapz_integral(energies, values):
+    """对 COHP(E) 做梯形积分到 E=0（E_F），返回 ICOHP。"""
+    tot = 0.0
+    for k in range(1, len(energies)):
+        e0, e1 = energies[k - 1], energies[k]
+        if e0 >= 0:
+            break
+        e1c = min(e1, 0.0)
+        if e1c <= e0:
+            continue
+        v0, v1 = values[k - 1], values[k]
+        tot += 0.5 * (v0 + v1) * (e1c - e0)
+    return tot
+
+
+def _bond_meta(target_dir):
+    """从 cohp_pairs.csv 取 键名 -> (键长, ICOHP)。"""
+    import csv as _csv
+    meta = {}
+    p = Path(target_dir) / "cohp_pairs.csv"
+    if not p.is_file():
+        return meta
+    try:
+        rows = list(_csv.reader(p.read_text(encoding="utf-8").splitlines()))
+    except OSError:
+        return meta
+    if len(rows) < 2:
+        return meta
+    head = [h.strip() for h in rows[0]]
+    dist_i = next((i for i, h in enumerate(head) if "dist" in h.lower()), None)
+    icohp_i = next((i for i, h in enumerate(head) if h.lower().startswith("icohp")), None)
+    for r in rows[1:]:
+        if len(r) < 3:
+            continue
+        name = f"{r[0]}-{r[1]}"
+        dist = None
+        if dist_i is not None and dist_i < len(r):
+            try:
+                dist = float(r[dist_i])
+            except ValueError:
+                pass
+        icohp = None
+        if icohp_i is not None and icohp_i < len(r):
+            try:
+                icohp = float(r[icohp_i])
+            except ValueError:
+                pass
+        meta[name] = (dist, icohp)
+    return meta
+
+
+def plot_panels(dat_path, png_path, target_dir=".", n_panels=8, ncols=4,
+                erange=None, dpi=300, flip=True, title=None):
+    """标准 pCOHP 分面图：每格一条键，标注 键名 / 键长 / ICOHP。"""
+    try:
+        import matplotlib
+        matplotlib.use("Agg")
+        import matplotlib.pyplot as plt
+    except ImportError:
+        return False, "未安装 matplotlib"
+
+    dat_path = Path(dat_path)
+    header, rows = _load_dat(dat_path)
+    if not rows:
+        return False, f"{dat_path.name} 里没有数据"
+
+    ncol = min(len(header), min(len(r) for r in rows))
+    energies = [r[0] for r in rows]
+
+    # 逐列算 ICOHP（到 E_F），用来挑最强的键
+    cands = []
+    for c in range(1, ncol):
+        name = header[c]
+        if "average" in name.lower():
+            continue
+        vals = [r[c] for r in rows]
+        ic = _trapz_integral(energies, vals)
+        cands.append((abs(ic), c, name, ic, vals))
+    if not cands:
+        return False, "没有可用的成键列"
+    cands.sort(reverse=True)
+
+    meta = _bond_meta(target_dir)
+    picked = cands[:max(1, n_panels)]
+    nrows = max(1, (len(picked) + ncols - 1) // ncols)
+
+    fig, axes = plt.subplots(nrows, ncols, figsize=(2.55 * ncols, 3.0 * nrows),
+                             squeeze=False, sharey=True)
+    ymin = erange[0] if erange else max(-14.0, min(energies))
+    ymax = erange[1] if erange else min(10.0, max(energies))
+    letters = "abcdefghijklmnopqrstuvwxyz"
+
+    for idx, (absic, c, name, ic, vals) in enumerate(picked):
+        r_i, c_i = divmod(idx, ncols)
+        ax = axes[r_i][c_i]
+        ys = [(-1.0 if flip else 1.0) * v for v in vals]
+        ax.plot(ys, energies, color="black", lw=1.1)
+        ax.axvline(0.0, color="black", lw=1.0)
+        ax.axhline(0.0, color="black", lw=1.0, ls=":")
+        ax.set_ylim(ymin, ymax)
+
+        xmax = max(0.05, max(abs(v) for v in ys) * 1.25)
+        ax.set_xlim(-xmax * 0.55, xmax)
+
+        dist, icohp = meta.get(name, (None, None))
+        if icohp is None:
+            icohp = ic
+        lines = [name]
+        if dist is not None:
+            lines.append(f"d={dist:.2f} A")
+        lines.append(f"ICOHP {icohp:+.2f} eV")
+        ax.text(0.97, 0.97, "\n".join(lines), transform=ax.transAxes,
+                ha="right", va="top", fontsize=7.2, fontweight="bold", linespacing=1.35)
+
+        ax.text(0.06, 0.92, f"({letters[idx]})", transform=ax.transAxes,
+                ha="left", va="top", fontsize=9, fontweight="bold")
+
+        for s in ax.spines.values():
+            s.set_linewidth(1.3)
+        ax.tick_params(width=1.2, labelsize=7.5)
+        if c_i == 0:
+            ax.set_ylabel("Energy (eV)", fontsize=9, fontweight="bold")
+        if r_i == nrows - 1:
+            ax.set_xlabel("-COHP" if flip else "COHP", fontsize=9, fontweight="bold")
+
+    # 空位隐藏
+    for idx in range(len(picked), nrows * ncols):
+        r_i, c_i = divmod(idx, ncols)
+        axes[r_i][c_i].axis("off")
+
+    # 最右一格标 E_F
+    last_r, last_c = divmod(len(picked) - 1, ncols)
+    axes[last_r][last_c].text(1.02, 0.5, r"$E_F$", transform=axes[last_r][last_c].transAxes,
+                              fontsize=10, fontweight="bold", va="center")
+
+    if title:
+        fig.suptitle(title, fontsize=11, fontweight="bold")
+    fig.tight_layout(h_pad=0.6, w_pad=0.4)
+    png_path = Path(png_path)
+    png_path.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(png_path, dpi=dpi)
+    plt.close(fig)
+    return True, f"{png_path.name}（{len(picked)} 个面板）"
+
+
 def ensure_curve_plots(target_dir=".", force=False, log=print):
     """有数据就补画缺的图；已存在的图默认不重画。返回生成的图片路径列表。"""
     target = Path(target_dir)

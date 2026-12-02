@@ -403,8 +403,11 @@ for src, dst in (("COHPCAR.lobster", "COHP_PLOT_DATA.dat"),
 
 # 顺手把曲线画成图片（COHP / COOP / COBI 各一张）
 try:
-    from esc.cohp_plot import ensure_curve_plots, plot_integrals
+    from esc.cohp_plot import ensure_curve_plots, plot_integrals, plot_panels
     ensure_curve_plots(Path("."))
+    if Path("COHP_PLOT_DATA.dat").is_file():
+        plot_panels(Path("COHP_PLOT_DATA.dat"), Path("cohp_panels.png"),
+                    target_dir=Path("."), n_panels=8, flip=True)
     if Path("cohp_pairs.csv").is_file():
         plot_integrals(Path("cohp_pairs.csv"), Path("cohp_integrals.png"))
 except Exception as exc:
