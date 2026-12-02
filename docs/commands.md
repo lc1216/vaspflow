@@ -1044,15 +1044,14 @@ python vaspflow.py cohp report
 
 ```
   [√] COHPCAR.lobster: 401 个能量点 × 3 条曲线
-        cohp_curves_wide.csv / cohp_curves_long.csv
+        cohp_curves.csv
   [√] ICOHPLIST.lobster: 24 条键 -> cohp_pairs.csv
   [√] cohp_report.md
 ```
 
 | 产出 | 内容 |
 |---|---|
-| `cohp_curves_wide.csv` | 宽表：第一列能量(eV，相对 E_F)，其余每列一条键 |
-| `cohp_curves_long.csv` | 长表：`energy_eV, curve, value`（pandas/matplotlib 直接 groupby）|
+| `cohp_curves.csv` | 宽表：第一列能量(eV，相对 E_F)，其余每列一条键（COOP/COBI 同名规则）|
 | `cohp_pairs.csv` | 每条键一行：原子对 + 数值列（键长、ICOBI/ICOOP/ICOMP 积分）|
 | `cohp_report.md` | 上面两者的汇总说明 |
 | `cohp_curves.png` / `coop_curves.png` / `cobi_curves.png` | 三类曲线图：灰色细线 = 全部键，黑色粗线 = 平均，彩色 = 峰值最强的 4 条 |

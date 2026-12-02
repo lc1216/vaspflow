@@ -7,8 +7,7 @@
 
 产出：
     COHP_PLOT_DATA.dat / COOP_PLOT_DATA.dat / COBI_PLOT_DATA.dat   （已存在则复用）
-    cohp_curves_wide.csv    宽表：能量_eV, 各键（或各键的 UP/DOWN）
-    cohp_curves_long.csv    长表：能量_eV, 曲线名, 数值        （画图/透视更方便）
+    cohp_curves.csv         一行一个能量点，每列一条键（Average + 各键）
     cohp_pairs.csv          每条键一行：键名、键长、ICOBI/ICOOP/ICOMP 积分
     cohp_report.md          上面两部分的汇总说明
 """
@@ -190,26 +189,20 @@ def _read_icohplist(path: Path):
 
 
 def _write_curves(header, rows, stem: str, tag: str, out_dir: Path):
-    """把一条曲线的数据写成宽表 + 长表 CSV。返回 (宽表路径, 长表路径)。"""
-    wide = out_dir / f"{stem}_wide.csv"
-    long = out_dir / f"{stem}_long.csv"
-
-    with open(wide, "w", encoding="utf-8", newline="") as f:
+    """把一条曲线的数据写成宽表 CSV：一行一个能量点，每列一条键。"""
+    out = out_dir / f"{stem}.csv"
+    # 表头首列常是 "# Energy(E-Ef)(eV)"，去掉 "#" 以免 CSV 多出一列空白
+    cols = list(header)
+    if cols and cols[0] == "#":
+        cols = cols[1:]
+    elif cols and cols[0].startswith("#"):
+        cols[0] = cols[0].lstrip("#").strip()
+    with open(out, "w", encoding="utf-8", newline="") as f:
         w = csv.writer(f)
-        w.writerow(header)
+        w.writerow(cols)
         for r in rows:
             w.writerow([f"{v:.8f}" if i else f"{v:.6f}" for i, v in enumerate(r)])
-
-    with open(long, "w", encoding="utf-8", newline="") as f:
-        w = csv.writer(f)
-        w.writerow(["energy_eV", "curve", "value"])
-        for r in rows:
-            if not r:
-                continue
-            e = r[0]
-            for name, v in zip(header[1:], r[1:]):
-                w.writerow([f"{e:.6f}", name, f"{v:.8f}"])
-    return wide, long
+    return out
 
 
 def run_cohp_report_workflow(args=None):
@@ -289,6 +282,15 @@ def run_cohp_report_workflow(args=None):
         print("=" * 88)
         return 0
 
+    # 清掉旧版本留下的 _wide/_long 文件，避免混淆
+    for stale_pat in ("*_curves_wide.csv", "*_curves_long.csv"):
+        for stale in target.glob(stale_pat):
+            try:
+                stale.unlink()
+                print(f"  [i] 已删除旧格式文件 {stale.name}")
+            except OSError:
+                pass
+
     made = []
     # ---------------- 1. 曲线 -> .dat -> CSV ----------------
     for name, dat_name, tag in CURVES:
@@ -306,10 +308,9 @@ def run_cohp_report_workflow(args=None):
         if not rows:
             print(f"  [!] {dat.name} 里没有数据行")
             continue
-        wide, long = _write_curves(header, rows, f"{tag.lower()}_curves", tag, target)
-        made += [wide, long]
-        print(f"  [√] {name}: {len(rows)} 个能量点 × {len(header) - 1} 条曲线")
-        print(f"        {wide.name} / {long.name}")
+        out_csv = _write_curves(header, rows, f"{tag.lower()}_curves", tag, target)
+        made.append(out_csv)
+        print(f"  [√] {name}: {len(rows)} 个能量点 × {len(header) - 1} 条键 -> {out_csv.name}")
 
     # ---------------- 2. ICOHPLIST -> 报表 ----------------
     icohp = target / "ICOHPLIST.lobster"
@@ -346,7 +347,7 @@ def run_cohp_report_workflow(args=None):
                 continue
             header, rows = _read_dat(dat)
             f.write(f"| {tag.upper()}CAR.lobster | {len(rows)} | {max(len(header) - 1, 0)} "
-                    f"| `{tag}_curves_wide.csv` / `{tag}_curves_long.csv` |\n")
+                    f"| `{tag}_curves.csv` |\n")
         if pairs:
             f.write("\n## 每条键的积分值\n\n")
             f.write("> 数值列按文件原样保留（不同 LOBSTER 版本列顺序略有差异），"
