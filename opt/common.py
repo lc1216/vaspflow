@@ -161,8 +161,16 @@ def deploy_single_cell_calc(target_dir, base_dir, spin_choice, user_inputs, pare
     parent_incar = base_dir / "INCAR"
     target_incar = target_dir / "INCAR"
 
+    _same_incar = False
+    try:
+        _same_incar = parent_incar.resolve() == target_incar.resolve()
+    except OSError:
+        _same_incar = False
     if inherit_parent_incar and parent_incar.exists() and parent_incar.stat().st_size > 0:
-        shutil.copy2(parent_incar, target_incar)
+        if _same_incar:
+            pass                     # 原位模式：源就是目标，无需复制
+        else:
+            shutil.copy2(parent_incar, target_incar)
     else:
         subprocess.run(['vaspkit'], cwd=target_dir, input="01\n101\nMGPUSR\n", text=True, capture_output=True)
 
