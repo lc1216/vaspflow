@@ -172,6 +172,40 @@ def ask_nmol(interactive=True, default=None, hint=None):
     return default
 
 
+def _incar_val(path: Path, key: str):
+    """从 INCAR 里取某个键的（最后一个未注释的）值。"""
+    try:
+        lines = Path(path).read_text(encoding="utf-8", errors="ignore").splitlines()
+    except OSError:
+        return None
+    found = None
+    for raw in lines:
+        line = raw.split("#")[0].split("!")[0]
+        if "=" not in line:
+            continue
+        k, v = line.split("=", 1)
+        if k.strip().upper() == key.upper():
+            found = v.strip()
+    return found
+
+
+def _expand_magmom(raw: str, nions: int):
+    """把 `18*0 3*4.0 2.0` 展开成 per-atom 列表；长度不符返回 None。"""
+    if not raw:
+        return None
+    out = []
+    for tok in raw.replace(",", " ").split():
+        m = __import__("re").match(r"^(\d+)\*(.+)$", tok)
+        if m:
+            out.extend([float(m.group(2))] * int(m.group(1)))
+        else:
+            try:
+                out.append(float(tok))
+            except ValueError:
+                return None
+    return out if len(out) == nions else None
+
+
 def _doped_split(calc_dir: Path, cell, per_atom, cart, nmol, dopants, log=print, sites=None):
     """掺杂模型：CONTCAR2 = 所选掺杂元素的全部原子，CONTCAR1 = 其余原子。
 
@@ -233,10 +267,16 @@ def _doped_split(calc_dir: Path, cell, per_atom, cart, nmol, dopants, log=print,
             cnt[el] += 1
         return order, [cnt[e] for e in order]
 
+    # 按元素成组排序（POSCAR 的原子必须按元素连续，否则 MAGMOM/LDAU 对不上）
+    species_order = {el: k for k, el in enumerate(dict.fromkeys(per_atom))}
+    host_idx = sorted(host_idx, key=lambda i: (species_order[per_atom[i]], i))
+    dop_idx = sorted(dop_idx, key=lambda i: (species_order[per_atom[i]], i))
+
     host_el, host_ct = _group(host_idx)
     dop_el, dop_ct = _group(dop_idx)
     return (host_el, host_ct, np.asarray(cart)[host_idx],
-            dop_el, dop_ct, np.asarray(cart)[dop_idx])
+            dop_el, dop_ct, np.asarray(cart)[dop_idx],
+            host_idx, dop_idx)
 
 
 def build_one(calc_dir: Path, submit=True, task=TASK_SURFACE, dopants=None,
@@ -266,7 +306,8 @@ def build_one(calc_dir: Path, submit=True, task=TASK_SURFACE, dopants=None,
                              log=log, sites=sites)
         if split is None:
             return None
-        slab_el, slab_ct, slab_cart, mol_el, mol_ct, mol_cart = split
+        (slab_el, slab_ct, slab_cart, mol_el, mol_ct, mol_cart,
+         _host_idx, _dop_idx) = split
         n_slab = len(slab_cart)
         n_mol = len(mol_cart)
     elif nmol:
@@ -329,6 +370,21 @@ def build_one(calc_dir: Path, submit=True, task=TASK_SURFACE, dopants=None,
         mol_cart = cart[n_slab:]
         n_mol = len(mol_cart)
 
+    # 母版的 MAGMOM（每原子）与 LDAU*（每物种），拆分后要按新结构重建
+    mother_mag = None
+    mother_ldau = {}
+    mother_species = list(dict.fromkeys(per_atom))
+    _parent_incar = calc_dir / "INCAR"
+    if _parent_incar.exists():
+        mother_mag = _expand_magmom(_incar_val(_parent_incar, "MAGMOM"), total)
+        for _k in ("LDAUL", "LDAUU", "LDAUJ"):
+            _v = _incar_val(_parent_incar, _k)
+            if _v:
+                mother_ldau[_k] = _v.split()
+
+    _host_idx = None       # 仅掺杂模型给出（可按原子精确对齐 MAGMOM）
+    _dop_idx = None
+
     cdd = calc_dir / "cdd"
     c1 = cdd / "CONTCAR1"
     c2 = cdd / "CONTCAR2"
@@ -376,8 +432,32 @@ def build_one(calc_dir: Path, submit=True, task=TASK_SURFACE, dopants=None,
             "ISMEAR": 0, "SIGMA": 0.05,
             "ISTART": 0, "ICHARG": 2,
         }
-        smart_modify_incar(tdir / "INCAR", overrides,
-                           to_disable=["ISIF", "EDIFFG", "POTIM", "LDIPOL", "IDIPOL"])
+        disable = ["ISIF", "EDIFFG", "POTIM", "LDIPOL", "IDIPOL"]
+
+        # ---- 按拆分后的结构重建 MAGMOM / LDAUL / LDAUU / LDAUJ ----
+        # 母版这些是"整体结构"的长度/物种数，直接沿用会让 VASP 报
+        # "MAGMOM 有 104 个值但 NIONS=103" 或把 U 加到错的物种上。
+        _els = slab_el if tdir is c1 else mol_el
+        _idx = _host_idx if tdir is c1 else _dop_idx
+        if mother_mag is not None and _idx is not None:
+            # 知道具体保留了哪些原子 -> 逐个取母版的初值，精确对齐
+            overrides["MAGMOM"] = " ".join(f"{mother_mag[i]:g}" for i in _idx)
+        elif mother_mag is not None:
+            # 表面模型只按元素计数切，原子序号不可靠 -> 注掉，避免长度不符
+            disable.append("MAGMOM")
+        for _key, _vals in mother_ldau.items():
+            if not _vals:
+                continue
+            pick = []
+            for _el in _els:
+                if _el in mother_species:
+                    _k = mother_species.index(_el)
+                    pick.append(_vals[_k] if _k < len(_vals) else ("-1" if _key == "LDAUL" else "0"))
+                else:
+                    pick.append("-1" if _key == "LDAUL" else "0")
+            overrides[_key] = " ".join(pick)
+
+        smart_modify_incar(tdir / "INCAR", overrides, to_disable=disable)
         try:
             subprocess.run(["vaspkit"], cwd=tdir, input="103\n", text=True,
                            capture_output=True, timeout=180)
