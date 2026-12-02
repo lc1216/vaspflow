@@ -125,7 +125,7 @@ def plot_curve(dat_path, png_path, ylabel="COHP", title=None,
 
 
 def plot_integrals(csv_path, png_path, top=20, dpi=300, axis_label=None):
-    """把 cohp_pairs.csv 里的积分值画成条形图（有就画）。"""
+    """把 cohp_pairs.csv 里的积分画成点线图（x = 键，y = 积分值）。"""
     try:
         import matplotlib
         matplotlib.use("Agg")
@@ -141,7 +141,7 @@ def plot_integrals(csv_path, png_path, top=20, dpi=300, axis_label=None):
         return False, "cohp_pairs.csv 里没有数据"
 
     head, body = rows[0], rows[1:]
-    # 找数值列：优先取最后一列（通常是 -ICOHP / ICOHP）
+    # 找数值列：优先取最后一列（通常是 ICOHP / ICOHP·atom⁻¹）
     val_idx = None
     for i in range(len(head) - 1, 1, -1):
         try:
@@ -154,83 +154,43 @@ def plot_integrals(csv_path, png_path, top=20, dpi=300, axis_label=None):
         return False, "cohp_pairs.csv 里没有可画的数值列"
 
     axis_label = axis_label or head[val_idx]
+
     items = []
     for r in body:
         try:
             v = float(r[val_idx])
         except (ValueError, IndexError):
             continue
-        label = f"{r[0]}-{r[1]}"
-        items.append((abs(v), v, label))
-    items.sort(reverse=True)
-    items = items[:top]
+        items.append((v, f"{r[0]}-{r[1]}"))
     if not items:
         return False, "没有可画的键"
 
-    fig, ax = plt.subplots(figsize=(5.6, max(3.0, 0.28 * len(items) + 1.2)))
-    labels = [l for _a, _v, l in items][::-1]
-    vals = [v for _a, v, _l in items][::-1]
-    colors = ["#2ca02c" if v > 0 else "#d62728" for v in vals]
-    ax.barh(labels, vals, color=colors, alpha=0.85)
-    ax.axvline(0, color="k", lw=0.6)
-    ax.set_xlabel(axis_label)
+    # 按绝对值排序，取前 top 条；作图按从弱到强
+    items.sort(key=lambda x: abs(x[0]), reverse=True)
+    items = items[:top][::-1]
+    labels = [n for _v, n in items]
+    vals = [v for v, _n in items]
+
+    xs = list(range(1, len(vals) + 1))
+    fig, ax = plt.subplots(figsize=(6.2, 4.2))
+    ax.plot(xs, vals, "-o", color="#d62728", lw=1.2, ms=4.2,
+            markerfacecolor="white", markeredgewidth=1.1)
+    ax.axhline(0.0, color="k", lw=0.6)
+    ax.set_xticks(xs)
+    ax.set_xticklabels(labels, rotation=55, ha="right", fontsize=7)
+    ax.set_xlim(0.4, len(xs) + 0.6)
+    ax.set_ylabel(axis_label, fontsize=9, fontweight="bold")
+    ax.set_xlabel("Bond (sorted by |integral|)", fontsize=9, fontweight="bold")
     ax.set_title(f"Bond integrals (top {len(items)})", fontsize=10)
-    ax.tick_params(labelsize=7)
+    ax.tick_params(axis="y", labelsize=8)
+    for s in ("top", "right"):
+        ax.spines[s].set_visible(False)
     fig.tight_layout()
+    png_path = Path(png_path)
+    png_path.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(png_path, dpi=dpi)
     plt.close(fig)
-    return True, png_path.name
-
-
-def _trapz_integral(energies, values):
-    """对 COHP(E) 做梯形积分到 E=0（E_F），返回 ICOHP。"""
-    tot = 0.0
-    for k in range(1, len(energies)):
-        e0, e1 = energies[k - 1], energies[k]
-        if e0 >= 0:
-            break
-        e1c = min(e1, 0.0)
-        if e1c <= e0:
-            continue
-        v0, v1 = values[k - 1], values[k]
-        tot += 0.5 * (v0 + v1) * (e1c - e0)
-    return tot
-
-
-def _bond_meta(target_dir):
-    """从 cohp_pairs.csv 取 键名 -> (键长, ICOHP)。"""
-    import csv as _csv
-    meta = {}
-    p = Path(target_dir) / "cohp_pairs.csv"
-    if not p.is_file():
-        return meta
-    try:
-        rows = list(_csv.reader(p.read_text(encoding="utf-8").splitlines()))
-    except OSError:
-        return meta
-    if len(rows) < 2:
-        return meta
-    head = [h.strip() for h in rows[0]]
-    dist_i = next((i for i, h in enumerate(head) if "dist" in h.lower()), None)
-    icohp_i = next((i for i, h in enumerate(head) if h.lower().startswith("icohp")), None)
-    for r in rows[1:]:
-        if len(r) < 3:
-            continue
-        name = f"{r[0]}-{r[1]}"
-        dist = None
-        if dist_i is not None and dist_i < len(r):
-            try:
-                dist = float(r[dist_i])
-            except ValueError:
-                pass
-        icohp = None
-        if icohp_i is not None and icohp_i < len(r):
-            try:
-                icohp = float(r[icohp_i])
-            except ValueError:
-                pass
-        meta[name] = (dist, icohp)
-    return meta
+    return True, f"{png_path.name}（{len(items)} 条键，点线图）"
 
 
 def plot_panels(dat_path, png_path, target_dir=".", n_panels=8, ncols=4,
