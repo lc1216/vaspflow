@@ -189,7 +189,7 @@ def run_cohp_report_workflow(args=None):
             for line in _why:
                 print(f"      {line}")
             print("    处理办法（按顺序试）：")
-            print("      1) 核对 INCAR 的 NBANDS：LOBSTER 要求 ≥ 基函数总数（少了会禁用 pCOHP）")
+            print("      1) 把 INCAR 的 NBANDS 设成**正好等于**基函数总数（少了禁用 pCOHP，多了忽略高能带同样跳过 COHPCAR）")
             print("      2) 收窄 lobsterin 里的 COHPstartEnergy / COHPendEnergy 或减少成键对")
             print("      3) 减小体系（原子数越少，投影矩阵越小）")
         else:

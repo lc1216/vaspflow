@@ -757,16 +757,22 @@ def run_cohp_workflow(args=None):
                     cur = int(float(line.split("=", 1)[1].strip()))
         except Exception:
             cur = None
-        target = need + 20
-        if cur is None or cur < need:
-            smart_modify_incar(tp / "INCAR", {"NBANDS": target})
+        # pCOHP 要求"能带数 = 局域基函数数"：
+        #   少了 -> lobsterout 报 'too few bands' 并禁用 pCOHP；
+        #   多了 -> 报 'more PAW bands than local basis'，393 以上被忽略，
+        #           而且同样会把 COHPCAR 一起跳过。所以这里强制写成等值。
+        if cur != need:
+            smart_modify_incar(tp / "INCAR", {"NBANDS": need})
             if cur is None:
-                print(f"  [i] 未指定 NBANDS -> 设为 {target}（LOBSTER 需要 ≥ {need}）")
+                print(f"  [i] 未指定 NBANDS -> 设为 {need}（= LOBSTER 局部基函数数）")
+            elif cur < need:
+                print(f"  [!] NBANDS = {cur} < 基函数数 {need} -> 改为 {need}")
+                print("      少了 LOBSTER 会报 'too few bands' 并禁用 pCOHP")
             else:
-                print(f"  [!] NBANDS = {cur} < LOBSTER 要求的 {need} -> 自动提高到 {target}")
-                print("      否则 LOBSTER 会报 'too few bands' 并禁用 pCOHP")
+                print(f"  [!] NBANDS = {cur} > 基函数数 {need} -> 改为 {need}")
+                print("      多了 LOBSTER 会忽略高能带并把 COHPCAR 一起跳过")
         else:
-            print(f"  [√] NBANDS = {cur} ≥ LOBSTER 要求的 {need}")
+            print(f"  [√] NBANDS = {cur} 正好等于 LOBSTER 基函数数 {need}")
 
     lobster_bin = ensure_lobster_available()
     print(f"  [√] LOBSTER 可执行: {lobster_bin}")
