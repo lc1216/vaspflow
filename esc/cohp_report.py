@@ -152,6 +152,10 @@ def _write_curves(header, rows, stem: str, tag: str, out_dir: Path):
 def run_cohp_report_workflow(args=None):
     """cohp report [目录] —— 生成 CSV 曲线数据 + 数值报表。"""
     args = list(args or [])
+    force_plot = "--replot" in args or "-f" in args
+    plot_only = "--plot-only" in args
+    no_plot = "--no-plot" in args
+    args = [a for a in args if a not in ("--replot", "-f", "--plot-only", "--no-plot")]
     target = Path(".")
     for a in args:
         if not a.startswith("-"):
@@ -197,6 +201,21 @@ def run_cohp_report_workflow(args=None):
             print("      3) sbatch lobster_slurm.sh           # WAVECAR 在，不用重算 VASP")
         print("=" * 88)
         return 1
+
+    if plot_only:
+        print("[i] --plot-only：只补生成图片，不重做数据")
+        try:
+            from .cohp_plot import ensure_curve_plots, plot_integrals
+            ensure_curve_plots(target, force=force_plot)
+            if (target / "cohp_pairs.csv").is_file():
+                ok, msg = plot_integrals(target / "cohp_pairs.csv",
+                                         target / "cohp_integrals.png")
+                if ok:
+                    print(f"  [√] {msg}")
+        except Exception as exc:
+            print(f"  [!] 绘图模块出错: {exc}")
+        print("=" * 88)
+        return 0
 
     made = []
     # ---------------- 1. 曲线 -> .dat -> CSV ----------------
@@ -265,6 +284,25 @@ def run_cohp_report_workflow(args=None):
                 f.write(f"\n（共 {len(pairs)} 条，完整数据见 `cohp_pairs.csv`）\n")
     made.append(md)
     print(f"  [√] {md.name}")
+
+    # ---------------- 4. 曲线图片（缺哪张补哪张） ----------------
+    if no_plot:
+        print("\n[i] --no-plot：跳过绘图")
+    else:
+        try:
+            from .cohp_plot import ensure_curve_plots, plot_integrals
+            print("\n[*] 生成曲线图片：")
+            ensure_curve_plots(target, force=force_plot)
+            if (target / "cohp_pairs.csv").is_file():
+                ok, msg = plot_integrals(target / "cohp_pairs.csv",
+                                         target / "cohp_integrals.png")
+                if ok:
+                    print(f"  [√] {msg}")
+                    made.append(target / "cohp_integrals.png")
+                else:
+                    print(f"  [i] 积分图跳过: {msg}")
+        except Exception as exc:
+            print(f"  [!] 绘图模块出错: {exc}")
 
     print("\n[*] 产出文件：")
     for p in made:

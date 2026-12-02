@@ -1055,6 +1055,19 @@ python vaspflow.py cohp report
 | `cohp_curves_long.csv` | 长表：`energy_eV, curve, value`（pandas/matplotlib 直接 groupby）|
 | `cohp_pairs.csv` | 每条键一行：原子对 + 数值列（键长、ICOBI/ICOOP/ICOMP 积分）|
 | `cohp_report.md` | 上面两者的汇总说明 |
+| `cohp_curves.png` / `coop_curves.png` / `cobi_curves.png` | 三类曲线图：灰色细线 = 全部键，黑色粗线 = 平均，彩色 = 峰值最强的 4 条 |
+| `cohp_integrals.png` | 键积分条形图（按绝对值取前 20）|
+
+### 只补图 / 重画
+
+```bash
+python vaspflow.py cohp report --plot-only   # 数据已算完，只补 PNG
+python vaspflow.py cohp report --replot      # 强制重画（改过样式后）
+python vaspflow.py cohp report --no-plot     # 只要 CSV，不画图
+```
+
+LOBSTER 那一侧的 `post_lobster.py` 跑完也会自动生成这些图片，一般不需要额外操作。
+缺 matplotlib 时只会跳过绘图并提示 `pip install matplotlib`，不影响 CSV。
 
 缺 `COHPCAR.lobster` 时不会瞎算，而是直接告诉你原因和处理步骤：
 

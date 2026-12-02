@@ -1,0 +1,204 @@
+# -*- coding: utf-8 -*-
+"""cohp 绘图 —— 把 COHP / COOP / COBI 曲线数据画成 PNG。
+
+调用方式：
+    from esc.cohp_plot import ensure_curve_plots
+    ensure_curve_plots(target_dir)        # 有数据就补画缺的图
+
+设计要点：
+    * 已经算完、只是没画图时，**只画图**，不重算任何数据；
+    * 68 条键全部画会糊成一团，所以默认用灰色细线打底 + 加粗 Black 平均曲线 +
+      按 |峰值| 挑出最强的几条高亮；
+    * 没装 matplotlib 时给出明确提示而不是崩溃。
+"""
+
+from pathlib import Path
+
+# 与 cohp_report 保持一致的对应关系
+CURVE_FILES = (
+    ("COHP_PLOT_DATA.dat", "cohp_curves.png", "-COHP (eV)", "COHP"),
+    ("COOP_PLOT_DATA.dat", "coop_curves.png", "COOP", "COOP"),
+    ("COBI_PLOT_DATA.dat", "cobi_curves.png", "COBI", "COBI"),
+)
+
+HIGHLIGHT_COLORS = ("#d62728", "#1f77b4", "#2ca02c", "#9467bd", "#ff7f0e")
+
+
+def _load_dat(path: Path):
+    """-> (header, [[float,...], ...])"""
+    lines = [l for l in path.read_text(encoding="utf-8", errors="ignore").splitlines() if l.strip()]
+    if not lines:
+        return [], []
+    header = lines[0].split()
+    # 表头首列常写成 "# Energy(E-Ef)(eV)"，"#" 会占掉一个 token，导致列错位
+    if header and header[0] == "#":
+        header = header[1:]
+    elif header and header[0].startswith("#"):
+        header[0] = header[0].lstrip("#").strip()
+    rows = []
+    for line in lines[1:]:
+        try:
+            vals = [float(x) for x in line.split()]
+        except ValueError:
+            continue
+        if vals:
+            rows.append(vals)
+    return header, rows
+
+
+def _pick_highlights(header, rows, top=4):
+    """按各列的最大绝对偏离挑出最强的几条曲线（跳过 Average）。"""
+    if not rows or len(header) < 2:
+        return []
+    ncol = min(len(header), min(len(r) for r in rows))
+    scores = []
+    for c in range(1, ncol):
+        peak = max(abs(r[c]) for r in rows)
+        scores.append((peak, c, header[c]))
+    scores.sort(reverse=True)
+    picked = []
+    for peak, c, name in scores:
+        if "average" in name.lower():
+            continue
+        picked.append((c, name))
+        if len(picked) >= top:
+            break
+    return picked
+
+
+def plot_curve(dat_path, png_path, ylabel="COHP", title=None,
+               erange=None, top=4, dpi=300, flip=False):
+    """画一张曲线图。flip=True 时把数值取负（-COHP 的惯例）。"""
+    try:
+        import matplotlib
+        matplotlib.use("Agg")
+        import matplotlib.pyplot as plt
+    except ImportError:
+        return False, "未安装 matplotlib（pip install matplotlib 后重试）"
+
+    dat_path, png_path = Path(dat_path), Path(png_path)
+    header, rows = _load_dat(dat_path)
+    if not rows:
+        return False, f"{dat_path.name} 里没有数据"
+
+    ncol = min(len(header), min(len(r) for r in rows))
+    energies = [r[0] for r in rows]
+    sign = -1.0 if flip else 1.0
+
+    fig, ax = plt.subplots(figsize=(5.2, 6.4))
+    # 打底：所有曲线浅灰
+    for c in range(1, ncol):
+        ys = [sign * r[c] for r in rows]
+        ax.plot(ys, energies, color="0.72", lw=0.5, alpha=0.55, zorder=1)
+
+    # 平均曲线 + 高亮
+    avg_idx = None
+    for c in range(1, ncol):
+        if "average" in header[c].lower():
+            avg_idx = c
+            break
+    if avg_idx is not None:
+        ax.plot([sign * r[avg_idx] for r in rows], energies,
+                color="black", lw=1.8, zorder=3, label="Average")
+
+    picked = _pick_highlights(header, rows, top=top)
+    for k, (c, name) in enumerate(picked):
+        color = HIGHLIGHT_COLORS[k % len(HIGHLIGHT_COLORS)]
+        ax.plot([sign * r[c] for r in rows], energies,
+                color=color, lw=1.1, alpha=0.95, zorder=2, label=name)
+
+    ax.axvline(0.0, color="k", lw=0.6, ls="--", alpha=0.8)
+    ax.axhline(0.0, color="k", lw=0.6, ls=":", alpha=0.5)
+    ax.set_xlabel(ylabel)
+    ax.set_ylabel("E - E$_F$ (eV)")
+    if erange:
+        ax.set_ylim(erange[0], erange[1])
+    ax.set_title(title or dat_path.stem.replace("_PLOT_DATA", ""), fontsize=10)
+    if avg_idx is not None or picked:
+        ax.legend(fontsize=7, loc="best", frameon=False, ncol=1)
+    ax.tick_params(labelsize=8)
+    fig.tight_layout()
+    png_path.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(png_path, dpi=dpi)
+    plt.close(fig)
+    return True, f"{png_path.name}（{ncol - 1} 条曲线，高亮 {len(picked)} 条）"
+
+
+def plot_integrals(csv_path, png_path, top=20, dpi=300):
+    """把 cohp_pairs.csv 里的积分值画成条形图（有就画）。"""
+    try:
+        import matplotlib
+        matplotlib.use("Agg")
+        import matplotlib.pyplot as plt
+    except ImportError:
+        return False, "未安装 matplotlib"
+    try:
+        import csv as _csv
+        rows = list(_csv.reader(Path(csv_path).read_text(encoding="utf-8").splitlines()))
+    except OSError:
+        return False, "没有 cohp_pairs.csv"
+    if len(rows) < 2:
+        return False, "cohp_pairs.csv 里没有数据"
+
+    head, body = rows[0], rows[1:]
+    # 找数值列：优先取最后一列（通常是 -ICOHP / ICOHP）
+    val_idx = None
+    for i in range(len(head) - 1, 1, -1):
+        try:
+            float(body[0][i])
+            val_idx = i
+            break
+        except (ValueError, IndexError):
+            continue
+    if val_idx is None:
+        return False, "cohp_pairs.csv 里没有可画的数值列"
+
+    items = []
+    for r in body:
+        try:
+            v = float(r[val_idx])
+        except (ValueError, IndexError):
+            continue
+        label = f"{r[0]}-{r[1]}"
+        items.append((abs(v), v, label))
+    items.sort(reverse=True)
+    items = items[:top]
+    if not items:
+        return False, "没有可画的键"
+
+    fig, ax = plt.subplots(figsize=(5.6, max(3.0, 0.28 * len(items) + 1.2)))
+    labels = [l for _a, _v, l in items][::-1]
+    vals = [v for _a, v, _l in items][::-1]
+    colors = ["#2ca02c" if v > 0 else "#d62728" for v in vals]
+    ax.barh(labels, vals, color=colors, alpha=0.85)
+    ax.axvline(0, color="k", lw=0.6)
+    ax.set_xlabel(head[val_idx])
+    ax.set_title(f"I 积分（前 {len(items)} 条键）", fontsize=10)
+    ax.tick_params(labelsize=7)
+    fig.tight_layout()
+    fig.savefig(png_path, dpi=dpi)
+    plt.close(fig)
+    return True, png_path.name
+
+
+def ensure_curve_plots(target_dir=".", force=False, log=print):
+    """有数据就补画缺的图；已存在的图默认不重画。返回生成的图片路径列表。"""
+    target = Path(target_dir)
+    made = []
+    for dat_name, png_name, ylabel, tag in CURVE_FILES:
+        dat, png = target / dat_name, target / png_name
+        if not dat.is_file() or dat.stat().st_size == 0:
+            continue
+        if png.exists() and not force and png.stat().st_mtime >= dat.stat().st_mtime:
+            log(f"  [i] {png_name} 已存在且不比数据旧，跳过")
+            made.append(png)
+            continue
+        ok, msg = plot_curve(dat, png, ylabel=ylabel,
+                             title=f"{tag}  {'-'+tag if tag == 'COHP' else tag} vs E-E$_F$",
+                             flip=(tag == "COHP"))
+        if ok:
+            log(f"  [√] {msg}")
+            made.append(png)
+        else:
+            log(f"  [!] {tag} 绘图失败: {msg}")
+    return made

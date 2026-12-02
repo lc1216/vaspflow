@@ -400,6 +400,15 @@ for src, dst in (("COHPCAR.lobster", "COHP_PLOT_DATA.dat"),
         print("[OK] %s -> %s" % (src, dst))
     except Exception as exc:
         print("[!] %s 解析失败: %s" % (src, exc))
+
+# 顺手把曲线画成图片（COHP / COOP / COBI 各一张）
+try:
+    from esc.cohp_plot import ensure_curve_plots, plot_integrals
+    ensure_curve_plots(Path("."))
+    if Path("cohp_pairs.csv").is_file():
+        plot_integrals(Path("cohp_pairs.csv"), Path("cohp_integrals.png"))
+except Exception as exc:
+    print("[!] 绘图跳过: %s" % exc)
 """
 
 
