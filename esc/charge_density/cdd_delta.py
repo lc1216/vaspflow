@@ -189,14 +189,22 @@ def _incar_val(path: Path, key: str):
     return found
 
 
-def _compact_magmom(values):
-    """把逐原子磁矩压成 VASP 的简写形式：`0 0 0 4 4 4` -> `3*0 3*4`。"""
+def _compact_magmom(values, species=None):
+    """把逐原子磁矩压成 VASP 简写：`0 0 0 4 4 4` -> `3*0 3*4`。
+
+    给了 species（逐原子元素名）时，**按元素分别压缩**，不同元素绝不合并 ——
+    这样 `Na16 Fe11 P16 O60` 会写成 `16*0 11*4 16*0 60*0`，一眼能对上元素，
+    与母版 INCAR 的写法保持一致。
+    """
+    vals = [float(v) for v in values]
     out = []
     i = 0
-    vals = [float(v) for v in values]
-    while i < len(vals):
+    n = len(vals)
+    while i < n:
         j = i
-        while j + 1 < len(vals) and abs(vals[j + 1] - vals[i]) < 1e-9:
+        while j + 1 < n and abs(vals[j + 1] - vals[i]) < 1e-9:
+            if species is not None and species[j + 1] != species[i]:
+                break                      # 换了元素，另起一段
             j += 1
         run = j - i + 1
         txt = f"{vals[i]:g}"
@@ -472,7 +480,9 @@ def build_one(calc_dir: Path, submit=True, task=TASK_SURFACE, dopants=None,
         if mother_mag is not None and _idx is not None:
             # 逐个取母版的初值 —— ISPIN=2 时**必须**保留 MAGMOM，
             # 否则 VASP 会用默认 1 μB/原子，初始磁态完全跑偏
-            overrides["MAGMOM"] = _compact_magmom([mother_mag[i] for i in _idx])
+            _sel_els = [per_atom[i] for i in _idx]
+            overrides["MAGMOM"] = _compact_magmom(
+                [mother_mag[i] for i in _idx], species=_sel_els)
         elif mother_mag is not None:
             disable.append("MAGMOM")
         for _key, _vals in mother_ldau.items():
