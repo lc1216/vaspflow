@@ -148,11 +148,39 @@ def _central_key(label):
     return (m.group(1), int(m.group(2))) if m else (label, 0)
 
 
+def describe_dopants(cell, per_a, cart_a, per_b, cart_b, mapping, dopants, removed,
+                     fallback=3.0):
+    """指出 B 里每个掺杂原子最可能取代了 A 的哪个原子。
+
+    优先在 A 的"无对应"原子里找最近的；都太远（> fallback Å）就退而取
+    全结构里最近的 A 原子，并标注是"最近邻"而非"被取代"。
+    返回 [{'dopant': 'In6', 'target': 'Fe28', 'dist': 0.51, 'kind': 'substituted'}]。
+    """
+    out = []
+    for ib in dopants:
+        best = None
+        for ia in (removed or range(len(per_a))):
+            d = _min_image_dist(cell, np.asarray(cart_b[ib]) - np.asarray(cart_a[ia]))
+            if best is None or d < best[0]:
+                best = (d, ia)
+        if best is None:
+            continue
+        d, ia = best
+        kind = "substituted" if (removed and ia in removed and d <= fallback) else "nearest"
+        out.append({
+            "dopant": f"{per_b[ib]}{ib + 1}",
+            "target": f"{per_a[ia]}{ia + 1}",
+            "dist": d,
+            "kind": kind,
+        })
+    return out
+
+
 def build_comparison(dir_a: Path, dir_b: Path, kind: str, csv_name: str):
     """返回 (rows, note)。rows 每项：dict(bondA, bondB, valA, valB, delta)。"""
     st_a, st_b = _read_structure(dir_a), _read_structure(dir_b)
     if st_a is None or st_b is None:
-        return [], "缺少 CONTCAR/POSCAR，无法做原子对应"
+        return [], "缺少 CONTCAR/POSCAR，无法做原子对应", []
     cell_a, el_a, ct_a, cart_a = st_a
     cell_b, el_b, ct_b, cart_b = st_b
 
@@ -162,7 +190,7 @@ def build_comparison(dir_a: Path, dir_b: Path, kind: str, csv_name: str):
     bonds_a, lab_a = _load_pairs(dir_a, csv_name, kind)
     bonds_b, lab_b = _load_pairs(dir_b, csv_name, kind)
     if not bonds_a and not bonds_b:
-        return [], f"两边都没有 {csv_name}"
+        return [], f"两边都没有 {csv_name}", []
 
     # B 的键 -> A 的键（1 基索引 + 1 -> 0 基）
     b2a = {}
@@ -187,10 +215,12 @@ def build_comparison(dir_a: Path, dir_b: Path, kind: str, csv_name: str):
             "delta": (vb - va) if vb is not None else None,
         })
 
+    dop_info = describe_dopants(cell_a, per_a, cart_a, per_b, cart_b,
+                                mapping, dopants, removed)
     note = (f"映射 {len(mapping)} 个原子；B 中跳过 {len(dopants)} 个掺杂/多余原子"
             f"（{', '.join(per_b[k] for k in dopants[:6])}{'…' if len(dopants) > 6 else ''}）；"
             f"A 中 {len(removed)} 个原子无对应")
-    return rows, note
+    return rows, note, dop_info
 
 
 def mapping_inv(mapping, idx_a):
@@ -302,14 +332,22 @@ def run_cohp_compare_workflow(args=None):
     print(f"  输出到: {out_dir}")
 
     made, any_done = [], False
+    dop_sites = []
     for kind, csv_name, stem in KINDS:
-        rows, note = build_comparison(dir_a, dir_b, kind, csv_name)
+        rows, note, dop_info = build_comparison(dir_a, dir_b, kind, csv_name)
         if not rows:
             if "都没有" not in note:
                 print(f"  [!] {kind}: {note}")
             continue
         any_done = True
         print(f"\n  [{kind}] {note}")
+        if dop_info:
+            for d in dop_info:
+                tag = "取代了" if d["kind"] == "substituted" else "最近邻为"
+                print(f"        掺杂位点: {d['dopant']} (B) {tag} {d['target']} (A)，"
+                      f"距离 {d['dist']:.2f} Å")
+            if kind == "ICOHP":
+                dop_sites = dop_info
         table = out_dir / f"{stem}.csv"
         n = write_table(rows, table, kind)
         print(f"  [√] {table.name}（{n} 对键）")
@@ -325,6 +363,13 @@ def run_cohp_compare_workflow(args=None):
     with open(md, "w", encoding="utf-8") as f:
         f.write(f"# COHP 对比：{label_a} vs {label_b}\n\n")
         f.write(f"- A: `{dir_a}`\n- B: `{dir_b}`\n\n")
+        if dop_sites:
+            f.write("## 掺杂位点\n\n")
+            f.write("| B 中原子 | 对应 A 中原子 | 距离 (Å) | 判定 |\n|---|---|---|---|\n")
+            for d in dop_sites:
+                tag = "取代" if d["kind"] == "substituted" else "最近邻"
+                f.write(f"| {d['dopant']} | {d['target']} | {d['dist']:.2f} | {tag} |\n")
+            f.write("\n")
         for kind, csv_name, stem in KINDS:
             table = out_dir / f"{stem}.csv"
             if table.is_file():
