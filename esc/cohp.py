@@ -159,9 +159,16 @@ def _lobster_candidates():
 
 
 def ensure_lobster_available():
-    """确保 lobster 可执行：PATH -> $LOBSTER_BIN -> 常见解压位置。"""
+    """确保 lobster 可执行：setup 配置 -> PATH -> $LOBSTER_BIN -> 常见解压位置。"""
+    try:
+        from settings import resolve as _resolve
+        got = _resolve("lobster")
+        if got and got != "lobster":
+            return got
+    except Exception:
+        pass
     if shutil.which("lobster"):
-        return "lobster"
+        return shutil.which("lobster")
 
     for cand in _lobster_candidates():
         if not cand.is_file():

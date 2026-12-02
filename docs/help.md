@@ -8,6 +8,12 @@
 * `help` / `-h`         : 显示本页
 * `<指令> [目录名]`     : 目录名省略时用该模块默认位置
 ---
+## ⚙️ SETUP（外部程序配置）
+* `setup`               : 交互式登记外部程序（LOBSTER / bader / chgsum），自动在给定目录里找可执行文件；写入 `~/.vaspflow.json`（别名 `config`）
+* `setup --list`        : 看已登记的工具与当前生效路径
+* `setup --tool=lobster --path=~/vasp/lobster-6.0.0` : 非交互，单条设置
+* `setup --reset`       : 清空配置
+---
 ## 🧩 MODEL 模块
 * `model <分子.mol2> <结构文件>` : 任意目录；产出当前目录 `POSCAR`
 * `model surf`          : 当前目录（需体相 `CONTCAR`）；产出 `<hkl>_<层数>L[_<na>x<nb>]/`；`--out=` 自定义（别名 `model surface` / `model slab`）

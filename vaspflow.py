@@ -63,6 +63,10 @@ def main():
         target_type = args[0].lower() if cmd == 'script' and len(args) > 0 else cmd
         slurm_gen.generate_slurm_script(target_type)
 
+    elif cmd in ['setup', 'config']:
+        from settings import run_setup_workflow
+        raise SystemExit(run_setup_workflow(args))
+
     elif cmd in ['check', 'chk', 'checkinp']:
         from checks import run_check_cli
         raise SystemExit(run_check_cli(args))

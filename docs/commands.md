@@ -1064,6 +1064,78 @@ python vaspflow.py cdd --task=doped --dopant=In --ref=../nfpp_pristine --radius=
 **作用**：打印 `docs/help.md` 渲染出的彩色速查手册（超过一屏自动分页）。
 **进阶**：本详解手册即 `docs/commands.md`，速查版为 `docs/help.md`。
 
+## ⚙️ SETUP — 外部程序配置
+
+`cohp`（LOBSTER）、`bader` 等命令依赖外部程序。`setup` 把它们的位置记下来，之后各模块自动使用。
+
+```bash
+python vaspflow.py setup
+```
+
+```
+ ⚙️  VASPFLOW SETUP: 外部程序配置
+  配置文件: /home/zyn/.vaspflow.json
+
+[1/3] LOBSTER（COHP / COOP / COBI）
+      当前: 未找到
+  [?] 安装位置（目录或可执行文件，回车跳过）: ~/vasp/lobster-6.0.0
+      [√] 找到: /home/zyn/vasp/lobster-6.0.0/lobster-6.0.0
+
+[2/3] bader（Bader 电荷分析）
+      当前: 未找到
+  [?] 安装位置（目录或可执行文件，回车跳过）: ~/vasp/bader
+      [√] 找到: /home/zyn/vasp/bader/bader
+
+[3/3] chgsum.pl（VTST 工具，bader_vtst 需要）
+  [?] 安装位置（目录或可执行文件，回车跳过）: 
+      - 跳过
+
+  lobster  /home/zyn/vasp/lobster-6.0.0/lobster-6.0.0（已配置）
+  bader    /home/zyn/vasp/bader/bader（已配置）
+  chgsum   未找到
+
+[√] 配置已写入: /home/zyn/.vaspflow.json
+```
+
+**给目录就行**：程序会在里面递归找（最多 5 层），匹配文件名含 `lobster` / `bader` 且**有执行权限**的文件（自动跳过 `.so`/`.py`/`.sh`）。也可以直接给可执行文件的完整路径。
+
+### 查找优先级
+
+| 顺序 | 来源 |
+|---|---|
+| 1 | 环境变量（`LOBSTER_BIN` / `BADER_BIN` / `CHGSUM_BIN`）|
+| 2 | 配置文件（`~/.vaspflow.json` 或当前目录 `.vaspflow.json`）|
+| 3 | `PATH` 里的同名命令 |
+| 4 | 常见安装位置（`~/vasp/lobster-*/lobster-*` 等）|
+
+### 非交互用法
+
+```bash
+python vaspflow.py setup --list                                    # 查看状态
+python vaspflow.py setup --tool=lobster --path=~/vasp/lobster-6.0.0
+python vaspflow.py setup --reset                                   # 清空
+```
+
+### 想加新的外部程序
+
+编辑 `settings.py` 顶部的 `TOOLS`，加一条即可 —— 交互提问、探测、保存、各模块读取全部自动生效：
+
+```python
+TOOLS = {
+    "lobster": {...},
+    "vaspkit": {
+        "label": "vaspkit（输入文件生成）",
+        "exe": ["vaspkit"],
+        "env": "VASPKIT_BIN",
+        "globs": ["~/vasp/vaspkit*/bin/vaspkit"],
+    },
+}
+```
+
+配置文件也可以随项目走：把 `.vaspflow.json` 放到计算目录，`setup` 会优先读它。
+
+---
+
 ## 🧰 TOOL 模块 — 辅助工具
 
 和具体计算类型无关的通用工具。`pack` 原属于 ESC 的功函数子模块，现已独立到这里

@@ -37,7 +37,14 @@ def get_inherited_algo():
 
 
 def get_bader_cmd():
-    """解析系统或 ~/.bashrc 中的 bader 执行程序"""
+    """解析 bader 执行程序：setup 配置 -> ~/.bashrc 别名 -> PATH。"""
+    try:
+        from settings import resolve as _resolve
+        got = _resolve("bader")
+        if got and got != "bader":
+            return got
+    except Exception:
+        pass
     bader_cmd = 'bader'
     bashrc_path = Path.home() / ".bashrc"
     if bashrc_path.exists():
