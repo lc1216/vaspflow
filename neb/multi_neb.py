@@ -41,6 +41,32 @@ def check_relaxation_converged(folder_path):
     return has_contcar, reached
 
 
+def _ionic_steps_and_nsw(folder):
+    """返回 (已完成的离子步数, NSW)；读不到时给 (0, None)。"""
+    folder = Path(folder)
+    nsw = None
+    try:
+        for line in (folder / "INCAR").read_text(encoding="utf-8", errors="ignore").splitlines():
+            clean = line.split("#")[0].split("!")[0]
+            if "=" not in clean:
+                continue
+            k, v = map(str.strip, clean.split("=", 1))
+            if k.upper() == "NSW":
+                m = re.match(r"\s*([-+]?\d+)", v)
+                if m:
+                    nsw = int(m.group(1))
+    except OSError:
+        return 0, None
+    steps = 0
+    try:
+        for line in (folder / "OSZICAR").read_text(encoding="utf-8", errors="ignore").splitlines():
+            if re.match(r"^\s*\d+\s+F=", line):
+                steps += 1
+    except OSError:
+        return 0, nsw
+    return steps, nsw
+
+
 def wait_until_job_ends(job_id, interval=20):
     while job_is_running(job_id):
         time.sleep(interval)
@@ -156,20 +182,42 @@ def _daemon_multi_neb_loop(root_dir, state_names, stage_tuples, spring_val, nsw_
         log.write(f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] 阶段 1: 正在等待各端点态 (IS/TS.../FS) 结构弛豫收敛...\n")
         log.flush()
 
+        force = os.environ.get("VASPFLOW_NEB_FORCE", "").strip() in ("1", "true", "yes", "y")
         for sname in state_names:
             s_dir = root_dir / sname
-            warned_unconverged = False
+            waited = 0
+            warned = False
             while True:
                 has_c, reached = check_relaxation_converged(s_dir)
-                if has_c:
-                    # 只等到 CONTCAR 出现即推进：若强行要求 reached 标记，遇到
-                    # NSW 耗尽而正常结束的端点会永久卡死。未收敛时明确告警。
-                    if not reached and not warned_unconverged:
-                        log.write(f"[!] 提示: 端点 [{sname}] 已生成 CONTCAR，但未检测到 "
-                                  f"'reached required accuracy'，可能未完全收敛，仍继续推进。\n")
-                        log.flush()
-                        warned_unconverged = True
+                if has_c and reached:
+                    log.write(f"[√] 端点 [{sname}] 已收敛（reached required accuracy）\n")
+                    log.flush()
                     break
+
+                if has_c and not reached:
+                    # CONTCAR 有了但没收敛：先看离子步是否已经用尽 NSW
+                    steps, nsw = _ionic_steps_and_nsw(s_dir)
+                    if not warned:
+                        log.write(f"[!] 端点 [{sname}] 尚未收敛"
+                                  f"（离子步 {steps}/{nsw}），暂停推进等待收敛\n")
+                        log.flush()
+                        warned = True
+                    if nsw is not None and steps >= nsw:
+                        msg = (f"端点 [{sname}] 用尽 NSW={nsw} 仍未收敛，"
+                               f"不能用它做 NEB 端点。请提高 NSW 后重跑该端点。")
+                        if force:
+                            log.write(f"[!] {msg}（已设置 VASPFLOW_NEB_FORCE，强行继续）\n")
+                            log.flush()
+                            break
+                        log.write(f"[-] {msg}\n")
+                        log.write("[-] 流水线已停止：等该端点收敛后重跑 `neb multi` 即可续算。\n")
+                        log.flush()
+                        return
+
+                waited += 20
+                if waited % 600 == 0:
+                    log.write(f"[…] 仍在等待端点 [{sname}] 收敛（已等 {waited // 60} 分钟）\n")
+                    log.flush()
                 time.sleep(20)
 
         stage_results = []
@@ -387,7 +435,12 @@ def run_multi_neb_workflow(args=None):
                     line_clean = line.split('#')[0].split('!')[0].strip()
                     if '=' in line_clean:
                         k, v = map(str.strip, line_clean.split('=', 1))
-                        if k.upper() == 'ISPIN' and v == '2':
+                        if k.upper() != 'ISPIN':
+                            continue
+                        # v 常写成 "2               (Spin polarised DFT)"，
+                        # 直接拿整串比较会永远不等 -> 误判成非自旋体系
+                        m_spin = re.match(r'\s*([-+]?\d+)', v)
+                        if m_spin and int(m_spin.group(1)) == 2:
                             parent_has_spin = True
         except Exception:
             pass

@@ -545,6 +545,8 @@ neb_multi/
 
 母版文件（`CONTCAR`/`POSCAR`、`INCAR`、`vasp_slurm.sh`、`OUTCAR` 的 FFT 网格）从**上一层**读取，产物写到子目录。
 
+**收敛门禁**：守护进程会等每个端点出现 `reached required accuracy` 才开始插值建路径。若某端点用尽 `NSW` 仍未收敛，流水线**直接停止**并提示提高 `NSW` 重跑；确需强行继续可设 `export VASPFLOW_NEB_FORCE=1`。
+
 ### `neb1`
 **执行**：母版目录执行，**交互式**（指定迁移原子与目标占据空位）。
 **作用**：智能缺陷初末态切片衍生。
