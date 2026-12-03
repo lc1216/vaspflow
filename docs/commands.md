@@ -549,6 +549,28 @@ neb_multi/
 
 **收敛门禁**：守护进程会等每个端点出现 `reached required accuracy` 才开始插值建路径。若某端点用尽 `NSW` 仍未收敛，流水线**直接停止**并提示提高 `NSW` 重跑；确需强行继续可设 `export VASPFLOW_NEB_FORCE=1`。
 
+### NEB 的核数与 GPU 分配
+
+一个 NEB 作业里有 **IMAGES + 2** 个构型（两个端点 + 中间像）。VASP 把 MPI rank 均分给这些构型，
+所以：
+
+- `--ntasks-per-node` 要设成 **构型数 × 每构型 rank 数**（工具会自动对齐成整数倍，且至少等于构型数）
+- GPU 数建议 ≥ 构型数，让每个构型用一张卡：`--gres=gpu:<构型数>`
+- `--cpus-per-task` 是每个 rank 分到的核（OpenMP 线程）
+
+例：`IMAGES = 5` → 7 个构型，单节点 8 卡 A10：
+
+```bash
+#SBATCH --nodes=1
+#SBATCH --ntasks-per-node=7
+#SBATCH --cpus-per-task=8
+#SBATCH --gres=gpu:7
+```
+
+`mpirun -np 7 vasp_std` → 每构型 1 rank、1 卡、8 线程。
+
+> 若 `--ntasks-per-node` 小于构型数（例如只有 2），VASP 无法给每个像分配 rank，会报错或退化成串行。
+
 ### `neb1`
 **执行**：母版目录执行，**交互式**（指定迁移原子与目标占据空位）。
 **作用**：智能缺陷初末态切片衍生。
