@@ -522,6 +522,29 @@ python vaspflow.py cell --vdw=mbd      # 也接受短名：d3bj/d3zero/d2/ts/tsh
 **作用**：多段连续跃迁 NEB 流水线。A → B → C… 多位点智能解耦、链式串联多段寻径；当连续 10 步能垒波动 < 0.002 eV 时**自动早停**并推进下一段。
 **产出**：长程轨迹 `POSCAR_traj_all` 与 `MULTI_NEB_REPORT.txt`。
 
+### `neb multi [文件夹名]` · 别名 `neb chain` —— 多段连续迁移
+
+在母版目录（含 `POSCAR`/`CONTCAR`、`INCAR`、`vasp_slurm.sh`）执行：
+
+```bash
+python vaspflow.py neb multi              # 输出到 ./neb_multi/
+python vaspflow.py neb multi my_neb       # 自定义目录名
+python vaspflow.py neb multi --name=my_neb
+```
+
+**所有产物都在 `neb_multi/` 内**，母版目录不再被 IS/TS/FS 污染：
+
+```
+neb_multi/
+├── IS/  TS_1/  TS_2/  FS/      各端点构型与计算
+├── path_.../                    各段 NEB 计算域
+├── multi_neb_daemon.log         守护日志
+├── MULTI_NEB_REPORT.txt         最终报告
+└── POSCAR_traj_all              缝合后的长轨迹
+```
+
+母版文件（`CONTCAR`/`POSCAR`、`INCAR`、`vasp_slurm.sh`、`OUTCAR` 的 FFT 网格）从**上一层**读取，产物写到子目录。
+
 ### `neb1`
 **执行**：母版目录执行，**交互式**（指定迁移原子与目标占据空位）。
 **作用**：智能缺陷初末态切片衍生。

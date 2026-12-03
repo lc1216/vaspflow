@@ -302,18 +302,31 @@ def build_endpoint_structure(atoms, base_atoms, anchor_slot, target_global):
 
 def run_multi_neb_workflow(args=None):
     """🚀 VASPFLOW 多段连续跳转 NEB 自动化构建与监督总控台"""
-    root_dir = Path(".").resolve()
+    base_dir = Path(".").resolve()
+
+    # 工作目录：neb multi [文件夹名]，省略时用 neb_multi
+    work_name = "neb_multi"
+    for a in (args or []):
+        if a.startswith("--name="):
+            work_name = a.split("=", 1)[1].strip() or work_name
+        elif not a.startswith("-") and a.strip():
+            work_name = a.strip()
+            break
+    work_dir = base_dir / work_name
+    work_dir.mkdir(parents=True, exist_ok=True)
+    root_dir = work_dir                      # 之后所有产物都写进这里
     log_file = root_dir / "multi_neb_daemon.log"
 
     print("\n" + "=" * 90)
     print(" 🧭 VASPFLOW 多段连续跃迁 NEB 流水线 (A -> B -> C ... 多位点智能解耦与平稳早停)")
     print("=" * 90)
+    print(f"[*] 工作目录: {work_dir}")
 
     if not ASE_AVAILABLE:
         print("[-] 核心错误: 结构操作强依赖 ASE 库，请先安装: pip install ase")
         return
 
-    src_structure = root_dir / "CONTCAR" if (root_dir / "CONTCAR").exists() and (root_dir / "CONTCAR").stat().st_size > 0 else root_dir / "POSCAR"
+    src_structure = base_dir / "CONTCAR" if (base_dir / "CONTCAR").exists() and (base_dir / "CONTCAR").stat().st_size > 0 else base_dir / "POSCAR"
     if not src_structure.exists() or src_structure.stat().st_size == 0:
         print("[-] 错误: 当前目录下未检测到有效 POSCAR 或 CONTCAR！")
         return
@@ -367,9 +380,9 @@ def run_multi_neb_workflow(args=None):
 
     parent_has_spin = False
     shared_u_dict = {el: data['u_default'] for el, data in TM_DATA.items()}
-    if (root_dir / "INCAR").exists():
+    if (base_dir / "INCAR").exists():
         try:
-            with open(root_dir / "INCAR", 'r', encoding='utf-8', errors='ignore') as f:
+            with open(base_dir / "INCAR", 'r', encoding='utf-8', errors='ignore') as f:
                 for line in f:
                     line_clean = line.split('#')[0].split('!')[0].strip()
                     if '=' in line_clean:
@@ -379,7 +392,7 @@ def run_multi_neb_workflow(args=None):
         except Exception:
             pass
 
-    grid = get_fft_grid_from_outcar(".")
+    grid = get_fft_grid_from_outcar(str(base_dir))
     global_pts = [el_indices[p - 1] for p in pts]
     job_queue = []
 
@@ -397,10 +410,10 @@ def run_multi_neb_workflow(args=None):
 
         ase_write(str(s_dir / "POSCAR"), st_atoms, format="vasp", direct=True)
 
-        if (root_dir / "INCAR").exists():
-            shutil.copy2(root_dir / "INCAR", s_dir / "INCAR")
-        if (root_dir / "vasp_slurm.sh").exists():
-            shutil.copy2(root_dir / "vasp_slurm.sh", s_dir / "vasp_slurm.sh")
+        if (base_dir / "INCAR").exists():
+            shutil.copy2(base_dir / "INCAR", s_dir / "INCAR")
+        if (base_dir / "vasp_slurm.sh").exists():
+            shutil.copy2(base_dir / "vasp_slurm.sh", s_dir / "vasp_slurm.sh")
 
         subprocess.run(['vaspkit'], cwd=s_dir, input="103\n", text=True, capture_output=True)
         subprocess.run(['vaspkit'], cwd=s_dir, input="102\n1\n1 1 1\n", text=True, capture_output=True)
@@ -443,8 +456,8 @@ def run_multi_neb_workflow(args=None):
     print("      1. 等待全部端点优化收敛，校验有效 CONTCAR 资产；")
     print("      2. 依次生成多段 NEB 计算域并派发寻径作业；")
     print("      3. 动态监督势垒：连续 10 步波动 < 0.002 eV 自动早停并进入下一段；")
-    print("      4. 全部完结后在根目录导出 【MULTI_NEB_REPORT.txt】 及缝合长轨迹 【POSCAR_traj_all】。")
-    print(f"  📄 实时守护日志记录在: ./{log_file.name}")
+    print(f"      4. 全部完结后在 {work_name}/ 下导出 【MULTI_NEB_REPORT.txt】 及缝合长轨迹 【POSCAR_traj_all】。")
+    print(f"  📄 实时守护日志记录在: {work_name}/{log_file.name}")
     print("  💡 控制权已释放，您可以继续在此窗口进行其他操作。")
     print("-" * 90)
 
