@@ -146,6 +146,8 @@ def merge_multi_stage_trajectories(stage_dirs, output_traj_file):
     all_blocks = []
 
     for idx, s_dir in enumerate(stage_dirs):
+        if not Path(s_dir).is_dir():
+            continue
         orig = Path.cwd()
         os.chdir(s_dir)
         conv.run_neb_traj_workflow()
@@ -169,6 +171,96 @@ def merge_multi_stage_trajectories(stage_dirs, output_traj_file):
     return False
 
 
+def _state_sort_key(name):
+    """IS < TS_1 < TS_2 < ... < FS 的排序键。"""
+    if name == "IS":
+        return (0, 0)
+    if name == "FS":
+        return (2, 0)
+    m = re.match(r"^TS_(\d+)$", name)
+    if m:
+        return (1, int(m.group(1)))
+    return (3, name)
+
+
+def scan_existing_endpoints(*dirs):
+    """在给定目录里找已存在的端点目录（IS / TS_n / FS），返回有序的 {name: Path}。"""
+    pat = re.compile(r"^(IS|FS|TS_\d+)$")
+    found = {}
+    for base in dirs:
+        if base is None:
+            continue
+        base = Path(base)
+        if not base.is_dir():
+            continue
+        for child in base.iterdir():
+            if child.is_dir() and pat.match(child.name) and child.name not in found:
+                found[child.name] = child
+    return {k: found[k] for k in sorted(found, key=_state_sort_key)}
+
+
+def _endpoint_status(s_dir):
+    """-> (has_contcar, converged, steps, nsw, last_mtime)。"""
+    s_dir = Path(s_dir)
+    has_c = (s_dir / "CONTCAR").is_file() and (s_dir / "CONTCAR").stat().st_size > 0
+    _hc, reached = check_relaxation_converged(s_dir)
+    steps, nsw = _ionic_steps_and_nsw(s_dir)
+    mtime = 0.0
+    for name in ("OSZICAR", "OUTCAR", "CONTCAR"):
+        p = s_dir / name
+        if p.is_file():
+            mtime = max(mtime, p.stat().st_mtime)
+    return has_c, reached, steps, nsw, mtime
+
+
+def _ensure_endpoint_converged(s_dir, name, log, poll=20, idle_min=60):
+    """等该端点收敛：
+         已收敛                -> True
+         NSW 用完仍不收敛       -> False（坚决不用它建过渡态）
+         长时间没有任何输出更新 -> False（看起来没在算）
+    """
+    s_dir = Path(s_dir)
+    idle_min = float(os.environ.get("VASPFLOW_NEB_IDLE_MIN", idle_min) or idle_min)
+    if not s_dir.is_dir():
+        log.write(f"[-] 端点目录不存在: {s_dir}\n"); log.flush()
+        return False
+    waited = 0
+    last_size = -1
+    idle = 0
+    while True:
+        has_c, reached, steps, nsw, mtime = _endpoint_status(s_dir)
+        if reached:
+            log.write(f"[√] 端点 [{name}] 已收敛（离子步 {steps}）\n")
+            log.flush()
+            return True
+        if has_c and nsw is not None and steps >= nsw:
+            log.write(f"[-] 端点 [{name}] 用尽 NSW={nsw} 仍未收敛 -> 不构建该段过渡态\n")
+            log.flush()
+            return False
+        # 判断是否还在推进（OSZICAR 大小在变）
+        try:
+            size = (s_dir / "OSZICAR").stat().st_size if (s_dir / "OSZICAR").is_file() else 0
+        except OSError:
+            size = 0
+        if size == last_size:
+            idle += poll
+        else:
+            idle = 0
+            last_size = size
+        if idle >= idle_min * 60:
+            log.write(f"[-] 端点 [{name}] 已有 {idle_min:.0f} 分钟没有任何输出更新，"
+                      f"判定未在计算 -> 跳过依赖它的段（可用 VASPFLOW_NEB_IDLE_MIN 调整）\n")
+            log.flush()
+            return False
+        waited += poll
+        if waited % 600 == 0:
+            state = "已生成 CONTCAR 但未收敛" if has_c else "尚未生成 CONTCAR"
+            log.write(f"[…] 等待端点 [{name}] 收敛（{state}，离子步 {steps}"
+                      f"{'/' + str(nsw) if nsw else ''}，已等 {waited // 60} 分钟）\n")
+            log.flush()
+        time.sleep(poll)
+
+
 def _daemon_multi_neb_loop(root_dir, state_names, stage_tuples, spring_val, nsw_val, interp_method, log_file_path=None):
     """后台多段流水线总督"""
     with open(log_file_path, "a", encoding="utf-8") as log:
@@ -178,47 +270,17 @@ def _daemon_multi_neb_loop(root_dir, state_names, stage_tuples, spring_val, nsw_
         log.write(f"{'=' * 85}\n")
         log.flush()
 
-        # 阶段 1: 确保所有端点状态优化收敛
-        log.write(f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] 阶段 1: 正在等待各端点态 (IS/TS.../FS) 结构弛豫收敛...\n")
-        log.flush()
-
+        # 每个端点是否收敛由「逐段门禁」在下面按段检查：
+        # 只有某段两端的端点都收敛，才为这一段建 NEB；否则跳过该段。
         force = os.environ.get("VASPFLOW_NEB_FORCE", "").strip() in ("1", "true", "yes", "y")
+        skipped_segments = []
+        log.write(f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] 端点收敛情况：\n")
         for sname in state_names:
-            s_dir = root_dir / sname
-            waited = 0
-            warned = False
-            while True:
-                has_c, reached = check_relaxation_converged(s_dir)
-                if has_c and reached:
-                    log.write(f"[√] 端点 [{sname}] 已收敛（reached required accuracy）\n")
-                    log.flush()
-                    break
-
-                if has_c and not reached:
-                    # CONTCAR 有了但没收敛：先看离子步是否已经用尽 NSW
-                    steps, nsw = _ionic_steps_and_nsw(s_dir)
-                    if not warned:
-                        log.write(f"[!] 端点 [{sname}] 尚未收敛"
-                                  f"（离子步 {steps}/{nsw}），暂停推进等待收敛\n")
-                        log.flush()
-                        warned = True
-                    if nsw is not None and steps >= nsw:
-                        msg = (f"端点 [{sname}] 用尽 NSW={nsw} 仍未收敛，"
-                               f"不能用它做 NEB 端点。请提高 NSW 后重跑该端点。")
-                        if force:
-                            log.write(f"[!] {msg}（已设置 VASPFLOW_NEB_FORCE，强行继续）\n")
-                            log.flush()
-                            break
-                        log.write(f"[-] {msg}\n")
-                        log.write("[-] 流水线已停止：等该端点收敛后重跑 `neb multi` 即可续算。\n")
-                        log.flush()
-                        return
-
-                waited += 20
-                if waited % 600 == 0:
-                    log.write(f"[…] 仍在等待端点 [{sname}] 收敛（已等 {waited // 60} 分钟）\n")
-                    log.flush()
-                time.sleep(20)
+            has_c, reached, steps, nsw, _mt = _endpoint_status(root_dir / sname)
+            flag = "已收敛" if reached else ("有 CONTCAR 未收敛" if has_c else "未生成 CONTCAR")
+            log.write(f"    · {sname:<6s} {flag}（离子步 {steps}"
+                      f"{'/' + str(nsw) if nsw else ''}）\n")
+        log.flush()
 
         stage_results = []
         stage_dirs = []
@@ -227,7 +289,40 @@ def _daemon_multi_neb_loop(root_dir, state_names, stage_tuples, spring_val, nsw_
         for seg_idx, (st_start, st_end) in enumerate(stage_tuples):
             seg_name = f"{st_start}_{st_end}_path"
             path_dir = root_dir / seg_name
+
+            # ---- 门禁：本段两端都必须结构优化完成 ----
+            ok_a = _ensure_endpoint_converged(root_dir / st_start, st_start, log)
+            if not ok_a and force:
+                log.write(f"[!] 端点 [{st_start}] 未收敛，但 VASPFLOW_NEB_FORCE 已设置，强行继续\n")
+                log.flush()
+                ok_a = True
+            ok_b = _ensure_endpoint_converged(root_dir / st_end, st_end, log)
+            if not ok_b and force:
+                log.write(f"[!] 端点 [{st_end}] 未收敛，但 VASPFLOW_NEB_FORCE 已设置，强行继续\n")
+                log.flush()
+                ok_b = True
+            if not (ok_a and ok_b):
+                miss = [n for n, ok in ((st_start, ok_a), (st_end, ok_b)) if not ok]
+                log.write(f"[-] 跳过第 {seg_idx + 1} 段 [{st_start} -> {st_end}]："
+                          f"端点 {', '.join(miss)} 未完成结构优化，不能构建过渡态\n")
+                log.flush()
+                skipped_segments.append(f"[{st_start} -> {st_end}]（缺 {', '.join(miss)}）")
+                continue
+
             stage_dirs.append(path_dir)
+
+            # 该段已有可用结果 -> 直接复用，不重复提交
+            if path_dir.is_dir():
+                try:
+                    done_hist = get_current_neb_barrier_history(path_dir)
+                except Exception:
+                    done_hist = []
+                if done_hist:
+                    log.write(f"[√] 第 {seg_idx + 1} 段 [{st_start} -> {st_end}] 已有能垒数据，"
+                              f"直接复用（{path_dir.name}）\n")
+                    log.flush()
+                    stage_results.append((seg_name, done_hist[-1]))
+                    continue
 
             log.write(f"\n{'-' * 70}\n")
             log.write(f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] 🚀 正在启动第 {seg_idx + 1}/{len(stage_tuples)} 段 NEB: [{st_start} -> {st_end}]\n")
@@ -304,6 +399,12 @@ def _daemon_multi_neb_loop(root_dir, state_names, stage_tuples, spring_val, nsw_
                     rf.write("  • 状态         : 未能成功提取收敛能垒数据\n")
                 rf.write("-" * 95 + "\n")
 
+            if skipped_segments:
+                rf.write("\n⚠️  以下分段因端点未完成结构优化而被跳过（未构建过渡态）：\n")
+                for s in skipped_segments:
+                    rf.write(f"    · {s}\n")
+                rf.write("    处理：把对应端点 NSW 调大后重跑，收敛后重新执行 neb multi 即可补齐。\n")
+
             if all_max_barriers:
                 rf.write(f"\n🏆 全程决速步能垒 (Rate-Determining Barrier): {max(all_max_barriers):.4f} eV\n")
             rf.write("=" * 95 + "\n")
@@ -372,6 +473,60 @@ def run_multi_neb_workflow(args=None):
 
     if not ASE_AVAILABLE:
         print("[-] 核心错误: 结构操作强依赖 ASE 库，请先安装: pip install ase")
+        return
+
+    # ---------- 断点续算：执行目录里已有 IS/TS_n/FS ----------
+    existing = scan_existing_endpoints(work_dir, base_dir)
+    if len(existing) >= 2:
+        state_names = list(existing.keys())
+        stage_tuples = [(state_names[i], state_names[i + 1])
+                        for i in range(len(state_names) - 1)]
+        print(f"\n[*] 检测到已有端点目录（断点续算模式，不重新生成、不重复提交）:")
+        all_ready = True
+        for name, sdir in existing.items():
+            has_c, reached, steps, nsw, _mt = _endpoint_status(sdir)
+            if reached:
+                tag = "已收敛 -> 可用"
+            elif has_c and nsw and steps >= nsw:
+                tag = f"未收敛（NSW={nsw} 用尽）-> 跳过依赖它的段"
+                all_ready = False
+            elif has_c:
+                tag = f"有 CONTCAR 未收敛（离子步 {steps}）-> 等待"
+                all_ready = False
+            else:
+                tag = "尚无 CONTCAR -> 等待"
+                all_ready = False
+            print(f"    · {name:<6s} {tag}")
+        print(f"    规划阶段序列: {' -> '.join(state_names)}")
+        print(f"    将建路径的分段: {' -> '.join(f'[{a}-{b}]' for a, b in stage_tuples)}")
+        if not all_ready:
+            print("    [i] 未收敛的端点不会用于构建过渡态；其余段正常推进。")
+
+        print("\n" + "-" * 70)
+        print(" 🕹️  NEB 动力学参数（仅影响本次新建的路径段）")
+        choice = input("  [?] 插值算法 ([1] Linear / [2] IDPP, 回车默认 1): ").strip() or "1"
+        interp_method = 'idpp' if choice == '2' else 'linear'
+        try:
+            spring_val = float(input("  [?] 弹簧力常量 SPRING (回车默认 -5.0): ").strip() or -5.0)
+        except ValueError:
+            spring_val = -5.0
+        try:
+            nsw_val = int(input("  [?] 最大离子弛豫步数 NSW (回车默认 500): ").strip() or 500)
+        except ValueError:
+            nsw_val = 500
+        print("-" * 70)
+
+        with open(log_file, "a", encoding="utf-8") as log:
+            log.write(f"\n=== 断点续算启动 ({time.strftime('%Y-%m-%d %H:%M:%S')}) ===\n")
+            log.write(f"已有端点: {', '.join(state_names)}\n")
+        print(f"\n  📄 守护日志: {work_name}/{log_file.name}")
+        TaskSubmitter.daemonize(
+            _daemon_multi_neb_loop,
+            root_dir, state_names, stage_tuples,
+            spring_val, nsw_val, interp_method,
+            log_file=log_file,
+        )
+        print("  [√] 后台守护进程已启动（断点续算）")
         return
 
     src_structure = base_dir / "CONTCAR" if (base_dir / "CONTCAR").exists() and (base_dir / "CONTCAR").stat().st_size > 0 else base_dir / "POSCAR"

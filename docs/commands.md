@@ -545,6 +545,8 @@ neb_multi/
 
 母版文件（`CONTCAR`/`POSCAR`、`INCAR`、`vasp_slurm.sh`、`OUTCAR` 的 FFT 网格）从**上一层**读取，产物写到子目录。
 
+**断点续算**：若 `neb_multi/`（或执行目录）里已经存在 `IS` / `TS_n` / `FS` 目录，`neb multi` 不再重新生成、也不重复提交，而是按已有目录列出现状（已收敛 / 有 CONTCAR 未收敛 / 无 CONTCAR），只对**两端都已收敛**的分段建路径；某段端点未收敛则跳过该段并在报告里列出。
+
 **收敛门禁**：守护进程会等每个端点出现 `reached required accuracy` 才开始插值建路径。若某端点用尽 `NSW` 仍未收敛，流水线**直接停止**并提示提高 `NSW` 重跑；确需强行继续可设 `export VASPFLOW_NEB_FORCE=1`。
 
 ### `neb1`
