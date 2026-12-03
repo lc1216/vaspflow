@@ -558,6 +558,24 @@ neb_multi/
 - GPU 数建议 ≥ 构型数，让每个构型用一张卡：`--gres=gpu:<构型数>`
 - `--cpus-per-task` 是每个 rank 分到的核（OpenMP 线程）
 
+`neb multi` 启动时会**检测节点 CPU/GPU**，让你选择用几张 GPU、每 rank 多少 CPU 线程，并把已有（以及新生成）的 `*_path/vasp_slurm.sh` 自动改成合适配置：
+
+```
+[*] 节点资源: bms-10974418  64 核，8 × A10
+  [?] 使用几张 GPU (1-8, 回车默认 7): 7
+  [?] 每个 rank 的 CPU 线程数 (回车默认 9 = 64 核 / 7 构型): 8
+  [√] 本次配置: 每构型 1 rank，--gres=gpu:7，--cpus-per-task=8
+    [√] IS_TS_1_path/vasp_slurm.sh -> ntasks=7, cpus-per-task=8, gres=gpu:7
+```
+
+推荐关系（工具按此计算默认值）：
+
+| 项 | 规则 |
+|---|---|
+| `--ntasks-per-node` | = 构型数 = `IMAGES + 2`（每构型 1 rank，不能更少）|
+| `--gres=gpu:N` | N ≤ 构型数；N = 构型数时每像独占 1 卡，N 小时多像共享 |
+| `--cpus-per-task` | = ⌊节点核数 / 构型数⌋，且总数不超过节点核数 |
+
 例：`IMAGES = 5` → 7 个构型，单节点 8 卡 A10：
 
 ```bash

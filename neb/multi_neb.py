@@ -171,6 +171,137 @@ def merge_multi_stage_trajectories(stage_dirs, output_traj_file):
     return False
 
 
+def detect_node_resources():
+    """检测本节点 CPU 核数与 GPU 数量 -> dict(cores, gpus, gpu_model, node)。"""
+    import subprocess
+    cores = os.cpu_count() or 1
+    gpus, gpu_model, node = 0, "", ""
+    try:
+        node = subprocess.run(["hostname", "-s"], capture_output=True,
+                              text=True, timeout=10).stdout.strip()
+    except Exception:
+        node = ""
+    try:
+        out = subprocess.run(["scontrol", "show", "node", node or "localhost"],
+                             capture_output=True, text=True, timeout=10).stdout
+        m = re.search(r"CPUTot=(\d+)", out)
+        if m:
+            cores = max(cores, int(m.group(1)))
+        m = re.search(r"Gres=([^\s]*)", out)
+        if m:
+            mg = re.search(r"gpu:([^:]+):(\d+)", m.group(1))
+            if mg:
+                gpu_model, gpus = mg.group(1), int(mg.group(2))
+            else:
+                mg = re.search(r"gpu:(\d+)", m.group(1))
+                if mg:
+                    gpus = int(mg.group(1))
+    except Exception:
+        pass
+    return {"cores": cores, "gpus": gpus, "gpu_model": gpu_model, "node": node}
+
+
+def recommend_neb_layout(n_conf, cores, gpus):
+    """给出推荐配置：每构型 1 rank，GPU 尽量每构型 1 张，CPU 平均分。"""
+    ranks = max(1, n_conf)
+    gpu_use = min(gpus, ranks) if gpus > 0 else 0
+    cpt = max(1, cores // ranks) if cores else 1
+    return {"ntasks": ranks, "cpus_per_task": cpt, "gpus": gpu_use}
+
+
+def retune_slurm_script(script, ntasks, cpus_per_task=None, gpus=None, cores=None):
+    """把 vasp_slurm.sh 的 #SBATCH 资源行改成给定配置（缺的行会补上）。"""
+    script = Path(script)
+    if not script.is_file():
+        return False
+    lines = script.read_text(encoding="utf-8", errors="ignore").splitlines()
+    out = []
+    seen = {"ntasks": False, "cpus": False, "gres": False}
+
+    def _set(line, key, value):
+        nonlocal seen
+        key_pat = {
+            "ntasks": r"--ntasks-per-node|--ntasks|-n\b",
+            "cpus": r"--cpus-per-task|-c\b",
+            "gres": r"--gres=gpu",
+        }[key]
+        m = re.match(rf"^(\s*#SBATCH\s+)(?:{key_pat})(\s*=?\s*)(\S+)(.*)$", line)
+        if not m:
+            return None
+        seen[key] = True
+        return f"{m.group(1)}{m.group(0).split()[1].split('=')[0]}={value}{m.group(4)}"
+
+    # 统一成 key=value 形式，最稳
+    key_name = {"ntasks": "--ntasks-per-node", "cpus": "--cpus-per-task", "gres": "--gres"}
+    key_pat = {
+        "ntasks": r"^\s*#SBATCH\s+(?:--ntasks-per-node|--ntasks|-n)\b",
+        "cpus": r"^\s*#SBATCH\s+(?:--cpus-per-task|-c)\b",
+        "gres": r"^\s*#SBATCH\s+--gres\b",
+    }
+    values = {"ntasks": ntasks, "cpus": cpus_per_task, "gres": f"gpu:{gpus}" if gpus else None}
+
+    for line in lines:
+        replaced = False
+        for key in ("ntasks", "cpus", "gres"):
+            if values[key] is None:
+                continue
+            if re.match(key_pat[key], line):
+                out.append(f"#SBATCH {key_name[key]}={values[key]}")
+                seen[key] = True
+                replaced = True
+                break
+        if replaced:
+            continue
+        # OMP 线程跟随 SLURM_CPUS_PER_TASK
+        if re.match(r"^\s*export\s+OMP_NUM_THREADS", line) and cpus_per_task:
+            out.append("export OMP_NUM_THREADS=${SLURM_CPUS_PER_TASK:-%d}" % cpus_per_task)
+            continue
+        out.append(line)
+
+    # 缺的行插到第一个 #SBATCH 之后
+    missing = []
+    if not seen["ntasks"]:
+        missing.append(f"#SBATCH --ntasks-per-node={values['ntasks']}")
+    if values["cpus"] and not seen["cpus"]:
+        missing.append(f"#SBATCH --cpus-per-task={values['cpus']}")
+    if values["gres"] and not seen["gres"]:
+        missing.append(f"#SBATCH --gres={values['gres']}")
+    if missing:
+        idx = next((i for i, l in enumerate(out) if l.startswith("#SBATCH")), 0)
+        out[idx:idx] = missing
+
+    script.write_text("\n".join(out) + "\n", encoding="utf-8")
+    return True
+
+
+def retune_existing_scripts(root_dir, images_count=None, gpus=None, cpus_per_task=None,
+                            cores=None, log=print):
+    """把 root_dir 下已有 NEB 路径目录（*_path）的脚本改成合适配置。"""
+    root_dir = Path(root_dir)
+    done = []
+    for path_dir in sorted(root_dir.glob("*_path")):
+        script = path_dir / "vasp_slurm.sh"
+        if not script.is_file():
+            continue
+        n_conf = None
+        incar = path_dir / "INCAR"
+        if incar.is_file():
+            for line in incar.read_text(encoding="utf-8", errors="ignore").splitlines():
+                clean = line.split("#")[0].strip()
+                if clean.upper().startswith("IMAGES"):
+                    m = re.search(r"=\s*(\d+)", clean)
+                    if m:
+                        n_conf = int(m.group(1)) + 2
+        if n_conf is None:
+            n_conf = (images_count + 2) if images_count else None
+        if not n_conf:
+            continue
+        cpt = cpus_per_task or (max(1, cores // n_conf) if cores else None)
+        if retune_slurm_script(script, n_conf, cpt, gpus, cores):
+            done.append((path_dir.name, n_conf, cpt, gpus))
+    return done
+
+
 def _state_sort_key(name):
     """IS < TS_1 < TS_2 < ... < FS 的排序键。"""
     if name == "IS":
@@ -261,7 +392,7 @@ def _ensure_endpoint_converged(s_dir, name, log, poll=20, idle_min=60):
         time.sleep(poll)
 
 
-def _daemon_multi_neb_loop(root_dir, state_names, stage_tuples, spring_val, nsw_val, interp_method, log_file_path=None):
+def _daemon_multi_neb_loop(root_dir, state_names, stage_tuples, spring_val, nsw_val, interp_method, log_file_path=None, neb_gpus=0, neb_cpt=None):
     """后台多段流水线总督"""
     with open(log_file_path, "a", encoding="utf-8") as log:
         log.write(f"\n{'=' * 85}\n")
@@ -355,6 +486,18 @@ def _daemon_multi_neb_loop(root_dir, state_names, stage_tuples, spring_val, nsw_
                 is_path=str(is_struct),
                 fs_path=str(fs_struct)
             )
+
+            # 按「构型数 = IMAGES + 2」把新脚本的资源行改成合适配置
+            if neb_gpus or neb_cpt:
+                try:
+                    retune_existing_scripts(root_dir, gpus=neb_gpus or None,
+                                            cpus_per_task=neb_cpt,
+                                            log=lambda *a, **k: None)
+                    log.write(f"    [√] 已按构型数调整 {path_dir.name}/vasp_slurm.sh"
+                              f"（gpu={neb_gpus or '-'}, cpus-per-task={neb_cpt}）\n")
+                    log.flush()
+                except Exception as exc:
+                    log.write(f"    [!] 调整脚本失败: {exc}\n"); log.flush()
 
             neb_slurm = path_dir / "vasp_slurm.sh"
             if not neb_slurm.exists():
@@ -471,6 +614,36 @@ def run_multi_neb_workflow(args=None):
     print("=" * 90)
     print(f"[*] 工作目录: {work_dir}")
 
+    # ---- 资源检测：CPU 核数 / GPU 张数，并让用户确认用多少 ----
+    hw = detect_node_resources()
+    n_state_hint = len(scan_existing_endpoints(work_dir, base_dir))
+    rec = recommend_neb_layout(max(2, n_state_hint), hw["cores"], hw["gpus"])
+    print(f"[*] 节点资源: {hw['node'] or '本地'}  {hw['cores']} 核"
+          f"{'，' + str(hw['gpus']) + ' × ' + (hw['gpu_model'] or 'GPU') if hw['gpus'] else '（未检测到 GPU）'}")
+    print(f"    NEB 每个 sbatch 作业会跑「构型数 = IMAGES + 2」个构型，")
+    print(f"    推荐: 每构型 1 个 MPI rank，GPU 尽量每构型 1 张，CPU 平均分。")
+    if hw["gpus"] > 0:
+        gpu_default = min(hw["gpus"], max(2, n_state_hint))
+        raw = input(f"  [?] 使用几张 GPU (1-{hw['gpus']}, 回车默认 {gpu_default}): ").strip()
+        try:
+            neb_gpus = int(raw) if raw else gpu_default
+        except ValueError:
+            neb_gpus = gpu_default
+        neb_gpus = max(1, min(hw["gpus"], neb_gpus))
+    else:
+        neb_gpus = 0
+        print("    [i] 没有 GPU，将用纯 CPU 运行")
+    cpu_default = max(1, hw["cores"] // max(2, n_state_hint))
+    raw = input(f"  [?] 每个 rank 的 CPU 线程数 (回车默认 {cpu_default} = {hw['cores']} 核 / "
+                f"{max(2, n_state_hint)} 构型): ").strip()
+    try:
+        neb_cpt = int(raw) if raw else cpu_default
+    except ValueError:
+        neb_cpt = cpu_default
+    neb_cpt = max(1, neb_cpt)
+    print(f"  [√] 本次配置: 每构型 1 rank，--gres=gpu:{neb_gpus or '-'}，"
+          f"--cpus-per-task={neb_cpt}")
+
     if not ASE_AVAILABLE:
         print("[-] 核心错误: 结构操作强依赖 ASE 库，请先安装: pip install ase")
         return
@@ -519,12 +692,19 @@ def run_multi_neb_workflow(args=None):
         with open(log_file, "a", encoding="utf-8") as log:
             log.write(f"\n=== 断点续算启动 ({time.strftime('%Y-%m-%d %H:%M:%S')}) ===\n")
             log.write(f"已有端点: {', '.join(state_names)}\n")
+        # 已存在的路径目录也一并重调（不管里面有没有 CONTCAR）
+        fixed = retune_existing_scripts(root_dir, gpus=neb_gpus or None,
+                                        cpus_per_task=neb_cpt)
+        for name, n_conf, cpt, gpu in fixed:
+            print(f"    [√] {name}/vasp_slurm.sh -> ntasks={n_conf}, "
+                  f"cpus-per-task={cpt}, gres=gpu:{gpu or '-'}")
         print(f"\n  📄 守护日志: {work_name}/{log_file.name}")
         TaskSubmitter.daemonize(
             _daemon_multi_neb_loop,
             root_dir, state_names, stage_tuples,
             spring_val, nsw_val, interp_method,
             log_file=log_file,
+            neb_gpus=neb_gpus, neb_cpt=neb_cpt,
         )
         print("  [√] 后台守护进程已启动（断点续算）")
         return
@@ -659,6 +839,11 @@ def run_multi_neb_workflow(args=None):
         log.write(f"=== 多段链式 NEB 自动化流水线启动 ({time.strftime('%Y-%m-%d %H:%M:%S')}) ===\n")
         log.write(f"端点任务: {job_ids}\n")
 
+    fixed = retune_existing_scripts(root_dir, gpus=neb_gpus or None, cpus_per_task=neb_cpt)
+    for name, n_conf, cpt, gpu in fixed:
+        print(f"  [√] {name}/vasp_slurm.sh -> ntasks={n_conf}, cpus-per-task={cpt}, "
+              f"gres=gpu:{gpu or '-'}")
+
     print("\n" + "-" * 90)
     print("  🚀 全量端点状态计算已按序派发！守护进程将自动执行：")
     print("      1. 等待全部端点优化收敛，校验有效 CONTCAR 资产；")
@@ -678,5 +863,7 @@ def run_multi_neb_workflow(args=None):
         spring_val,
         nsw_val,
         interp_method,
-        log_file=log_file
+        log_file=log_file,
+        neb_gpus=neb_gpus,
+        neb_cpt=neb_cpt,
     )
