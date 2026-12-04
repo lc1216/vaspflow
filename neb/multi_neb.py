@@ -252,6 +252,10 @@ def retune_slurm_script(script, ntasks, cpus_per_task=None, gpus=None, cores=Non
                 break
         if replaced:
             continue
+        # mpirun -np <写死的数字> 会绕过 SBATCH 的核数 -> 统一成 $SLURM_NTASKS
+        if re.search(r"mpirun\b.*\s-(?:np|n)\s+\d+", line):
+            out.append(re.sub(r"(-(?:np|n)\s+)\d+", r"\1$SLURM_NTASKS", line))
+            continue
         # OMP 线程跟随 SLURM_CPUS_PER_TASK
         if re.match(r"^\s*export\s+OMP_NUM_THREADS", line) and cpus_per_task:
             out.append("export OMP_NUM_THREADS=${SLURM_CPUS_PER_TASK:-%d}" % cpus_per_task)
@@ -300,6 +304,30 @@ def retune_existing_scripts(root_dir, images_count=None, gpus=None, cpus_per_tas
         if retune_slurm_script(script, n_conf, cpt, gpus, cores):
             done.append((path_dir.name, n_conf, cpt, gpus))
     return done
+
+
+def check_neb_script_layout(script, n_conf):
+    """检查 NEB 脚本的 rank 数是否合法 -> (ok, ntasks, message)。"""
+    script = Path(script)
+    if not script.is_file():
+        return False, None, "脚本不存在"
+    text = script.read_text(encoding="utf-8", errors="ignore")
+    ntasks = None
+    m = re.search(r"#SBATCH\s+(?:--ntasks-per-node|--ntasks|-n)\s*=?\s*(\d+)", text)
+    if m:
+        ntasks = int(m.group(1))
+    mp = re.search(r"mpirun\b[^\n]*?\s-(?:np|n)\s+(\d+)", text)
+    hard = int(mp.group(1)) if mp else None
+    if ntasks is None:
+        return False, None, "脚本里没有 #SBATCH --ntasks-per-node"
+    if hard is not None:
+        return False, ntasks, f"mpirun 里写死了 -np {hard}（会覆盖 Slurm 分配），已改为 $SLURM_NTASKS 后重试"
+    if ntasks < n_conf:
+        return False, ntasks, (f"ntasks={ntasks} < 构型数 {n_conf}，VASP 会报 "
+                               f"'M_divide: can not subdivide {n_conf} nodes by {ntasks}'")
+    if ntasks % n_conf:
+        return False, ntasks, f"ntasks={ntasks} 不是构型数 {n_conf} 的整数倍"
+    return True, ntasks, f"ntasks={ntasks} = {n_conf} × {ntasks // n_conf}"
 
 
 def _state_sort_key(name):
@@ -500,6 +528,32 @@ def _daemon_multi_neb_loop(root_dir, state_names, stage_tuples, spring_val, nsw_
                     log.write(f"    [!] 调整脚本失败: {exc}\n"); log.flush()
 
             neb_slurm = path_dir / "vasp_slurm.sh"
+            # 提交前校验 rank 数与构型数的关系（7 个构型不能只给 5 个 rank）
+            _n_conf = None
+            _inc = path_dir / "INCAR"
+            if _inc.is_file():
+                for _l in _inc.read_text(encoding="utf-8", errors="ignore").splitlines():
+                    _c = _l.split("#")[0].strip()
+                    if _c.upper().startswith("IMAGES"):
+                        _m = re.search(r"=\s*(\d+)", _c)
+                        if _m:
+                            _n_conf = int(_m.group(1)) + 2
+            if _n_conf:
+                ok_layout, nt, msg = check_neb_script_layout(neb_slurm, _n_conf)
+                log.write(f"    [{'√' if ok_layout else '!'}] {msg}\n")
+                log.flush()
+                if not ok_layout:
+                    if "写死了" in msg:
+                        # 已经自动修好 mpirun，再校验一次
+                        ok2, nt2, msg2 = check_neb_script_layout(neb_slurm, _n_conf)
+                        log.write(f"    [{'√' if ok2 else '!'}] 复检: {msg2}\n"); log.flush()
+                        if not ok2:
+                            skipped_segments.append(f"[{st_start} -> {st_end}]（{msg2}）")
+                            continue
+                    else:
+                        skipped_segments.append(f"[{st_start} -> {st_end}]（{msg}）")
+                        continue
+
             if not neb_slurm.exists():
                 log.write(f"[-] 错误: {path_dir}/vasp_slurm.sh 不存在，中止。\n")
                 log.flush()
