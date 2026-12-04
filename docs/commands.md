@@ -522,6 +522,15 @@ python vaspflow.py cell --vdw=mbd      # 也接受短名：d3bj/d3zero/d2/ts/tsh
 **作用**：多段连续跃迁 NEB 流水线。A → B → C… 多位点智能解耦、链式串联多段寻径；当连续 10 步能垒波动 < 0.002 eV 时**自动早停**并推进下一段。
 **产出**：长程轨迹 `POSCAR_traj_all` 与 `MULTI_NEB_REPORT.txt`。
 
+### `neb`（自动 NEB）的收敛门禁
+
+`neb` 会先提交 IS / FS 两个弛豫作业，等它们结束后**再校验是否真正收敛**：
+
+- 两端都出现 `reached required accuracy` → 插值建路径、提交 NEB
+- 任一端缺失 `CONTCAR` / `NSW` 用完仍未收敛 / 无收敛标记 → **终止**，不提交 NEB，
+  日志给出 `[门禁终止]` 与处理建议（提高 NSW 重跑该端点）
+- 确需强行继续：`export VASPFLOW_NEB_FORCE=1`
+
 ### `neb multi [文件夹名]` · 别名 `neb chain` —— 多段连续迁移
 
 在母版目录（含 `POSCAR`/`CONTCAR`、`INCAR`、`vasp_slurm.sh`）执行：

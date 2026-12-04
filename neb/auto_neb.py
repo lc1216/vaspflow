@@ -50,6 +50,69 @@ def wait_slurm_jobs(job_records, log, interval=20):
         remaining = active
 
 
+def _ionic_steps_and_nsw(folder):
+    """返回 (已完成的离子步, NSW)；读不到给 (0, None)。"""
+    folder = Path(folder)
+    nsw = None
+    try:
+        for line in (folder / "INCAR").read_text(encoding="utf-8", errors="ignore").splitlines():
+            clean = line.split("#")[0].split("!")[0]
+            if "=" not in clean:
+                continue
+            k, v = map(str.strip, clean.split("=", 1))
+            if k.upper() == "NSW":
+                m = re.match(r"\s*([-+]?\d+)", v)
+                if m:
+                    nsw = int(m.group(1))
+    except OSError:
+        return 0, None
+    steps = 0
+    try:
+        for line in (folder / "OSZICAR").read_text(encoding="utf-8", errors="ignore").splitlines():
+            if re.match(r"^\s*\d+\s+F=", line):
+                steps += 1
+    except OSError:
+        return 0, nsw
+    return steps, nsw
+
+
+def ensure_endpoints_converged(neb_dir, log, names=("IS", "FS")):
+    """IS/FS 必须真正收敛（reached required accuracy）才允许建 NEB 路径。
+
+    返回 True/False。未收敛时不再"仅警告就继续"：
+      - NSW 用完仍不收敛 -> 判定失败，提示提高 NSW 重跑
+      - 作业被提前终止（离子步 < NSW 且无收敛标记）-> 也判定失败
+      - 确需强行继续可设 VASPFLOW_NEB_FORCE=1
+    """
+    force = os.environ.get("VASPFLOW_NEB_FORCE", "").strip() in ("1", "true", "yes", "y")
+    ok_all = True
+    for name in names:
+        s_dir = Path(neb_dir) / name
+        contcar = s_dir / "CONTCAR"
+        # 直接复用 check_vasp_convergence：它同时看 CONTCAR 与 'reached required accuracy'
+        has_c, reached = check_vasp_convergence(s_dir)
+        if has_c and reached:
+            steps, _nsw = _ionic_steps_and_nsw(s_dir)
+            log.write(f"[√] 端点 [{name}] 已收敛（离子步 {steps}）\n")
+            log.flush()
+            continue
+        steps, nsw = _ionic_steps_and_nsw(s_dir)
+        if not has_c:
+            reason = "没有有效的 CONTCAR（弛豫可能被取消或异常中断）"
+        elif nsw is not None and steps >= nsw:
+            reason = f"用尽 NSW={nsw} 仍未收敛"
+        else:
+            reason = f"未检测到 'reached required accuracy'（离子步 {steps}/{nsw}）"
+        if force:
+            log.write(f"[!] 端点 [{name}] {reason}，但 VASPFLOW_NEB_FORCE=1，强行继续\n")
+            log.flush()
+            continue
+        log.write(f"[-] 端点 [{name}] {reason} —— 不能用未收敛的结构构建过渡态\n")
+        log.flush()
+        ok_all = False
+    return ok_all
+
+
 def _daemon_neb_supervision_loop(neb_dir, is_jid, fs_jid, spring_val, nsw_val, interp_method, log_file_path=None):
     with open(log_file_path, "a", encoding="utf-8") as log:
         log.write(f"\n{'=' * 80}\n")
@@ -86,7 +149,16 @@ def _daemon_neb_supervision_loop(neb_dir, is_jid, fs_jid, spring_val, nsw_val, i
             log.flush()
             sys.exit(1)
 
-        log.write(f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] [√] IS 和 FS 的 CONTCAR 校验全部通过！\n")
+        if not ensure_endpoints_converged(neb_dir, log, ("IS", "FS")):
+            log.write("\n" + "!" * 80 + "\n")
+            log.write("[-] [门禁终止] IS/FS 未完成结构优化，已阻止后续 NEB 路径插值与提交。\n")
+            log.write("[-] 处理：把对应端点的 NSW 调大后重跑该端点，收敛后重新执行 `neb`。\n")
+            log.write("[-] 确需强行继续可设 VASPFLOW_NEB_FORCE=1。\n")
+            log.write("!" * 80 + "\n")
+            log.flush()
+            return
+
+        log.write(f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] [√] IS 和 FS 已收敛，开始插值\n")
         log.write(f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] 阶段 2: 正在提取两端 CONTCAR 执行 {interp_method.upper()} 路径插值...\n")
         log.flush()
 
