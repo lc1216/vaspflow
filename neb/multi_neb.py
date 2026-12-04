@@ -233,7 +233,9 @@ def retune_slurm_script(script, ntasks, cpus_per_task=None, gpus=None, cores=Non
             continue                          # 全部丢弃，稍后统一插入
         # mpirun -np <写死的数字> 会绕过 SBATCH 核数 -> 统一成 $SLURM_NTASKS
         if re.search(r"mpirun\b[^\n]*\s-(?:np|n)\s+\d+", line):
-            out.append(re.sub(r"(-(?:np|n)\s+)\d+", r"\1$SLURM_NTASKS", line))
+            line = re.sub(r"(-(?:np|n)\s+)\d+", r"\1$SLURM_NTASKS", line)
+            out.append('echo "MPI ranks (SLURM_NTASKS): $SLURM_NTASKS"')
+            out.append(line)
             continue
         # OMP 线程跟随 SLURM_CPUS_PER_TASK
         if re.match(r"^\s*export\s+OMP_NUM_THREADS", line) and cpus_per_task:
