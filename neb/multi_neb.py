@@ -604,8 +604,16 @@ def run_multi_neb_workflow(args=None):
         elif not a.startswith("-") and a.strip():
             work_name = a.strip()
             break
-    work_dir = base_dir / work_name
-    work_dir.mkdir(parents=True, exist_ok=True)
+    # 当前目录本身已经是 NEB 工作目录（已有 IS/TS_n/FS）时，就地工作，不再套一层
+    if len(scan_existing_endpoints(base_dir)) >= 2:
+        work_dir = base_dir
+        work_name = base_dir.name or "neb_multi"
+        print(f"[i] 当前目录已含端点（{work_name}/），就地续算，不再创建子目录")
+    elif (base_dir / work_name).resolve() == base_dir:
+        work_dir = base_dir
+    else:
+        work_dir = base_dir / work_name
+        work_dir.mkdir(parents=True, exist_ok=True)
     root_dir = work_dir                      # 之后所有产物都写进这里
     log_file = root_dir / "multi_neb_daemon.log"
 
@@ -616,14 +624,15 @@ def run_multi_neb_workflow(args=None):
 
     # ---- 资源检测：CPU 核数 / GPU 张数，并让用户确认用多少 ----
     hw = detect_node_resources()
-    n_state_hint = len(scan_existing_endpoints(work_dir, base_dir))
-    rec = recommend_neb_layout(max(2, n_state_hint), hw["cores"], hw["gpus"])
+    # 一个 NEB 作业里的构型数 = IMAGES + 2 = n_replicas（默认 7），与端点数无关
+    n_conf_hint = 7
+    rec = recommend_neb_layout(n_conf_hint, hw["cores"], hw["gpus"])
     print(f"[*] 节点资源: {hw['node'] or '本地'}  {hw['cores']} 核"
           f"{'，' + str(hw['gpus']) + ' × ' + (hw['gpu_model'] or 'GPU') if hw['gpus'] else '（未检测到 GPU）'}")
     print(f"    NEB 每个 sbatch 作业会跑「构型数 = IMAGES + 2」个构型，")
     print(f"    推荐: 每构型 1 个 MPI rank，GPU 尽量每构型 1 张，CPU 平均分。")
     if hw["gpus"] > 0:
-        gpu_default = min(hw["gpus"], max(2, n_state_hint))
+        gpu_default = min(hw["gpus"], n_conf_hint)
         raw = input(f"  [?] 使用几张 GPU (1-{hw['gpus']}, 回车默认 {gpu_default}): ").strip()
         try:
             neb_gpus = int(raw) if raw else gpu_default
@@ -633,9 +642,9 @@ def run_multi_neb_workflow(args=None):
     else:
         neb_gpus = 0
         print("    [i] 没有 GPU，将用纯 CPU 运行")
-    cpu_default = max(1, hw["cores"] // max(2, n_state_hint))
+    cpu_default = max(1, hw["cores"] // n_conf_hint)
     raw = input(f"  [?] 每个 rank 的 CPU 线程数 (回车默认 {cpu_default} = {hw['cores']} 核 / "
-                f"{max(2, n_state_hint)} 构型): ").strip()
+                f"{n_conf_hint} 构型): ").strip()
     try:
         neb_cpt = int(raw) if raw else cpu_default
     except ValueError:
