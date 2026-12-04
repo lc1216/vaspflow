@@ -1220,6 +1220,9 @@ def run_cdd3_workflow(args=None):
     task_sel = None
     dopant_sel = None
     nmol_sel = None
+    dopant_sel = []        # 三个任务的变量统一在这里初始化，避免分支未走到时未绑定
+    sites_sel = None
+    formula_sel = ""
     ref_sel = None          # 掺位点比对用的未掺杂参考目录
     radius_sel = 1.6        # 球内电荷转移的积分半径（Å）
     for a in args:
@@ -1419,7 +1422,7 @@ def run_cdd3_workflow(args=None):
     for d in dirs:
         got = build_one(d, submit=submit, task=task_sel,
                         dopants=dopant_sel, nmol=nmol_sel, sites=sites_sel,
-        formula=(formula_sel if task_sel == TASK_MOLECULE else None))
+                        formula=(formula_sel if task_sel == TASK_MOLECULE else None))
         if got is not None:
             built.append(got)
     print(f"\n[√] 准备了 {len(built)} 个 cdd 目录")
