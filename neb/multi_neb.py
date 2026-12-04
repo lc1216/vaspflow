@@ -276,9 +276,9 @@ def retune_existing_scripts(root_dir, images_count=None, gpus=None, cpus_per_tas
                 if clean.upper().startswith("IMAGES"):
                     m = re.search(r"=\s*(\d+)", clean)
                     if m:
-                        n_conf = int(m.group(1)) + 2
+                        n_conf = int(m.group(1))   # IMAGES 本身，不是 +2
         if n_conf is None:
-            n_conf = (images_count + 2) if images_count else None
+            n_conf = images_count if images_count else None
         if not n_conf:
             continue
         cpt = cpus_per_task or (max(1, cores // n_conf) if cores else None)
@@ -287,8 +287,13 @@ def retune_existing_scripts(root_dir, images_count=None, gpus=None, cpus_per_tas
     return done
 
 
-def check_neb_script_layout(script, n_conf):
-    """检查 NEB 脚本的 rank 数是否合法 -> (ok, ntasks, message)。"""
+def check_neb_script_layout(script, n_images):
+    """检查 NEB 脚本的 rank 数是否合法（必须是 IMAGES 的整数倍）。
+
+    VASP 实测规则：rank 数分给 IMAGES 个可动像，端点由主 rank 处理，
+    所以 ntasks 必须是 IMAGES 的整数倍，给 IMAGES+2 会报 M_divide。
+    -> (ok, ntasks, message)
+    """
     script = Path(script)
     if not script.is_file():
         return False, None, "脚本不存在"
@@ -303,12 +308,12 @@ def check_neb_script_layout(script, n_conf):
         return False, None, "脚本里没有 #SBATCH --ntasks-per-node"
     if hard is not None:
         return False, ntasks, f"mpirun 里写死了 -np {hard}（会覆盖 Slurm 分配），已改为 $SLURM_NTASKS 后重试"
-    if ntasks < n_conf:
-        return False, ntasks, (f"ntasks={ntasks} < 构型数 {n_conf}，VASP 会报 "
-                               f"'M_divide: can not subdivide {n_conf} nodes by {ntasks}'")
-    if ntasks % n_conf:
-        return False, ntasks, f"ntasks={ntasks} 不是构型数 {n_conf} 的整数倍"
-    return True, ntasks, f"ntasks={ntasks} = {n_conf} × {ntasks // n_conf}"
+    if ntasks < n_images:
+        return False, ntasks, (f"ntasks={ntasks} < IMAGES({n_images})，VASP 至少需要 {n_images} 个 rank")
+    if ntasks % n_images:
+        return False, ntasks, (f"ntasks={ntasks} 不是 IMAGES({n_images}) 的整数倍 —— "
+                               f"VASP 会报 'M_divide: can not subdivide {ntasks} nodes by {n_images}'")
+    return True, ntasks, f"ntasks={ntasks} = IMAGES({n_images}) × {ntasks // n_images}"
 
 
 def _state_sort_key(name):
@@ -518,7 +523,7 @@ def _daemon_multi_neb_loop(root_dir, state_names, stage_tuples, spring_val, nsw_
                     if _c.upper().startswith("IMAGES"):
                         _m = re.search(r"=\s*(\d+)", _c)
                         if _m:
-                            _n_conf = int(_m.group(1)) + 2
+                            _n_conf = int(_m.group(1))   # 规则是 IMAGES 的倍数
             if _n_conf:
                 ok_layout, nt, msg = check_neb_script_layout(neb_slurm, _n_conf)
                 log.write(f"    [{'√' if ok_layout else '!'}] {msg}\n")
@@ -659,13 +664,14 @@ def run_multi_neb_workflow(args=None):
 
     # ---- 资源检测：CPU 核数 / GPU 张数，并让用户确认用多少 ----
     hw = detect_node_resources()
-    # 一个 NEB 作业里的构型数 = IMAGES + 2 = n_replicas（默认 7），与端点数无关
-    n_conf_hint = 7
+    # 实测：VASP 把 rank 分给 IMAGES 个可动像 -> rank 数必须 IMAGES 的倍数
+    n_conf_hint = 5          # 默认 IMAGES = 5（n_replicas 7 - 2）
     rec = recommend_neb_layout(n_conf_hint, hw["cores"], hw["gpus"])
     print(f"[*] 节点资源: {hw['node'] or '本地'}  {hw['cores']} 核"
           f"{'，' + str(hw['gpus']) + ' × ' + (hw['gpu_model'] or 'GPU') if hw['gpus'] else '（未检测到 GPU）'}")
-    print(f"    NEB 每个 sbatch 作业会跑「构型数 = IMAGES + 2」个构型，")
-    print(f"    推荐: 每构型 1 个 MPI rank，GPU 尽量每构型 1 张，CPU 平均分。")
+    print(f"    VASP 的 NEB 把 MPI rank 分给 IMAGES={n_conf_hint} 个可动像（端点由主 rank 处理），")
+    print(f"    所以 ntasks 必须是 {n_conf_hint} 的整数倍；给 IMAGES+2 会报 M_divide。")
+    print(f"    推荐: 每像 1 rank（ntasks={n_conf_hint}），GPU 尽量每像 1 张，CPU 平均分。")
     if hw["gpus"] > 0:
         gpu_default = min(hw["gpus"], n_conf_hint)
         raw = input(f"  [?] 使用几张 GPU (1-{hw['gpus']}, 回车默认 {gpu_default}): ").strip()

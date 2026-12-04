@@ -572,7 +572,7 @@ neb_multi/
 
 | 项 | 规则 |
 |---|---|
-| `--ntasks-per-node` | = 构型数 = `IMAGES + 2`（每构型 1 rank，不能更少）|
+| `--ntasks-per-node` | **必须是 `IMAGES` 的整数倍**（实测：VASP 把 rank 分给 IMAGES 个可动像，端点由主 rank 处理）；给 `IMAGES+2` 会报 `M_divide: can not subdivide N nodes by 5` |
 | `--gres=gpu:N` | N ≤ 构型数；N = 构型数时每像独占 1 卡，N 小时多像共享 |
 | `--cpus-per-task` | = ⌊节点核数 / 构型数⌋，且总数不超过节点核数 |
 

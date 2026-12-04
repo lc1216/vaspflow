@@ -236,20 +236,21 @@ def run_neb2_workflow(args=None, auto_mode=False, n_replicas=7, interp_method='l
             match = task_pattern.match(line)
             if match:
                 current_tasks = int(match.group(2))
-                # VASP 把 MPI rank 均分给「所有构型」= IMAGES + 2（两个端点 + 中间像），
-                # 所以核数要对齐到 n_conf 的整数倍，且至少要 n_conf 个（每构型 1 rank）。
-                n_conf = images_count + 2
+                # 实测：VASP 把 MPI rank 分给 IMAGES 个可动像（端点由主 rank 处理），
+                # 因此 rank 数必须是 IMAGES 的整数倍，且至少 IMAGES 个。
+                # 给 7 个（IMAGES+2）会报 M_divide: can not subdivide 7 nodes by 5。
+                n_conf = images_count
                 k = max(1, current_tasks // n_conf)
                 new_tasks = n_conf * k
                 modified_slurm.append(f"{match.group(1)}{new_tasks}{match.group(3)}\n")
                 if new_tasks != current_tasks:
                     print(f"  [+] [算力对齐] {current_tasks} 核 ➡️ {new_tasks} 核 "
-                          f"= {n_conf} 构型 × {k} rank")
+                          f"= IMAGES({n_conf}) × {k} rank")
                 else:
-                    print(f"  [i] 核数 {current_tasks} 已是 {n_conf} 构型 × {k} rank")
+                    print(f"  [i] 核数 {current_tasks} 已是 IMAGES({n_conf}) × {k} rank")
                 if k == 1 and n_conf > 1:
-                    print(f"      提示: 每个构型只有 1 个 MPI rank，建议配合 --gres=gpu:{n_conf}"
-                          f" 与 --cpus-per-task=<每卡线程数>")
+                    print(f"      提示: VASP 要求 rank 数是 IMAGES({n_conf}) 的整数倍；"
+                          f"建议 --gres=gpu:{n_conf} 与 --cpus-per-task=<每卡线程数>")
                 continue
             modified_slurm.append(line)
         with open(path_base / "vasp_slurm.sh", 'w') as sf:
