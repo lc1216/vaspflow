@@ -210,50 +210,29 @@ def recommend_neb_layout(n_conf, cores, gpus):
 
 
 def retune_slurm_script(script, ntasks, cpus_per_task=None, gpus=None, cores=None):
-    """把 vasp_slurm.sh 的 #SBATCH 资源行改成给定配置（缺的行会补上）。"""
+    """把 vasp_slurm.sh 的资源行改成给定配置。
+
+    关键点：Slurm 里 `-n` / `--ntasks`（总任务数）优先于 `--ntasks-per-node`，
+    脚本里若残留多个 tasks 行，会被旧值覆盖。所以这里**删掉所有** tasks 相关行，
+    再插入唯一一条规范行；cpus-per-task 与 gres 同理。
+    """
     script = Path(script)
     if not script.is_file():
         return False
     lines = script.read_text(encoding="utf-8", errors="ignore").splitlines()
-    out = []
-    seen = {"ntasks": False, "cpus": False, "gres": False}
 
-    def _set(line, key, value):
-        nonlocal seen
-        key_pat = {
-            "ntasks": r"--ntasks-per-node|--ntasks|-n\b",
-            "cpus": r"--cpus-per-task|-c\b",
-            "gres": r"--gres=gpu",
-        }[key]
-        m = re.match(rf"^(\s*#SBATCH\s+)(?:{key_pat})(\s*=?\s*)(\S+)(.*)$", line)
-        if not m:
-            return None
-        seen[key] = True
-        return f"{m.group(1)}{m.group(0).split()[1].split('=')[0]}={value}{m.group(4)}"
+    pat_ntasks = re.compile(r"^\s*#SBATCH\s+(?:--ntasks-per-node|--ntasks|-n)\b")
+    pat_cpus = re.compile(r"^\s*#SBATCH\s+(?:--cpus-per-task|-c)\b")
+    pat_gres = re.compile(r"^\s*#SBATCH\s+--gres\b")
 
-    # 统一成 key=value 形式，最稳
-    key_name = {"ntasks": "--ntasks-per-node", "cpus": "--cpus-per-task", "gres": "--gres"}
-    key_pat = {
-        "ntasks": r"^\s*#SBATCH\s+(?:--ntasks-per-node|--ntasks|-n)\b",
-        "cpus": r"^\s*#SBATCH\s+(?:--cpus-per-task|-c)\b",
-        "gres": r"^\s*#SBATCH\s+--gres\b",
-    }
-    values = {"ntasks": ntasks, "cpus": cpus_per_task, "gres": f"gpu:{gpus}" if gpus else None}
-
+    out, insert_at = [], None
     for line in lines:
-        replaced = False
-        for key in ("ntasks", "cpus", "gres"):
-            if values[key] is None:
-                continue
-            if re.match(key_pat[key], line):
-                out.append(f"#SBATCH {key_name[key]}={values[key]}")
-                seen[key] = True
-                replaced = True
-                break
-        if replaced:
-            continue
-        # mpirun -np <写死的数字> 会绕过 SBATCH 的核数 -> 统一成 $SLURM_NTASKS
-        if re.search(r"mpirun\b.*\s-(?:np|n)\s+\d+", line):
+        if pat_ntasks.match(line) or pat_cpus.match(line) or pat_gres.match(line):
+            if insert_at is None:
+                insert_at = len(out)          # 记住第一条资源行的位置
+            continue                          # 全部丢弃，稍后统一插入
+        # mpirun -np <写死的数字> 会绕过 SBATCH 核数 -> 统一成 $SLURM_NTASKS
+        if re.search(r"mpirun\b[^\n]*\s-(?:np|n)\s+\d+", line):
             out.append(re.sub(r"(-(?:np|n)\s+)\d+", r"\1$SLURM_NTASKS", line))
             continue
         # OMP 线程跟随 SLURM_CPUS_PER_TASK
@@ -262,17 +241,17 @@ def retune_slurm_script(script, ntasks, cpus_per_task=None, gpus=None, cores=Non
             continue
         out.append(line)
 
-    # 缺的行插到第一个 #SBATCH 之后
-    missing = []
-    if not seen["ntasks"]:
-        missing.append(f"#SBATCH --ntasks-per-node={values['ntasks']}")
-    if values["cpus"] and not seen["cpus"]:
-        missing.append(f"#SBATCH --cpus-per-task={values['cpus']}")
-    if values["gres"] and not seen["gres"]:
-        missing.append(f"#SBATCH --gres={values['gres']}")
-    if missing:
-        idx = next((i for i, l in enumerate(out) if l.startswith("#SBATCH")), 0)
-        out[idx:idx] = missing
+    block = [f"#SBATCH --ntasks-per-node={ntasks}"]
+    if cpus_per_task:
+        block.append(f"#SBATCH --cpus-per-task={cpus_per_task}")
+    if gpus:
+        block.append(f"#SBATCH --gres=gpu:{gpus}")
+
+    if insert_at is None:
+        # 没有资源行：插到最后一个 #SBATCH 之后
+        last = max((i for i, l in enumerate(out) if l.startswith("#SBATCH")), default=0)
+        insert_at = last + 1
+    out[insert_at:insert_at] = block
 
     script.write_text("\n".join(out) + "\n", encoding="utf-8")
     return True
