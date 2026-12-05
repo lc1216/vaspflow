@@ -414,7 +414,7 @@ def ask_compression(planned_bytes, log=print, interactive=True):
 
 
 def pack_multi(root: Path, levels_map: dict, filenames, out_name=None, log=print,
-               compress=None, out_dir=None):
+               compress=None, out_dir=None, out_tag=None):
     """跨多个层级打包指定文件名（mode 2）。
 
     levels_map: {depth: [dirs...]}
@@ -447,7 +447,8 @@ def pack_multi(root: Path, levels_map: dict, filenames, out_name=None, log=print
         depths = "-".join(str(d) for d in sorted(levels_map))
         _ext = ".tar" if mode_name == "none" else (
             ".tar.zst" if mode_name == "zstd" else ".tar.gz")
-        out_name = f"{base}_depth{depths}{_ext}"
+        prefix = f"{out_tag}_" if out_tag else ""
+        out_name = f"{prefix}{base}_depth{depths}{_ext}"
     out = (Path(out_dir) if out_dir else root) / out_name
     log("")
     log(f"[*] 计划打包 {len(targets)} 个文件，原始合计 {_fmt(planned)}：")
@@ -563,6 +564,9 @@ def _pack_main(args=None):
         return 1
 
     out_dir = Path(".").resolve()      # 压缩包统一放在「执行命令的当前目录」
+    # 指定了某个子文件夹时，压缩包名带上该文件夹名（如 CeO3_v2_CHGCAR_depth0.tar.gz）
+    _root_abs, _cwd_abs = root.resolve(), Path(".").resolve()
+    tag = _root_abs.name if _root_abs != _cwd_abs else ""
     levels = scan_levels(root, max_depth=5, min_dirs=2)
     if not levels:
         print("[-] 没有任何一层的目录拥有共同文件")
@@ -632,7 +636,7 @@ def _pack_main(args=None):
                 print("    未选择文件，退出")
                 return 0
         return pack_multi(root, levels_map, names_sel, out_name, log=print,
-                          compress=compress_sel, out_dir=out_dir)
+                          compress=compress_sel, out_dir=out_dir, out_tag=tag)
 
     # 选层级
     if depth is None:
@@ -738,7 +742,8 @@ def _pack_main(args=None):
             base += "_merged"
         _ext = ".tar" if _mode == "none" else (
             ".tar.zst" if _mode == "zstd" else ".tar.gz")
-        out_name = f"{base}_depth{depth}{_ext}"
+        prefix = f"{tag}_" if tag else ""
+        out_name = f"{prefix}{base}_depth{depth}{_ext}"
     out = (Path(out_dir) if out_dir else root) / out_name
 
     total, packed, missing_all = 0, 0, []
