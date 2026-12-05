@@ -249,6 +249,10 @@ def retune_slurm_script(script, ntasks, cpus_per_task=None, gpus=None, cores=Non
                 out.append('echo "MPI ranks (SLURM_NTASKS): $SLURM_NTASKS"')
                 out.append(f"mpirun -np $SLURM_NTASKS {exe}{redir}")
             continue
+        # VASP_EXE 必须 export：mpirun 的 bash -c 子进程要靠环境变量拿到它
+        if re.match(r"^\s*VASP_EXE\s*=", line) and not line.lstrip().startswith("export"):
+            out.append(re.sub(r"^(\s*)VASP_EXE\s*=", r"\1export VASP_EXE=", line))
+            continue
         # OMP 线程跟随 SLURM_CPUS_PER_TASK
         if re.match(r"^\s*export\s+OMP_NUM_THREADS", line) and cpus_per_task:
             out.append("export OMP_NUM_THREADS=${SLURM_CPUS_PER_TASK:-%d}" % cpus_per_task)
