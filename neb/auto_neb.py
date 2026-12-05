@@ -345,8 +345,13 @@ def _node_mem_gb():
 
 def run_auto_neb_workflow(args=None):
     root_dir = Path(".").resolve()
-    neb_dir = root_dir / "neb"
-    neb_dir.mkdir(exist_ok=True)
+    # 当前目录本身已经是 NEB 工作目录（含 IS/FS）时不要再生一层 neb/
+    if (root_dir / "IS").is_dir() and (root_dir / "FS").is_dir():
+        neb_dir = root_dir
+        print(f"[i] 当前目录已是 NEB 工作目录（含 IS/FS），就地执行，不再嵌套 neb/")
+    else:
+        neb_dir = root_dir / "neb"
+        neb_dir.mkdir(exist_ok=True)
     log_file = neb_dir / "neb_daemon.log"
 
     print("\n" + "=" * 90)
