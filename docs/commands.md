@@ -584,6 +584,7 @@ python vaspflow.py pack A B --depth=2 --name=LOCPOT --list
 - 压缩包名**带上被指定的文件夹名**：`pack CeO3_v2` → `CeO3_v2_CHGCAR_depth0.tar.gz`；不带目录（打包当前目录）时无前缀。
 - 压缩包输出到**执行命令时的当前目录**。
 - 扫描层级包含 `depth 0`（体系目录自身），因此 `CeO3_v2/CHGCAR` 这类文件可选。
+- 一个层级要有 **≥2 个目录**（且它们有同名文件）才会被列出；只有 1 个目录的层级（如 `CeO3_v2/cdd`，本身又只有子目录）默认跳过。需要放开时加 `--min-dirs=1`。
 
 ### `neb`
 **执行**：母版目录执行，**交互式**（自选 Linear / IDPP 插值算法）。

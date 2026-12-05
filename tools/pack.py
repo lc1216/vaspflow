@@ -50,7 +50,8 @@ def scan_levels(root: Path, max_depth=5, min_dirs=2):
             continue
         cand = candidate_files(dirs)
         # 至少要有 2 个目录共享同一个文件，才算"可打包的层级"
-        if not cand or max(cand.values()) < 2:
+        need = 1 if min_dirs <= 1 else 2
+        if not cand or max(cand.values()) < need:
             continue
         out.append((d, dirs, cand))
     return out
@@ -500,6 +501,7 @@ def _pack_main(args=None):
     compress_sel = None      # none / fast / gzip / pigz / zstd
     levels_sel = None        # multi 模式的层级列表
     roots = []               # 可指定多个文件夹：逐个独立打包
+    min_dirs = 2             # 一个层级至少几个目录才算可打包（--min-dirs=1 放开）
     for a in args:
         if a.startswith("--depth="):
             _raw = a.split("=", 1)[1]
@@ -528,6 +530,11 @@ def _pack_main(args=None):
             mode_sel = "multi"
         elif a in ("--single",):
             mode_sel = "single"
+        elif a.startswith("--min-dirs="):
+            try:
+                min_dirs = max(1, int(a.split("=", 1)[1]))
+            except ValueError:
+                pass
         elif a in ("--list", "--dry-run", "-l"):
             list_only = True
         elif a == "--merge-csv":
@@ -567,7 +574,7 @@ def _pack_main(args=None):
     # 指定了某个子文件夹时，压缩包名带上该文件夹名（如 CeO3_v2_CHGCAR_depth0.tar.gz）
     _root_abs, _cwd_abs = root.resolve(), Path(".").resolve()
     tag = _root_abs.name if _root_abs != _cwd_abs else ""
-    levels = scan_levels(root, max_depth=5, min_dirs=2)
+    levels = scan_levels(root, max_depth=5, min_dirs=min_dirs)
     if not levels:
         print("[-] 没有任何一层的目录拥有共同文件")
         return 1
