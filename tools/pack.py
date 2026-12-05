@@ -626,12 +626,36 @@ def _pack_main(args=None):
             for d in levels_map.values():
                 for x in d:
                     pool |= set(candidate_files([x]))
-            print(f"\n[*] 这些层级里出现过的文件（去重，共 {len(pool)} 个）：")
             ordered = sorted(pool)
-            for i in range(0, len(ordered), 6):
-                print("      " + "  ".join(ordered[i:i + 6]))
-            _nraw = input("\n  [?] 要打包的文件名（空格或逗号分隔，如 CHGCAR POSCAR）: ").strip()
-            names_sel = [x for x in _raw_split(_nraw) if x]
+            width = len(str(len(ordered)))
+            print(f"\n[*] 这些层级里出现过的文件（去重，共 {len(ordered)} 个）：")
+            for i, fn in enumerate(ordered, 1):
+                print(f"      {i:>{width}}  {fn}")
+            print("      提示：可输入序号（如 2 5、2-5）、文件名，或 all 全选")
+            _nraw = input("\n  [?] 要打包的文件（序号或名字，空格/逗号分隔，all 全选）: ").strip()
+            if _nraw.lower() == "all":
+                names_sel = ordered
+            else:
+                by_idx = {str(i): fn for i, fn in enumerate(ordered, 1)}
+                picked = []
+                for tok in _raw_split(_nraw):
+                    if "-" in tok:
+                        a, _sep, b = tok.partition("-")
+                        if a.isdigit() and b.isdigit():
+                            for k in range(int(a), int(b) + 1):
+                                if str(k) in by_idx:
+                                    picked.append(by_idx[str(k)])
+                            continue
+                    picked.append(by_idx.get(tok, tok))
+                seen = set()
+                names_sel = []
+                for fn in picked:
+                    if fn in pool and fn not in seen:
+                        seen.add(fn)
+                        names_sel.append(fn)
+                unknown = [x for x in picked if x not in pool]
+                if unknown:
+                    print(f"      [!] 忽略无效项: {' '.join(unknown)}")
             if not names_sel:
                 print("    未选择文件，退出")
                 return 0
