@@ -626,11 +626,30 @@ def _pack_main(args=None):
             for d in levels_map.values():
                 for x in d:
                     pool |= set(candidate_files([x]))
-            ordered = sorted(pool)
-            width = len(str(len(ordered)))
-            print(f"\n[*] 这些层级里出现过的文件（去重，共 {len(ordered)} 个）：")
+            # ---- 表格展示：每层一列，缺该文件显示 "-"，首列是序号 ----
+            col_depths = sorted(levels_map)
+            col_counts = {}
+            for _d in col_depths:
+                cnt = {}
+                for _dir in levels_map[_d]:
+                    for _fn, _c in candidate_files([_dir]).items():
+                        cnt[_fn] = cnt.get(_fn, 0) + _c
+                col_counts[_d] = cnt
+            ordered = sorted(set().union(*[set(c) for c in col_counts.values()]))
+            name_w = max([len(x) for x in ordered] + [8]) + 2
+            hdr = f"  {'#':>4}  {'文件':<{name_w}}"
+            for _d in col_depths:
+                hdr += f" {('depth ' + str(_d)):>10}"
+            print(f"\n[*] 可选文件（每层一列，数字=该层有几个目录含此文件，- 表示没有）：")
+            print(hdr)
+            print("  " + "-" * (len(hdr) - 2))
             for i, fn in enumerate(ordered, 1):
-                print(f"      {i:>{width}}  {fn}")
+                line = f"  {i:>4}  {fn:<{name_w}}"
+                for _d in col_depths:
+                    c = col_counts[_d].get(fn, 0)
+                    total = len(levels_map[_d])
+                    line += f" {((str(c) + '/' + str(total)) if c else '-'):>10}"
+                print(line)
             print("      提示：可输入序号（如 2 5、2-5）、文件名，或 all 全选")
             _nraw = input("\n  [?] 要打包的文件（序号或名字，空格/逗号分隔，all 全选）: ").strip()
             if _nraw.lower() == "all":
