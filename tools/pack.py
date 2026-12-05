@@ -22,7 +22,7 @@ def _safe_stat(p: Path):
         return None
 
 
-def scan_levels(root: Path, max_depth=5, min_dirs=2):
+def scan_levels(root: Path, max_depth=5, min_dirs=1, include_empty=True):
     """扫描出所有"可打包的层级"。
 
     对 depth = 1..max_depth，取该层的所有目录，若它们有共同文件（且目录数 >= min_dirs），
@@ -38,7 +38,7 @@ def scan_levels(root: Path, max_depth=5, min_dirs=2):
     out = []
     # depth 0：根目录自身（如 CeO3_v2/CHGCAR 这类直接放在体系目录下的文件）
     root_cand = candidate_files([root])
-    if root_cand:
+    if root_cand or include_empty:
         out.append((0, [root], root_cand))
     for d in range(1, max_depth + 1):
         pattern = "*/" * (d - 1) + "*"
@@ -51,9 +51,10 @@ def scan_levels(root: Path, max_depth=5, min_dirs=2):
         cand = candidate_files(dirs)
         # 至少要有 2 个目录共享同一个文件，才算"可打包的层级"
         need = 1 if min_dirs <= 1 else 2
-        if not cand or max(cand.values()) < need:
-            continue
-        out.append((d, dirs, cand))
+        if cand and max(cand.values()) >= need:
+            out.append((d, dirs, cand))
+        elif include_empty:
+            out.append((d, dirs, cand))
     return out
 
 
@@ -501,7 +502,7 @@ def _pack_main(args=None):
     compress_sel = None      # none / fast / gzip / pigz / zstd
     levels_sel = None        # multi 模式的层级列表
     roots = []               # 可指定多个文件夹：逐个独立打包
-    min_dirs = 2             # 一个层级至少几个目录才算可打包（--min-dirs=1 放开）
+    min_dirs = 1             # 默认每一层都列出（--min-dirs=N 可收紧）
     for a in args:
         if a.startswith("--depth="):
             _raw = a.split("=", 1)[1]
@@ -643,6 +644,9 @@ def _pack_main(args=None):
                         cnt[_fn] = cnt.get(_fn, 0) + _c
                 col_counts[_d] = cnt
             ordered = sorted(set().union(*[set(c) for c in col_counts.values()]))
+            if not ordered:
+                print("\n[-] 所选层级里都没有文件可打包。")
+                return 1
             name_w = max([len(x) for x in ordered] + [8]) + 2
             hdr = f"  {'#':>4}  {'文件':<{name_w}}"
             for _d in col_depths:
@@ -702,6 +706,9 @@ def _pack_main(args=None):
         return 1
     _d, dirs, cand = chosen_level
     print(f"\n[*] 使用 depth {depth}：{len(dirs)} 个目录，可选文件 {len(cand)} 个")
+    if not cand:
+        print(f"    该层（depth {depth}）的目录里没有可打包文件（可能只是容器目录）。")
+        return 1
 
     # 统计每个文件的大小与覆盖（覆盖不到的目录会被跳过，不影响打包）
     rows = []
