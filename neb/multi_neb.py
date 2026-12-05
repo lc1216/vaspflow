@@ -232,6 +232,9 @@ def retune_slurm_script(script, ntasks, cpus_per_task=None, gpus=None, cores=Non
             if insert_at is None:
                 insert_at = len(out)          # 记住第一条资源行的位置
             continue                          # 全部丢弃，稍后统一插入
+        # 每个 rank 绑定一张卡；不设的话所有 rank 挤 device 0，VASP 会报只检测到 1 张 GPU
+        if re.match(r"^\s*(?:mpirun|srun)\b", line) and "CUDA_VISIBLE_DEVICES" not in "\n".join(out):
+            out.append('export CUDA_VISIBLE_DEVICES=$(( ${SLURM_LOCALID:-0} % ${SLURM_GPUS_ON_NODE:-1} ))')
         # mpirun -np <写死的数字> 会绕过 SBATCH 核数 -> 统一成 $SLURM_NTASKS
         if re.search(r"mpirun\b[^\n]*\s-(?:np|n)\s+\d+", line):
             line = re.sub(r"(-(?:np|n)\s+)\d+", r"\1$SLURM_NTASKS", line)
