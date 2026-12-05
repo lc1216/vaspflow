@@ -472,6 +472,7 @@ def _pack_main(args=None):
     names_sel = None         # multi 模式的文件名列表
     compress_sel = None      # none / fast / gzip / pigz / zstd
     levels_sel = None        # multi 模式的层级列表
+    roots = []               # 可指定多个文件夹：逐个独立打包
     for a in args:
         if a.startswith("--depth="):
             _raw = a.split("=", 1)[1]
@@ -507,7 +508,22 @@ def _pack_main(args=None):
         elif a == "--no-merge-csv":
             merge_csv = False
         elif not a.startswith("-"):
-            root = Path(a)
+            roots.append(Path(a))
+
+    # ---- 多个文件夹：逐个独立处理，不触碰未指定的目录 ----
+    if len(roots) > 1:
+        flag_args = [x for x in args if x.startswith("-")]
+        print(f"\n[*] 指定了 {len(roots)} 个文件夹，将逐个独立打包（其余目录不受影响）：")
+        for r in roots:
+            print(f"      · {r}")
+        rc_all = 0
+        for idx, r in enumerate(roots, 1):
+            print(f"\n{'#' * 92}")
+            print(f"# [{idx}/{len(roots)}] {r}")
+            print(f"{'#' * 92}")
+            rc_all = _pack_main([str(r)] + flag_args) or rc_all
+        return rc_all
+    root = roots[0] if roots else Path(".")
 
     print("\n" + "=" * 92)
     print(f" 📦 VASPFLOW PACK: 层级扫描与打包  ➡️  {root.resolve()}")

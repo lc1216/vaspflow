@@ -558,6 +558,17 @@ python vaspflow.py cell --vdw=mbd      # 也接受短名：d3bj/d3zero/d2/ts/tsh
 
 ## 🧭 NEB 模块 — 过渡态橡皮筋能带寻径
 
+### `pack [文件夹...]` —— 指定目录打包，其余不受影响
+
+```bash
+python vaspflow.py pack                 # 打包当前目录
+python vaspflow.py pack 体系A           # 只打包 体系A
+python vaspflow.py pack 体系A 体系B     # 分别独立打包 A、B，其它目录完全不动
+python vaspflow.py pack A B --depth=2 --name=LOCPOT --list
+```
+
+多个文件夹时逐个独立扫描、独立生成压缩包，互不影响；未指定的目录不会被读取或修改。
+
 ### `neb`
 **执行**：母版目录执行，**交互式**（自选 Linear / IDPP 插值算法）。
 **作用**：NEB 全自动一键流水线。串联 `neb1` 与 `neb2`，后台静默双重守护。

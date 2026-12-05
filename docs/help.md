@@ -62,7 +62,7 @@
 * `sym_energy [目录名]` : `sym/` 母容器；产出 `CONTCARs_results.tar.gz`（别名 `symen`）
 ---
 ## 🧰 TOOL 模块（辅助工具）
-* `pack [根目录]`       : 层级扫描与打包；`--mode=single|multi`、`--depth=`、`--levels=`、`--name=`、`--out=`、`--no-compress`、`--list`
+* `pack [文件夹...]``       : 层级扫描与打包；`--mode=single|multi`、`--depth=`、`--levels=`、`--name=`、`--out=`、`--no-compress`、`--list`
 ---
 ## 🔬 ESC 模块
 > 电荷密度（chg / cdd）
