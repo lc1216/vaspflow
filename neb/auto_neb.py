@@ -277,24 +277,6 @@ def _jobs_in_dir(workdir):
     return found
 
 
-def cancel_path_jobs(neb_dir, interactive=True):
-    """取消 path/ 目录下残留的排队/运行作业，避免重复提交。"""
-    path_dir = Path(neb_dir) / "path"
-    jids = _jobs_in_dir(path_dir)
-    if not jids:
-        print(f"  [i] {path_dir.name}/ 下没有排队或运行中的作业")
-        return 0
-    print(f"  [!] 发现 {path_dir.name}/ 下仍有作业在队列中: {' '.join(jids)}")
-    if interactive:
-        ans = input("  [?] 取消这些作业以便重新提交 path？(Y/n, 回车默认 y): ").strip().lower()
-        if ans == "n":
-            print("  [i] 保留现有作业，本次不再重复提交 path")
-            return -1
-    subprocess.run(["scancel"] + jids)
-    print(f"  [√] 已取消: {' '.join(jids)}")
-    return len(jids)
-
-
 def _read_images_estimate(neb_dir):
     """估算本次 NEB 的 IMAGES：优先读已有 neb/path/INCAR，缺省按 5（n_replicas=7）。"""
     incar = Path(neb_dir) / "path" / "INCAR"
@@ -426,8 +408,10 @@ def run_auto_neb_workflow(args=None):
             print("    确需强行继续：export VASPFLOW_NEB_FORCE=1")
             return
         print("  [√] IS 与 FS 均已收敛，将直接更新 path")
-        if cancel_path_jobs(neb_dir) == -1:
-            print("  [i] 已有 path 作业在跑，本次退出（如需重建请先 scancel 再重跑）")
+        stale = _jobs_in_dir(neb_dir / "path")
+        if stale:
+            print(f"  [!] path/ 下仍有作业在队列中: {' '.join(stale)}")
+            print("      请先手动取消（scancel " + " ".join(stale) + "），再重新执行 neb")
             return
     else:
         run_neb1_workflow(args, target_base=neb_dir)
