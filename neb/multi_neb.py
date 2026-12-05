@@ -232,14 +232,22 @@ def retune_slurm_script(script, ntasks, cpus_per_task=None, gpus=None, cores=Non
             if insert_at is None:
                 insert_at = len(out)          # 记住第一条资源行的位置
             continue                          # 全部丢弃，稍后统一插入
-        # 每个 rank 绑定一张卡；不设的话所有 rank 挤 device 0，VASP 会报只检测到 1 张 GPU
-        if re.match(r"^\s*(?:mpirun|srun)\b", line) and "CUDA_VISIBLE_DEVICES" not in "\n".join(out):
-            out.append('export CUDA_VISIBLE_DEVICES=$(( ${SLURM_LOCALID:-0} % ${SLURM_GPUS_ON_NODE:-1} ))')
-        # mpirun -np <写死的数字> 会绕过 SBATCH 核数 -> 统一成 $SLURM_NTASKS
-        if re.search(r"mpirun\b[^\n]*\s-(?:np|n)\s+\d+", line):
-            line = re.sub(r"(-(?:np|n)\s+)\d+", r"\1$SLURM_NTASKS", line)
-            out.append('echo "MPI ranks (SLURM_NTASKS): $SLURM_NTASKS"')
-            out.append(line)
+        # mpirun：核数统一成 $SLURM_NTASKS，并改成「每 rank 绑一张卡」的包装。
+        # 脚本级 export 只执行一次、被所有 rank 继承 -> 全挤 device 0（GPU0 显存爆满、其它卡空闲）。
+        if re.match(r"^\s*(mpirun|srun)\b", line):
+            mm = re.search(r"(>\s*\S+)\s*$", line)
+            redir = f" {mm.group(1)}" if mm else ""
+            m_exe = re.search(r"(\$\{?VASP_EXE\}?|/\S*vasp\S*)", line)
+            exe = m_exe.group(1) if m_exe else "$VASP_EXE"
+            if gpus:
+                out.append('echo "MPI ranks (SLURM_NTASKS): $SLURM_NTASKS, GPUs: '
+                           '${SLURM_GPUS_ON_NODE:-1}"')
+                out.append("mpirun -np $SLURM_NTASKS bash -c "
+                           "'export CUDA_VISIBLE_DEVICES=$(( ${OMPI_COMM_WORLD_LOCAL_RANK:-0} "
+                           "% ${SLURM_GPUS_ON_NODE:-1} )); exec " + exe + "'" + redir)
+            else:
+                out.append('echo "MPI ranks (SLURM_NTASKS): $SLURM_NTASKS"')
+                out.append(f"mpirun -np $SLURM_NTASKS {exe}{redir}")
             continue
         # OMP 线程跟随 SLURM_CPUS_PER_TASK
         if re.match(r"^\s*export\s+OMP_NUM_THREADS", line) and cpus_per_task:
