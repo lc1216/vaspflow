@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 import os
+import json
 import sys
 import re
 import time
@@ -188,6 +189,13 @@ def _daemon_neb_supervision_loop(neb_dir, is_jid, fs_jid, spring_val, nsw_val, i
 
         log.write(f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] 阶段 3: 正在向集群提交 neb/path 寻径任务...\n")
         # 按 IMAGES 与用户选择的 CPU/GPU/内存重调脚本，避免超核（PartitionConfig）
+        try:
+            cfg = json.loads((Path(neb_dir) / ".neb_resources.json").read_text(encoding="utf-8"))
+            neb_gpus = cfg.get("gpus", neb_gpus) or neb_gpus
+            neb_cpt = cfg.get("cpt", neb_cpt) or neb_cpt
+            neb_mem = cfg.get("mem", neb_mem) or neb_mem
+        except Exception:
+            pass
         try:
             n_img = _read_images_estimate(neb_dir)
             retune_slurm_script(path_dir / "vasp_slurm.sh", n_img, neb_cpt,
@@ -450,6 +458,12 @@ def run_auto_neb_workflow(args=None):
     # ---- CPU / GPU / 内存：按服务器配置推荐并让用户确认 ----
     rd = _read_images_estimate(neb_dir)
     neb_gpus, neb_cpt, neb_mem = ask_resources(rd)
+    try:
+        (neb_dir / ".neb_resources.json").write_text(json.dumps(
+            {"gpus": neb_gpus, "cpt": neb_cpt, "mem": neb_mem, "images": rd}),
+            encoding="utf-8")
+    except OSError:
+        pass
     print("-" * 70)
 
     # 提交 IS 和 FS 任务（复用模式下它们已收敛，不再提交）
