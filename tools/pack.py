@@ -391,6 +391,28 @@ def _add_with_progress(tf, path, arcname, update):
         tf.addfile(info, _CountingReader(fh, update, arcname))
 
 
+def ask_compression(planned_bytes, log=print, interactive=True):
+    """在打包前询问压缩方式（位于流程末尾的选择项，而非命令行参数）。
+
+    返回 none / fast / gzip / pigz / zstd。
+    """
+    size = _fmt_bytes(planned_bytes)
+    big = planned_bytes > 200 * 1024 * 1024
+    default = "fast" if big else "gzip"
+    if not interactive:
+        return default
+    log("")
+    log(f"[*] 压缩方式（原始合计 {size}）——")
+    log("      [1] gzip 6 级   体积最小，较慢")
+    log("      [2] gzip 1 级   快 2–3 倍，体积略大" + ("   ← 默认（数据量大）" if big else ""))
+    log("      [3] 不压缩      仅 tar，最快，体积最大")
+    log("      [4] pigz        多线程 gzip（需已安装 pigz）")
+    log("      [5] zstd        压缩比更高（需已安装 zstd）" + ("   ← 默认" if not big else ""))
+    pick = input(f"  [?] 选择压缩方式 (1-5, 回车默认 "
+                 f"{'2' if big else '1'}): ").strip() or ("2" if big else "1")
+    return {"1": "gzip", "2": "fast", "3": "none", "4": "pigz", "5": "zstd"}.get(pick, default)
+
+
 def pack_multi(root: Path, levels_map: dict, filenames, out_name=None, log=print,
                compress=None, out_dir=None):
     """跨多个层级打包指定文件名（mode 2）。
@@ -416,7 +438,7 @@ def pack_multi(root: Path, levels_map: dict, filenames, out_name=None, log=print
     sizes = [(p.stat().st_size, p, arc) for p, arc in targets]
     planned = sum(s for s, _p, _a in sizes)
     level = 1 if planned > 200 * 1024 * 1024 else 6
-    mode_name = compress or ("fast" if planned > 200 * 1024 * 1024 else "gzip")
+    mode_name = compress or ask_compression(planned, log=log)
     if mode_name == "fast":
         level, mode_name = 1, "gzip"
 
@@ -432,7 +454,7 @@ def pack_multi(root: Path, levels_map: dict, filenames, out_name=None, log=print
     for i, (s, p, arc) in enumerate(sizes, 1):
         log(f"      [{i}/{len(targets)}] {arc:<52s} {_fmt(s):>10s}")
     if planned > 200 * 1024 * 1024 and compress is None:
-        log("[i] 总量 >200 MB，默认 gzip 1 级；要更快可加 --no-compress 或 --compress=pigz")
+        log("[i] 总量 >200 MB，压缩方式已在上一步选择（默认 gzip 1 级）")
     _hint = {"none": "不压缩（最快）", "gzip": f"gzip {level} 级",
              "pigz": "pigz 多线程", "zstd": "zstd 多线程"}
     log(f"[*] 开始打包（{_hint.get(mode_name, mode_name)}）…")
@@ -706,7 +728,7 @@ def _pack_main(args=None):
                 except OSError:
                     pass
     _level = 1 if _planned > 200 * 1024 * 1024 else 6
-    _mode = compress_sel or ("fast" if _planned > 200 * 1024 * 1024 else "gzip")
+    _mode = compress_sel or ask_compression(_planned)
     if _mode == "fast":
         _level, _mode = 1, "gzip"
 
