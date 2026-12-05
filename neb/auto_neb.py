@@ -256,16 +256,15 @@ def _daemon_neb_supervision_loop(neb_dir, is_jid, fs_jid, spring_val, nsw_val, i
 
 
 def _jobs_in_dir(workdir):
-    """返回 WorkDir 等于给定目录的作业号列表（用 squeue + scontrol 双重判定）。"""
+    """返回 WorkDir 等于给定目录的作业号（不依赖 $USER，避免空变量漏查）。"""
     workdir = str(Path(workdir).resolve())
     found = []
     try:
-        out = subprocess.run(["squeue", "-h", "-u", os.environ.get("USER", ""),
-                              "-o", "%i"], capture_output=True, text=True, timeout=20).stdout
-        jids = [x.strip() for x in out.split() if x.strip().isdigit()]
+        out = subprocess.run(["squeue", "-h", "-o", "%i"],
+                             capture_output=True, text=True, timeout=20).stdout
     except Exception:
         return found
-    for jid in jids:
+    for jid in [x.strip() for x in out.split() if x.strip().isdigit()]:
         try:
             info = subprocess.run(["scontrol", "show", "job", jid],
                                   capture_output=True, text=True, timeout=20).stdout
