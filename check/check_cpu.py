@@ -119,7 +119,8 @@ def _top_jobs(limit=6):
             cpus = int(parts[3].strip())
         except ValueError:
             continue
-        rows.append((parts[0].strip(), parts[1].strip(), parts[2].strip(), cpus))
+        rows.append((parts[0].strip(), parts[1].strip(), parts[2].strip(),
+                     cpus, parts[4].strip()))
     rows.sort(key=lambda r: -r[3])
     return rows[:limit]
 
@@ -188,7 +189,9 @@ def run_check_cpu(args=None):
     if jobs:
         print()
         print(" 队列中的作业（NumCPUs）：")
-        for jid, name, state, cpus, nodelist in jobs:
+        for row in jobs:
+            jid, name, state, cpus = row[0], row[1], row[2], row[3]
+            nodelist = row[4] if len(row) > 4 else "?"
             print(f"   · {jid:<8s} {state:<4s} {cpus:>4d} 核  {name:<20s} {nodelist}")
 
     print("=" * 90)
