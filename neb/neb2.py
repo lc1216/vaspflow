@@ -3,6 +3,7 @@ import os
 import sys
 import re
 import shutil
+import subprocess
 from pathlib import Path
 import numpy as np
 
@@ -63,6 +64,21 @@ def show_neb_endpoint_diff(is_atoms, fs_atoms, threshold=0.8):
         print(f"  • 骨架平均弛豫 : {np.mean([r[5] for r in skeleton_records]):.4f} Å")
     print("=" * 90 + "\n")
     return diff_mic, displacements
+
+
+def _node_cpu_total():
+    """取本节点 CPU 总核数（优先 scontrol 的 CPUTot，退回 os.cpu_count()）。"""
+    cores = os.cpu_count() or 0
+    try:
+        node = subprocess.run(["hostname", "-s"], capture_output=True, text=True, timeout=10).stdout.strip()
+        out = subprocess.run(["scontrol", "show", "node", node or "localhost"],
+                             capture_output=True, text=True, timeout=10).stdout
+        m = re.search(r"CPUTot=(\d+)", out)
+        if m:
+            return int(m.group(1))
+    except Exception:
+        pass
+    return cores
 
 
 def run_neb2_workflow(args=None, auto_mode=False, n_replicas=7, interp_method='linear',
@@ -253,6 +269,34 @@ def run_neb2_workflow(args=None, auto_mode=False, n_replicas=7, interp_method='l
                           f"建议 --gres=gpu:{n_conf} 与 --cpus-per-task=<每卡线程数>")
                 continue
             modified_slurm.append(line)
+        # ---- 总核数校验：ntasks × cpus-per-task 不能超过节点核数 ----
+        # 超了 Slurm 会一直 PD 且 REASON=PartitionConfig（如 5×32=160 > 128 核）
+        cores = _node_cpu_total()
+        cpt_now = None
+        for line in modified_slurm:
+            m = re.match(r'^\s*#SBATCH\s+(?:--cpus-per-task|-c)\s*=?\s*(\d+)', line)
+            if m:
+                cpt_now = int(m.group(1))
+                break
+        tasks_now = None
+        for line in modified_slurm:
+            m = re.match(r'^\s*#SBATCH\s+(?:--ntasks-per-node|--ntasks|-n)\s*=?\s*(\d+)', line)
+            if m:
+                tasks_now = int(m.group(1))
+                break
+        if cores and tasks_now and cpt_now and tasks_now * cpt_now > cores:
+            cpt_new = max(1, cores // tasks_now)
+            fixed = []
+            for line in modified_slurm:
+                if re.match(r'^\s*#SBATCH\s+(?:--cpus-per-task|-c)\b', line):
+                    line = re.sub(r'(#SBATCH\s+(?:--cpus-per-task|-c)\s*=?\s*)\d+',
+                                  rf'\g<1>{cpt_new}', line)
+                fixed.append(line)
+            modified_slurm = fixed
+            print(f"  [+] [核数保护] ntasks {tasks_now} × cpus-per-task {cpt_now} = "
+                  f"{tasks_now * cpt_now} 超过节点 {cores} 核 -> cpus-per-task 改为 {cpt_new}"
+                  f"（{tasks_now} × {cpt_new} = {tasks_now * cpt_new}）")
+
         with open(path_base / "vasp_slurm.sh", 'w') as sf:
             sf.writelines(modified_slurm)
 
