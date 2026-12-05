@@ -27,6 +27,7 @@
 ## ⚙️ OPT 模块
 * `check gpu` : GPU 使用情况（总数/占用/进程）
 * `check cpu` : CPU 使用情况（物理核心/逻辑线程/占用）
+* `check slurm` : 当前 Slurm 任务与各自执行目录（`--all` 看全部用户）
 * `check [目录...]`     : 提交前自检 `POTCAR`/`POSCAR`/`INCAR`（别名 `chk`）
 * `cell [目录名]`       : 母版目录（需 `POSCAR`）；`ISIF=3` 变胞弛豫；给目录名则输出到该目录（别名 `i`）
 * `geo [目录名]`        : 母版目录；给目录名则输出到该目录

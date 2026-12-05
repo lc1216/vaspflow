@@ -68,12 +68,15 @@ def main():
         raise SystemExit(run_setup_workflow(args))
 
     elif cmd in ['check', 'chk', 'checkinp']:
-        from check import run_check_cli, run_check_gpu, run_check_cpu
+        from check import (run_check_cli, run_check_gpu, run_check_cpu,
+                           run_check_slurm)
         sub = (args[0].lower() if args else "")
         if sub in ('gpu', 'cuda', 'nvidia'):
             raise SystemExit(run_check_gpu(args[1:]))
         if sub in ('cpu', 'core', 'cores'):
             raise SystemExit(run_check_cpu(args[1:]))
+        if sub in ('slurm', 'job', 'jobs', 'queue', 'q'):
+            raise SystemExit(run_check_slurm(args[1:]))
         raise SystemExit(run_check_cli(args))
     elif cmd in ['check_gpu', 'gpucheck']:
         from check import run_check_gpu
@@ -81,6 +84,9 @@ def main():
     elif cmd in ['check_cpu', 'cpucheck']:
         from check import run_check_cpu
         raise SystemExit(run_check_cpu(args))
+    elif cmd in ['check_slurm', 'slurmcheck']:
+        from check import run_check_slurm
+        raise SystemExit(run_check_slurm(args))
 
     elif cmd in ['cell', 'i']:
         opt.run_cell_workflow(args)

@@ -5,6 +5,24 @@
 
 ---
 
+### `check slurm` —— 任务与执行地址
+
+```bash
+python vaspflow.py check slurm         # 本用户作业
+python vaspflow.py check slurm --all   # 全部用户
+```
+
+输出每个作业的 JOBID、状态、已运行时间、分区、节点、作业名，
+以及 **执行地址（WorkDir）**、提交脚本、资源（节点/任务/CPU/GRES）与标准输出路径：
+
+```
+ · 作业 202  [R] vasp_gpu_calc
+     地址   : /data1/vasp/In/nfpp/neb/path
+     类型   : NEB 路径段
+     脚本   : /data1/vasp/In/nfpp/neb/path/vasp_slurm.sh
+     资源   : 节点 1，任务 5，CPU 25，GRES gpu:2
+```
+
 ### `check gpu` / `check cpu` —— 服务器资源使用情况
 
 ```bash
