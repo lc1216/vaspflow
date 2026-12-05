@@ -87,6 +87,8 @@ def _dir_hint(workdir):
         return "差分电荷密度"
     if base == "cohp":
         return "COHP"
+    if base == "neb" or base.startswith("neb_multi"):
+        return "NEB 工作目录"
     if base:
         return base
     return "?"
