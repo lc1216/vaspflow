@@ -5,6 +5,34 @@
 
 ---
 
+### `check gpu` / `check cpu` —— 服务器资源使用情况
+
+```bash
+python vaspflow.py check gpu    # GPU 总量、哪些卡在忙、被谁占用
+python vaspflow.py check cpu    # 物理核心/逻辑线程、已用/空闲核数、各作业占核
+```
+
+输出示例（GPU）：
+
+```
+ 总 GPU 数     : 8 × NVIDIA A10
+ Slurm 分配    : 2 / 8 张（本节点 AllocTRES gres/gpu）
+ 正在使用      : 2 张（GPU0、GPU1），共 5 个进程
+
+ GPU  显存(已用/总量)      利用率  进程
+   0   18193 / 23028 MiB    100%    vasp_std×5（zyn:5）
+   1   0 / 23028 MiB        0%      —
+```
+
+输出示例（CPU）：
+
+```
+ 物理核心      : 64 个
+ 逻辑线程      : 128 个（超线程 2 线程/核）
+ Slurm 分配    : 25 / 128 核
+ 实时占用      : 26.3 核（20.5%），空闲 101.7 核
+```
+
 ## 通用约定
 
 **主入口**

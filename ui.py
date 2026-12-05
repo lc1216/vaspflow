@@ -246,7 +246,7 @@ class TaskSubmitter:
         if key in cls._CHECK_CACHE:
             return cls._CHECK_CACHE[key]
         try:
-            from checks import check_dir, format_issues
+            from check import check_dir, format_issues
             issues = check_dir(work_dir)
         except Exception:
             issues = []

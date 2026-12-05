@@ -1,0 +1,158 @@
+# -*- coding: utf-8 -*-
+"""`check gpu` —— 报告 GPU 总量、哪些卡在忙、被谁占用。
+
+数据来源：
+  * nvidia-smi  —— 真实卡数、显存、利用率、进程
+  * scontrol show node / squeue —— Slurm 视角的分配量（gres/gpu）
+
+没有 nvidia-smi 或不在 GPU 节点时，自动退回 Slurm 信息，不会报错。
+"""
+
+import os
+import re
+import subprocess
+
+
+def _run(cmd, timeout=20):
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True,
+                              timeout=timeout).stdout
+    except Exception:
+        return ""
+
+
+def _hostname():
+    return _run(["hostname", "-s"]).strip() or "localhost"
+
+
+def _slurm_node_info():
+    """-> dict(gres_total, gres_alloc, cpu_alloc, cpu_total)"""
+    info = {"gres_total": 0, "gres_alloc": 0, "cpu_alloc": 0, "cpu_total": 0}
+    out = _run(["scontrol", "show", "node", _hostname()])
+    m = re.search(r"Gres=(\S*)", out)
+    if m:
+        mg = re.search(r"gpu:[^:]*:(\d+)", m.group(1)) or re.search(r"gpu:(\d+)", m.group(1))
+        if mg:
+            info["gres_total"] = int(mg.group(1))
+    m = re.search(r"AllocTRES=([^\n]*)", out)
+    if m:
+        mg = re.search(r"gres/gpu=(\d+)", m.group(1))
+        if mg:
+            info["gres_alloc"] = int(mg.group(1))
+    m = re.search(r"CPUAlloc=(\d+)", out)
+    if m:
+        info["cpu_alloc"] = int(m.group(1))
+    m = re.search(r"CPUTot=(\d+)", out)
+    if m:
+        info["cpu_total"] = int(m.group(1))
+    return info
+
+
+def _gpu_table():
+    """-> (list of dicts, ok)"""
+    csv = _run(["nvidia-smi",
+                "--query-gpu=index,name,memory.used,memory.total,utilization.gpu",
+                "--format=csv,noheader,nounits"])
+    gpus = []
+    for line in csv.strip().splitlines():
+        parts = [p.strip() for p in line.split(",")]
+        if len(parts) < 5:
+            continue
+        try:
+            gpus.append({
+                "index": int(parts[0]),
+                "name": parts[1],
+                "mem_used": int(float(parts[2])),
+                "mem_total": int(float(parts[3])),
+                "util": int(float(parts[4])),
+                "procs": [],
+            })
+        except ValueError:
+            continue
+    return gpus
+
+
+def _gpu_processes(gpus):
+    """把 nvidia-smi 的进程表按 GPU 归类，并补上用户与命令名。"""
+    uuid_map = {}
+    csv = _run(["nvidia-smi", "--query-gpu=index,uuid", "--format=csv,noheader"])
+    for line in csv.strip().splitlines():
+        parts = [p.strip() for p in line.split(",")]
+        if len(parts) == 2:
+            uuid_map[parts[1]] = int(parts[0])
+    by_index = {g["index"]: g for g in gpus}
+
+    csv = _run(["nvidia-smi",
+                "--query-compute-apps=gpu_uuid,pid,process_name,used_memory",
+                "--format=csv,noheader"])
+    for line in csv.strip().splitlines():
+        parts = [p.strip() for p in line.split(",")]
+        if len(parts) < 4:
+            continue
+        uuid, pid, name, mem = parts[0], parts[1], parts[2], parts[3]
+        idx = uuid_map.get(uuid)
+        if idx is None or idx not in by_index:
+            continue
+        user = _run(["ps", "-o", "user=", "-p", pid]).strip() or "?"
+        by_index[idx]["procs"].append({
+            "pid": pid,
+            "name": os.path.basename(name),
+            "user": user,
+            "mem": mem,
+        })
+    return gpus
+
+
+def run_check_gpu(args=None):
+    """打印 GPU 使用报告；返回 0。"""
+    node = _hostname()
+    gpus = _gpu_processes(_gpu_table())
+    slurm = _slurm_node_info()
+
+    print("=" * 90)
+    print(f" 🎮 GPU 使用情况  ➡️  {node}")
+    print("-" * 90)
+
+    if not gpus:
+        print("  [-] 本节点未检测到 nvidia-smi 或没有可用的 GPU。")
+        if slurm["gres_total"]:
+            print(f"  [i] Slurm 记录本节点 GRES: gpu × {slurm['gres_total']}"
+                  f"（已分配 {slurm['gres_alloc']}）")
+        print("=" * 90)
+        return 0
+
+    total = len(gpus)
+    model = gpus[0]["name"]
+    in_use = [g for g in gpus if g["procs"] or g["mem_used"] > 0 or g["util"] > 0]
+    idle = [g for g in gpus if g not in in_use]
+    n_proc = sum(len(g["procs"]) for g in gpus)
+
+    print(f" 总 GPU 数     : {total} × {model}")
+    if slurm["gres_total"]:
+        print(f" Slurm 分配    : {slurm['gres_alloc']} / {slurm['gres_total']} 张"
+              f"（本节点 AllocTRES gres/gpu）")
+    print(f" 正在使用      : {len(in_use)} 张"
+          f"（{'、'.join('GPU' + str(g['index']) for g in in_use) if in_use else '无'}）"
+          f"，共 {n_proc} 个进程")
+    print(f" 空闲          : {len(idle)} 张"
+          f"（{'、'.join('GPU' + str(g['index']) for g in idle) if idle else '无'}）")
+    print()
+    print(f" {'GPU':>3}  {'显存(已用/总量)':>20}  {'利用率':>6}  进程")
+    print("-" * 90)
+    for g in gpus:
+        mem = f"{g['mem_used']} / {g['mem_total']} MiB"
+        if g["procs"]:
+            users = {}
+            names = {}
+            for p in g["procs"]:
+                users[p["user"]] = users.get(p["user"], 0) + 1
+                names[p["name"]] = names.get(p["name"], 0) + 1
+            desc = "、".join(f"{k}×{v}" for k, v in names.items())
+            who = "、".join(f"{k}:{v}" for k, v in users.items())
+            desc = f"{desc}（{who}）"
+        else:
+            desc = "—"
+        print(f" {g['index']:>3}  {mem:>20}  {str(g['util']) + '%':>6}  {desc}")
+    print("=" * 90)
+    print("  提示：GPU 全部 0% 但作业在跑 → 很可能没申请 --gres=gpu 或脚本未绑卡")
+    return 0

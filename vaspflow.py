@@ -68,8 +68,19 @@ def main():
         raise SystemExit(run_setup_workflow(args))
 
     elif cmd in ['check', 'chk', 'checkinp']:
-        from checks import run_check_cli
+        from check import run_check_cli, run_check_gpu, run_check_cpu
+        sub = (args[0].lower() if args else "")
+        if sub in ('gpu', 'cuda', 'nvidia'):
+            raise SystemExit(run_check_gpu(args[1:]))
+        if sub in ('cpu', 'core', 'cores'):
+            raise SystemExit(run_check_cpu(args[1:]))
         raise SystemExit(run_check_cli(args))
+    elif cmd in ['check_gpu', 'gpucheck']:
+        from check import run_check_gpu
+        raise SystemExit(run_check_gpu(args))
+    elif cmd in ['check_cpu', 'cpucheck']:
+        from check import run_check_cpu
+        raise SystemExit(run_check_cpu(args))
 
     elif cmd in ['cell', 'i']:
         opt.run_cell_workflow(args)
