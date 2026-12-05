@@ -209,7 +209,7 @@ def recommend_neb_layout(n_conf, cores, gpus):
     return {"ntasks": ranks, "cpus_per_task": cpt, "gpus": gpu_use}
 
 
-def retune_slurm_script(script, ntasks, cpus_per_task=None, gpus=None, cores=None):
+def retune_slurm_script(script, ntasks, cpus_per_task=None, gpus=None, cores=None, mem_gb=None):
     """把 vasp_slurm.sh 的资源行改成给定配置。
 
     关键点：Slurm 里 `-n` / `--ntasks`（总任务数）优先于 `--ntasks-per-node`，
@@ -224,10 +224,11 @@ def retune_slurm_script(script, ntasks, cpus_per_task=None, gpus=None, cores=Non
     pat_ntasks = re.compile(r"^\s*#SBATCH\s+(?:--ntasks-per-node|--ntasks|-n)\b")
     pat_cpus = re.compile(r"^\s*#SBATCH\s+(?:--cpus-per-task|-c)\b")
     pat_gres = re.compile(r"^\s*#SBATCH\s+--gres\b")
+    pat_mem = re.compile(r"^\s*#SBATCH\s+(?:--mem\b|--mem-per-cpu\b)")
 
     out, insert_at = [], None
     for line in lines:
-        if pat_ntasks.match(line) or pat_cpus.match(line) or pat_gres.match(line):
+        if pat_ntasks.match(line) or pat_cpus.match(line) or pat_gres.match(line) or pat_mem.match(line):
             if insert_at is None:
                 insert_at = len(out)          # 记住第一条资源行的位置
             continue                          # 全部丢弃，稍后统一插入
@@ -248,6 +249,8 @@ def retune_slurm_script(script, ntasks, cpus_per_task=None, gpus=None, cores=Non
         block.append(f"#SBATCH --cpus-per-task={cpus_per_task}")
     if gpus:
         block.append(f"#SBATCH --gres=gpu:{gpus}")
+    if mem_gb:
+        block.append(f"#SBATCH --mem={int(mem_gb)}G")
 
     if insert_at is None:
         # 没有资源行：插到最后一个 #SBATCH 之后
@@ -260,7 +263,7 @@ def retune_slurm_script(script, ntasks, cpus_per_task=None, gpus=None, cores=Non
 
 
 def retune_existing_scripts(root_dir, images_count=None, gpus=None, cpus_per_task=None,
-                            cores=None, log=print):
+                            cores=None, mem_gb=None, log=print):
     """把 root_dir 下已有 NEB 路径目录（*_path）的脚本改成合适配置。"""
     root_dir = Path(root_dir)
     done = []
@@ -282,7 +285,7 @@ def retune_existing_scripts(root_dir, images_count=None, gpus=None, cpus_per_tas
         if not n_conf:
             continue
         cpt = cpus_per_task or (max(1, cores // n_conf) if cores else None)
-        if retune_slurm_script(script, n_conf, cpt, gpus, cores):
+        if retune_slurm_script(script, n_conf, cpt, gpus, cores, mem_gb=mem_gb):
             done.append((path_dir.name, n_conf, cpt, gpus))
     return done
 

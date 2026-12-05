@@ -9,6 +9,8 @@ from pathlib import Path
 
 from .neb1 import run_neb1_workflow
 from .neb2 import run_neb2_workflow
+from .multi_neb import (detect_node_resources, retune_slurm_script,
+                        retune_existing_scripts, check_neb_script_layout)
 import conv
 from ui import TaskSubmitter, job_is_running
 
@@ -113,7 +115,7 @@ def ensure_endpoints_converged(neb_dir, log, names=("IS", "FS")):
     return ok_all
 
 
-def _daemon_neb_supervision_loop(neb_dir, is_jid, fs_jid, spring_val, nsw_val, interp_method, log_file_path=None):
+def _daemon_neb_supervision_loop(neb_dir, is_jid, fs_jid, spring_val, nsw_val, interp_method, log_file_path=None, neb_gpus=0, neb_cpt=None, neb_mem=None):
     with open(log_file_path, "a", encoding="utf-8") as log:
         log.write(f"\n{'=' * 80}\n")
         log.write(f"⏱️  [VASPFLOW NEB 守护监听已激活] PID: {os.getpid()}\n")
@@ -185,6 +187,19 @@ def _daemon_neb_supervision_loop(neb_dir, is_jid, fs_jid, spring_val, nsw_val, i
             sys.exit(1)
 
         log.write(f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] 阶段 3: 正在向集群提交 neb/path 寻径任务...\n")
+        # 按 IMAGES 与用户选择的 CPU/GPU/内存重调脚本，避免超核（PartitionConfig）
+        try:
+            n_img = _read_images_estimate(neb_dir)
+            retune_slurm_script(path_dir / "vasp_slurm.sh", n_img, neb_cpt,
+                                neb_gpus or None, mem_gb=neb_mem or None)
+            ok_layout, nt, msg = check_neb_script_layout(path_dir / "vasp_slurm.sh", n_img)
+            log.write(f"[{'√' if ok_layout else '!'}] 资源校验: {msg}\n"); log.flush()
+            if not ok_layout:
+                log.write("[-] 资源配置不合法，终止（请检查 GPU/CPU/内存设置）\n"); log.flush()
+                return
+        except Exception as exc:
+            log.write(f"[!] 重调脚本失败: {exc}\n"); log.flush()
+
         path_jid = TaskSubmitter.submit_job(path_dir, "vasp_slurm.sh", desc="NEB Path Search", verbose=False)
         if not path_jid:
             log.write(f"[-] 提交 NEB 任务失败！\n")
@@ -240,6 +255,94 @@ def _daemon_neb_supervision_loop(neb_dir, is_jid, fs_jid, spring_val, nsw_val, i
         log.flush()
 
 
+def _read_images_estimate(neb_dir):
+    """估算本次 NEB 的 IMAGES：优先读已有 neb/path/INCAR，缺省按 5（n_replicas=7）。"""
+    incar = Path(neb_dir) / "path" / "INCAR"
+    try:
+        for line in incar.read_text(encoding="utf-8", errors="ignore").splitlines():
+            clean = line.split("#")[0].strip()
+            if clean.upper().startswith("IMAGES"):
+                m = re.search(r"=\s*(\d+)", clean)
+                if m:
+                    return max(1, int(m.group(1)))
+    except OSError:
+        pass
+    return 5
+
+
+def ask_resources(images_count, interactive=True):
+    """按服务器配置推荐 GPU / CPU 线程 / 内存，并让用户确认。
+
+    关系：ntasks = images_count（IMAGES，VASP 要求其整数倍）
+          cpus-per-task = ⌊核数 / ntasks⌋（且 ntasks × cpt ≤ 核数）
+          gpu = min(可用 GPU, ntasks)
+          mem  = 节点内存的 85%（不超过 RealMemory）
+    """
+    hw = detect_node_resources()
+    cores, gpus, node = hw["cores"], hw["gpus"], hw["node"]
+    n_tasks = max(1, int(images_count))
+    cpt_default = max(1, cores // n_tasks) if cores else 1
+    gpu_default = min(gpus, n_tasks) if gpus else 0
+    mem_total_gb = _node_mem_gb()
+    mem_default = int(mem_total_gb * 0.85) if mem_total_gb else 0
+
+    print(f"\n[*] 节点资源: {node or '本地'}  {cores} 核"
+          f"{', ' + str(gpus) + ' × GPU' if gpus else '（未检测到 GPU）'}"
+          f"{', 内存 ' + str(int(mem_total_gb)) + ' GB' if mem_total_gb else ''}")
+    print(f"    NEB 每个作业跑 IMAGES={n_tasks} 个可动像：ntasks 必须是 {n_tasks} 的整数倍，"
+          f"且 ntasks × cpus-per-task ≤ {cores}")
+
+    if not interactive:
+        return gpu_default, cpt_default, mem_default
+
+    if gpus:
+        raw = input(f"  [?] 使用几张 GPU (1-{gpus}, 回车默认 {gpu_default}): ").strip()
+        try:
+            g = int(raw) if raw else gpu_default
+        except ValueError:
+            g = gpu_default
+        g = max(1, min(gpus, g))
+    else:
+        g = 0
+    raw = input(f"  [?] 每个 rank 的 CPU 线程数 (回车默认 {cpt_default} = {cores} 核 / {n_tasks}): ").strip()
+    try:
+        c = int(raw) if raw else cpt_default
+    except ValueError:
+        c = cpt_default
+    c = max(1, c)
+    while n_tasks * c > cores and c > 1:
+        c -= 1
+    if mem_default:
+        raw = input(f"  [?] 内存 (GB, 回车默认 {mem_default} = 节点 {int(mem_total_gb)} GB × 85%): ").strip()
+        try:
+            m = int(raw) if raw else mem_default
+        except ValueError:
+            m = mem_default
+    else:
+        m = 0
+    print(f"  [√] 本次配置: ntasks={n_tasks}, --cpus-per-task={c}, "
+          f"--gres=gpu:{g or '-'}, --mem={m or '-'}G")
+    return g, c, m
+
+
+def _node_mem_gb():
+    """节点物理内存（GB）；优先 scontrol 的 RealMemory(MB)。"""
+    try:
+        node = subprocess.run(["hostname", "-s"], capture_output=True, text=True, timeout=10).stdout.strip()
+        out = subprocess.run(["scontrol", "show", "node", node or "localhost"],
+                             capture_output=True, text=True, timeout=10).stdout
+        m = re.search(r"RealMemory=(\d+)", out)
+        if m:
+            return int(m.group(1)) / 1024.0
+    except Exception:
+        pass
+    try:
+        import psutil
+        return psutil.virtual_memory().total / (1024 ** 3)
+    except Exception:
+        return 0.0
+
+
 def run_auto_neb_workflow(args=None):
     root_dir = Path(".").resolve()
     neb_dir = root_dir / "neb"
@@ -257,13 +360,32 @@ def run_auto_neb_workflow(args=None):
                 specified_interp = str(a).lower()
                 break
 
-    run_neb1_workflow(args, target_base=neb_dir)
-
     is_dir = neb_dir / "IS"
     fs_dir = neb_dir / "FS"
-    if not is_dir.exists() or not fs_dir.exists():
-        print("[-] 错误: 未能在 neb/ 下生成 IS 或 FS 目录，流程终止。")
-        return
+    reuse = is_dir.is_dir() and fs_dir.is_dir() and any(is_dir.iterdir()) and any(fs_dir.iterdir())
+
+    if reuse:
+        print(f"\n[*] 检测到已有端点目录：{neb_dir}/IS、{neb_dir}/FS")
+        print("    → 不重新生成端点、不重复提交弛豫，先校验结构优化是否完成")
+
+        def _print_status():
+            log = open(log_file, "a", encoding="utf-8")
+            ok = ensure_endpoints_converged(neb_dir, log, ("IS", "FS"))
+            log.close()
+            return ok
+
+        if not _print_status():
+            print("\n[-] IS/FS 尚未完成结构优化，不能构建过渡态路径。")
+            print("    处理：把对应端点的 NSW 调大后重跑（在 IS/ 或 FS/ 里 sbatch vasp_slurm.sh），")
+            print("          收敛后重新执行 `neb` 即可，届时会自动更新 path。")
+            print("    确需强行继续：export VASPFLOW_NEB_FORCE=1")
+            return
+        print("  [√] IS 与 FS 均已收敛，将直接更新 path")
+    else:
+        run_neb1_workflow(args, target_base=neb_dir)
+        if not is_dir.exists() or not fs_dir.exists():
+            print("[-] 错误: 未能在 neb/ 下生成 IS 或 FS 目录，流程终止。")
+            return
 
     print("\n" + "-" * 70)
     print("  ⚙️  [NEB 插值算法与动力学参数控制台]")
@@ -293,11 +415,27 @@ def run_auto_neb_workflow(args=None):
     print(f"  [√] 插值算法锁定: 【{interp_method.upper()}】")
     print(f"  [√] 动力学参数锁定: SPRING = {spring_val:.1f} eV/A^2, NSW = {nsw_val}")
     print(f"  [√] 资产校验标准: 强制只提取两端 CONTCAR (未收敛直接终止退出)")
+
+    # ---- CPU / GPU / 内存：按服务器配置推荐并让用户确认 ----
+    rd = _read_images_estimate(neb_dir)
+    neb_gpus, neb_cpt, neb_mem = ask_resources(rd)
     print("-" * 70)
 
-    # 提交 IS 和 FS 任务 (收归至 TaskSubmitter)
-    is_jid = TaskSubmitter.submit_job(is_dir, "vasp_slurm.sh", desc="NEB IS Endpoint")
-    fs_jid = TaskSubmitter.submit_job(fs_dir, "vasp_slurm.sh", desc="NEB FS Endpoint")
+    # 提交 IS 和 FS 任务（复用模式下它们已收敛，不再提交）
+    if reuse:
+        is_jid, fs_jid = "done", "done"
+        print("  [i] 复用已有 IS/FS：跳过端点弛豫提交")
+        old_path = neb_dir / "path"
+        if old_path.is_dir():
+            bak = neb_dir / f"path_bak_{time.strftime('%Y%m%d_%H%M%S')}"
+            try:
+                old_path.rename(bak)
+                print(f"  [i] 旧路径已备份为 {bak.name}，将按当前两端结构重建 path")
+            except OSError as exc:
+                print(f"  [!] 备份旧 path 失败: {exc}")
+    else:
+        is_jid = TaskSubmitter.submit_job(is_dir, "vasp_slurm.sh", desc="NEB IS Endpoint")
+        fs_jid = TaskSubmitter.submit_job(fs_dir, "vasp_slurm.sh", desc="NEB FS Endpoint")
 
     if not is_jid or not fs_jid:
         print("[-] 提示: 未能成功提交或捕获 IS/FS 的 Job ID，跳过后台守护。请手动管理。")
