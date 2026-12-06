@@ -23,8 +23,8 @@ from pathlib import Path
 #
 #   示例（新服务器 / OpenMPI + gfortran 编译的 VASP）：
 #     {
-#       "vasp_exe": {"cpu": "/home/zyn/dft_software/vasp.6.5.0/bin/vasp_std",
-#                    "vtst": "/home/zyn/dft_software/vasp.6.5.0/bin/vasp_std"},
+#       "vasp_exe": {"cpu": "/opt/vasp/vasp.6.5.0/bin/vasp_std",
+#                    "vtst": "/opt/vasp/vasp.6.5.0/bin/vasp_std"},
 #       "launcher": "mpirun",
 #       "account": null,
 #       "account_from_node": false,

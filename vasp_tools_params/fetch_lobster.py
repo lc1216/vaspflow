@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import sys
 import time
@@ -41,10 +42,10 @@ LOB_DIR = HERE / "lobster"
 
 # 附件里的 PDF（只读副本）；--pdf-dir 可用同名文件覆盖
 DEFAULT_PDFS = {
-    "users_guide": r"C:\Users\18272\.dsh\attachments\v1\files\18\18f6684b647ffaec35500063c1af98046f5ab48c26a1a501ee15cc13e08a4baa\Lobster_Users_Guide_6.0.0.pdf",
-    "faq": r"C:\Users\18272\.dsh\attachments\v1\files\81\811ccb7f93780e24c977ed9fb9e2088921a861d37fdcdef17c149d357a806e92\Lobster_FAQ_6.0.0.pdf",
-    "changelog": r"C:\Users\18272\.dsh\attachments\v1\files\59\5995a85eaf5d4292cf96439353c30dc29457a21ef6e308f3e5c2d88fdf11e4fa\CHANGELOG.pdf",
-    "paper": r"C:\Users\18272\.dsh\attachments\v1\files\05\05774985f02a0e8e52e12a4937e05b21df38464988d84f0ced077c5e4e1b5b71\Wang 等 - 2025 - LOPOSTER  A Cascading Postprocessor for span style=-826563.pdf",
+        "users_guide": os.path.join(os.path.dirname(__file__), "docs", "Lobster_Users_Guide_6.0.0.pdf"),
+        "faq": os.path.join(os.path.dirname(__file__), "docs", "Lobster_FAQ_6.0.0.pdf"),
+        "changelog": os.path.join(os.path.dirname(__file__), "docs", "CHANGELOG.pdf"),
+        "paper": r"docs/lobster/LOPOSTER_2025.pdf",
 }
 
 SOURCE_LABEL = {

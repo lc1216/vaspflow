@@ -10,3 +10,8 @@ samples/cases/
 _skilltest/
 _*/
 *.tar.gz
+
+# 机器配置（含主机名/路径，公开仓库里只放 *.example）
+conf/vaspflow.conf.json
+conf/vaspflow.conf.*.json
+!conf/vaspflow.conf.example.json

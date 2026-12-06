@@ -1,0 +1,8 @@
+# vaspflow 运行依赖
+# 安装：pip install -r requirements.txt
+numpy>=1.21        # 硬依赖：esc/pbc.py、opt/defect_opt.py 等模块级 import
+ase>=3.22          # POSCAR/CONTCAR 读写、NEB/aimd 路径插值（缺失时大量功能不可用）
+spglib>=2.0        # 对称性分析、掺杂位点匹配（opt/sym.py、opt/defect_opt.py）
+scipy>=1.7         # 凸包/电压分析（voltage.py，软依赖）
+matplotlib>=3.4    # 所有出图（wf/cohp/cdd/dbc/...，无 CJK 字体要求，图内文字均为 ASCII）
+psutil>=5.8        # check cpu 的跨平台兜底（Linux 上优先读 /proc）

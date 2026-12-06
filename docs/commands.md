@@ -17,9 +17,9 @@ python vaspflow.py check slurm --all   # 全部用户
 
 ```
  · 作业 202  [R] vasp_gpu_calc
-     地址   : /data1/vasp/In/nfpp/neb/path
+     地址   : /path/to/calc/nfpp/neb/path
      类型   : NEB 路径段
-     脚本   : /data1/vasp/In/nfpp/neb/path/vasp_slurm.sh
+     脚本   : /path/to/calc/nfpp/neb/path/vasp_slurm.sh
      资源   : 节点 1，任务 5，CPU 25，GRES gpu:2
 ```
 
@@ -38,7 +38,7 @@ python vaspflow.py check cpu    # 物理核心/逻辑线程、已用/空闲核�
  正在使用      : 2 张（GPU0、GPU1），共 5 个进程
 
  GPU  显存(已用/总量)      利用率  进程
-   0   18193 / 23028 MiB    100%    vasp_std×5（zyn:5）
+   0   18193 / 23028 MiB    100%    vasp_std×5（user:5）
    1   0 / 23028 MiB        0%      —
 ```
 
@@ -294,8 +294,8 @@ python vaspflow.py model surf
 
 ```json
 {
-  "vasp_exe": {"cpu": "/home/zyn/dft_software/vasp.6.5.0/bin/vasp_std"},
-  "vasp_bin_dir": "/home/zyn/dft_software/vasp.6.5.0/bin",
+  "vasp_exe": {"cpu": "/opt/vasp/vasp.6.5.0/bin/vasp_std"},
+  "vasp_bin_dir": "/opt/vasp/vasp.6.5.0/bin",
   "launcher": "mpirun",
   "account": null,
   "account_from_node": false,
@@ -604,7 +604,7 @@ python vaspflow.py pack A B --depth=2 --name=LOCPOT --list
 - 建 path 前会按服务器配置给出 **CPU / GPU / 内存** 推荐并允许修改：
 
 ```
-[*] 节点资源: bms-10974418  128 核, 8 × GPU, 内存 1007 GB
+[*] 节点资源: gpu-node  128 核, 8 × GPU, 内存 1007 GB
     NEB 每个作业跑 IMAGES=5 个可动像：ntasks 必须是 5 的整数倍，且 ntasks × cpus-per-task ≤ 128
   [?] 使用几张 GPU (1-8, 回车默认 5): 5
   [?] 每个 rank 的 CPU 线程数 (回车默认 25 = 128 核 / 5): 25
@@ -660,7 +660,7 @@ neb_multi/
 `neb multi` 启动时会**检测节点 CPU/GPU**，让你选择用几张 GPU、每 rank 多少 CPU 线程，并把已有（以及新生成）的 `*_path/vasp_slurm.sh` 自动改成合适配置：
 
 ```
-[*] 节点资源: bms-10974418  64 核，8 × A10
+[*] 节点资源: gpu-node  64 核，8 × A10
   [?] 使用几张 GPU (1-8, 回车默认 7): 7
   [?] 每个 rank 的 CPU 线程数 (回车默认 9 = 64 核 / 7 构型): 8
   [√] 本次配置: 每构型 1 rank，--gres=gpu:7，--cpus-per-task=8
@@ -1120,8 +1120,8 @@ python vaspflow.py chg                 # 批量：各 d*/CHGCAR
       [1] nfpp_pristine            相比当前少了: In
   [?] 未掺杂参考目录（序号或路径，如 ../nfpp_pristine）: 1
 
-[*] 掺杂（当前）: /data1/vasp/nfpp
-[*] 未掺杂参考  : /data1/vasp/nfpp_pristine
+[*] 掺杂（当前）: /path/to/calc/nfpp
+[*] 未掺杂参考  : /path/to/calc/nfpp_pristine
   [i] Δρ = ρ(掺杂) − ρ(未掺杂)，全胞积分 +0.4437 e
   [√] In6 ↔ Fe6  偏差 0.058 Å   半径 1.6 Å 内 ΔQ = +0.4437 e
 ```
@@ -1146,8 +1146,8 @@ python vaspflow.py cdd --task=doped --dopant=In --ref=../nfpp_pristine --radius=
 | `site_charge.csv` | 每个掺位点的球内电荷转移 ΔQ |
 
 ```
-未掺杂目录 : /data1/vasp/nfpp_pristine
-掺杂目录   : /data1/vasp/nfpp
+未掺杂目录 : /path/to/calc/nfpp_pristine
+掺杂目录   : /path/to/calc/nfpp
 球半径     : 1.6 Å
 全胞积分   : +0.4437 e
 
@@ -1262,7 +1262,7 @@ LOBSTER 那一侧的 `post_lobster.py` 跑完也会自动生成这些图片，�
 比较两个 COHP 结果（如 `nfpp/cohp` 与 `nfpp_In/cohp`），自动把两套原子一一对应。
 
 ```bash
-cd /data1/vasp/In
+cd /path/to/calc
 python ~/vasp/vaspflow/vaspflow.py cohp compare nfpp/cohp nfpp_In/cohp
 ```
 
@@ -1333,27 +1333,27 @@ python vaspflow.py setup
 
 ```
  ⚙️  VASPFLOW SETUP: 外部程序配置
-  配置文件: /home/zyn/.vaspflow.json
+  配置文件: $HOME/.vaspflow.json
 
 [1/3] LOBSTER（COHP / COOP / COBI）
       当前: 未找到
   [?] 安装位置（目录或可执行文件，回车跳过）: ~/vasp/lobster-6.0.0
-      [√] 找到: /home/zyn/vasp/lobster-6.0.0/lobster-6.0.0
+      [√] 找到: $HOME/vasp/lobster-6.0.0/lobster-6.0.0
 
 [2/3] bader（Bader 电荷分析）
       当前: 未找到
   [?] 安装位置（目录或可执行文件，回车跳过）: ~/vasp/bader
-      [√] 找到: /home/zyn/vasp/bader/bader
+      [√] 找到: $HOME/vasp/bader/bader
 
 [3/3] chgsum.pl（VTST 工具，bader_vtst 需要）
   [?] 安装位置（目录或可执行文件，回车跳过）: 
       - 跳过
 
-  lobster  /home/zyn/vasp/lobster-6.0.0/lobster-6.0.0（已配置）
-  bader    /home/zyn/vasp/bader/bader（已配置）
+  lobster  $HOME/vasp/lobster-6.0.0/lobster-6.0.0（已配置）
+  bader    $HOME/vasp/bader/bader（已配置）
   chgsum   未找到
 
-[√] 配置已写入: /home/zyn/.vaspflow.json
+[√] 配置已写入: $HOME/.vaspflow.json
 ```
 
 **给目录就行**：程序会在里面递归找（最多 5 层），匹配文件名含 `lobster` / `bader` 且**有执行权限**的文件（自动跳过 `.so`/`.py`/`.sh`）。也可以直接给可执行文件的完整路径。
@@ -1529,4 +1529,3 @@ b/cdd/CHGCAR
 `--depth=1,3` 这种逗号写法会**自动**进模式 2。
 
 ---
-

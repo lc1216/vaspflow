@@ -1,35 +1,28 @@
 {
-  "_comment": "新服务器 bms-10974418 的机器配置：拷贝到 ~/.config/vaspflow/vaspflow.conf.json 即生效。字段含义见 docs/commands.md 的 slurm 小节。",
-
+  "_comment": "机器配置模板：复制到 ~/.config/vaspflow/vaspflow.conf.json 后按本机情况修改。",
   "vasp_exe": {
-    "cpu":  "/home/zyn/dft_software/vasp.6.5.0/bin/vasp_std",
-    "sol":  "/home/zyn/dft_software/vasp.6.5.0/bin/vasp_std",
-    "vtst": "/home/zyn/dft_software/vasp.6.5.0/bin/vasp_std",
-    "w90":  "/home/zyn/dft_software/vasp.6.5.0/bin/vasp_std",
-    "gpu":  "/home/zyn/dft_software/vasp.6.5.0-gpu/bin/vasp_std"
+    "cpu": "/opt/vasp/6.5.0/bin/vasp_std",
+    "sol": "/opt/vasp/6.5.0-sol/bin/vasp_std",
+    "gpu": "/opt/vasp/6.5.0-gpu/bin/vasp_std",
+    "vtst": "/opt/vasp/6.5.0-vtst/bin/vasp_std",
+    "w90": "/opt/vasp/6.5.0/bin/vasp_std"
   },
-
-  "_vasp_bin_dir_note": "必须为 null！本机 CPU 版与 GPU 版分在两个目录（vasp.6.5.0/bin / vasp.6.5.0-gpu/bin），而 vasp_bin_dir 只有一个全局值，会把继承来的 GPU 脚本改成 CPU 路径。各类型的精确路径由上面的 vasp_exe 提供；继承脚本则保持母版里的原路径不改。",
+  "_vasp_bin_dir_note": "必须为 null 或单一目录。CPU/GPU 版分在不同目录时保持 null，改由 vasp_exe 精确指定，避免继承脚本被改成错误路径。",
   "vasp_bin_dir": null,
-
   "launcher": "mpirun",
   "srun_mpi": "pmi2",
-
   "account": null,
   "account_from_node": false,
   "pin_node": true,
-
   "walltime": "72:00:00",
-
   "_type_labels_note": "控制台标题里的'目标架构'文字，仅影响显示。",
   "type_labels": {
-    "cpu":  "CPU 标准计算 (VASP 6.5.0 + OpenMPI + OpenBLAS)",
-    "gpu":  "GPU 加速计算 (VASP 6.5.0 + CUDA 13.0 + NVHPC 25.11)",
+    "cpu": "CPU 标准计算 (VASP 6.5.0 + OpenMPI + OpenBLAS)",
+    "gpu": "GPU 加速计算 (VASP 6.5.0 + CUDA 13.0 + NVHPC 25.11)",
     "vtst": "VTST NEB (VASP 6.5.0 CPU)",
-    "sol":  "溶剂化计算 (VASP 6.5.0 CPU)",
-    "w90":  "Wannier90 (VASP 6.5.0 CPU)"
+    "sol": "溶剂化计算 (VASP 6.5.0 CPU)",
+    "w90": "Wannier90 (VASP 6.5.0 CPU)"
   },
-
   "_prelude_note": "按脚本类型追加到 ulimit -s unlimited 之后的行。cpu 用这些行让脚本自包含（PATH 钉住 /usr/bin，防 conda 抢 mpirun）；gpu 留空——它的环境由下面的 env_block 整段接管，否则这里的 LD_LIBRARY_PATH= 会把 NVHPC 库路径清掉。",
   "prelude": {
     "cpu": [
@@ -41,7 +34,6 @@
     ],
     "gpu": []
   },
-
   "_env_block_note": "gpu 脚本必须用 NVHPC 自带的 OpenMPI（comm_libs/mpi），而且 LD_LIBRARY_PATH 要带 NVHPC 的库；模板里写死的是旧机器的 26.1 路径，这里整段替换成 25.11。cpu 脚本沿用模板+prelude，不需要配。",
   "env_block": {
     "gpu": [
