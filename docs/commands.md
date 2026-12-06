@@ -612,6 +612,24 @@ python vaspflow.py pack A B --depth=2 --name=LOCPOT --list
   [√] 本次配置: ntasks=5, --cpus-per-task=25, --gres=gpu:5, --mem=855G
 ```
 
+### NEB 的资源分两组设置
+
+`neb` 与 `neb multi` 都会**先后询问两组** CPU/GPU：
+
+```
+[*] ① 端点结构优化（IS / TS_n / FS 的弛豫）
+  [?] 使用几张 GPU (1-8, 回车默认 2): 2
+  [?] 每个 rank 的 CPU 线程数 (回车默认 64): 32
+  [√] 结构优化: --gres=gpu:2，--cpus-per-task=32
+
+[*] ② 过渡态 NEB 路径（每个作业跑 IMAGES=5 个可动像）
+  [?] 使用几张 GPU (1-8, 回车默认 5): 5
+  [?] 每个 rank 的 CPU 线程数 (回车默认 25): 25
+  [√] 过渡态  : --gres=gpu:5，--cpus-per-task=25（ntasks=5，5 × 25 = 125 核）
+```
+
+两组互不影响：端点目录（`IS/`、`TS_n/`、`FS/`）按①重调，路径目录（`*_path/`）按②重调。
+
 ### `neb`（自动 NEB）的收敛门禁
 
 `neb` 会先提交 IS / FS 两个弛豫作业，等它们结束后**再校验是否真正收敛**：

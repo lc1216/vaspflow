@@ -277,6 +277,30 @@ def retune_slurm_script(script, ntasks, cpus_per_task=None, gpus=None, cores=Non
     return True
 
 
+def retune_endpoints(root_dir, gpus=0, cpus_per_task=None, cores=None):
+    """把端点目录（IS/TS_n/FS）的 vasp_slurm.sh 调成结构优化的资源设置。
+
+    端点是一次普通弛豫（不含 IMAGES），所以 ntasks 不必受 IMAGES 约束：
+    默认 1 rank / GPU，CPU 线程按用户设置；保证 ntasks × cpt ≤ 节点核数。
+    """
+    root_dir = Path(root_dir)
+    names = [n for n in ("IS", "FS") ] + sorted(
+        (p.name for p in root_dir.glob("TS_*") if p.is_dir()),
+        key=lambda s: (len(s), s))
+    done = []
+    for name in names:
+        script = root_dir / name / "vasp_slurm.sh"
+        if not script.is_file():
+            continue
+        ntasks = max(1, gpus if gpus else min(2, cores or 2))
+        cpt = max(1, cpus_per_task or ((cores // ntasks) if cores else 32))
+        if cores:
+            cpt = min(cpt, max(1, cores // ntasks))
+        if retune_slurm_script(script, ntasks, cpt, gpus or None):
+            done.append((name, ntasks, cpt, gpus))
+    return done
+
+
 def retune_existing_scripts(root_dir, images_count=None, gpus=None, cpus_per_task=None,
                             cores=None, mem_gb=None, log=print):
     """把 root_dir 下已有 NEB 路径目录（*_path）的脚本改成合适配置。"""
@@ -680,37 +704,56 @@ def run_multi_neb_workflow(args=None):
     print("=" * 90)
     print(f"[*] 工作目录: {work_dir}")
 
-    # ---- 资源检测：CPU 核数 / GPU 张数，并让用户确认用多少 ----
+    # ---- 资源检测：结构优化与过渡态分别设置 CPU/GPU ----
     hw = detect_node_resources()
-    # 实测：VASP 把 rank 分给 IMAGES 个可动像 -> rank 数必须 IMAGES 的倍数
-    n_conf_hint = 5          # 默认 IMAGES = 5（n_replicas 7 - 2）
-    rec = recommend_neb_layout(n_conf_hint, hw["cores"], hw["gpus"])
-    print(f"[*] 节点资源: {hw['node'] or '本地'}  {hw['cores']} 核"
-          f"{'，' + str(hw['gpus']) + ' × ' + (hw['gpu_model'] or 'GPU') if hw['gpus'] else '（未检测到 GPU）'}")
-    print(f"    VASP 的 NEB 把 MPI rank 分给 IMAGES={n_conf_hint} 个可动像（端点由主 rank 处理），")
-    print(f"    所以 ntasks 必须是 {n_conf_hint} 的整数倍；给 IMAGES+2 会报 M_divide。")
-    print(f"    推荐: 每像 1 rank（ntasks={n_conf_hint}），GPU 尽量每像 1 张，CPU 平均分。")
-    if hw["gpus"] > 0:
-        gpu_default = min(hw["gpus"], n_conf_hint)
-        raw = input(f"  [?] 使用几张 GPU (1-{hw['gpus']}, 回车默认 {gpu_default}): ").strip()
+    cores, total_gpus = hw["cores"], hw["gpus"]
+    n_img = 5            # 默认 IMAGES = 5（n_replicas 7 - 2）
+    print(f"[*] 节点资源: {hw['node'] or '本地'}  {cores} 核"
+          f"{'，' + str(total_gpus) + ' × ' + (hw['gpu_model'] or 'GPU') if total_gpus else '（未检测到 GPU）'}")
+
+    def _ask_pair(title, gpu_default, cpu_default, gpu_hint="", cpu_hint=""):
+        print(f"\n[*] {title}")
+        if gpu_hint:
+            print(f"    {gpu_hint}")
+        if total_gpus > 0:
+            raw = input(f"  [?] 使用几张 GPU (1-{total_gpus}, 回车默认 {gpu_default}): ").strip()
+            try:
+                g = int(raw) if raw else gpu_default
+            except ValueError:
+                g = gpu_default
+            g = max(1, min(total_gpus, g))
+        else:
+            g = 0
+            print("    [i] 没有 GPU，将用纯 CPU 运行")
+        if cpu_hint:
+            print(f"    {cpu_hint}")
+        raw = input(f"  [?] 每个 rank 的 CPU 线程数 (回车默认 {cpu_default}): ").strip()
         try:
-            neb_gpus = int(raw) if raw else gpu_default
+            c = int(raw) if raw else cpu_default
         except ValueError:
-            neb_gpus = gpu_default
-        neb_gpus = max(1, min(hw["gpus"], neb_gpus))
-    else:
-        neb_gpus = 0
-        print("    [i] 没有 GPU，将用纯 CPU 运行")
-    cpu_default = max(1, hw["cores"] // n_conf_hint)
-    raw = input(f"  [?] 每个 rank 的 CPU 线程数 (回车默认 {cpu_default} = {hw['cores']} 核 / "
-                f"{n_conf_hint} 构型): ").strip()
-    try:
-        neb_cpt = int(raw) if raw else cpu_default
-    except ValueError:
-        neb_cpt = cpu_default
-    neb_cpt = max(1, neb_cpt)
-    print(f"  [√] 本次配置: 每构型 1 rank，--gres=gpu:{neb_gpus or '-'}，"
-          f"--cpus-per-task={neb_cpt}")
+            c = cpu_default
+        return g, max(1, c)
+
+    # ① 端点结构优化（普通弛豫，一个构型一个作业）
+    ep_gpus, ep_cpt = _ask_pair(
+        "① 端点结构优化（IS / TS_n / FS 的弛豫）",
+        gpu_default=min(total_gpus, 2) if total_gpus else 0,
+        cpu_default=max(1, cores // 2) if cores else 32,
+        gpu_hint="每个端点是一个独立的单点弛豫作业，1 个 rank 对应 1 张卡。",
+        cpu_hint=f"建议 {cores} 核分给 2 个 rank（每 rank {max(1, cores // 2)} 线程）。")
+
+    # ② 过渡态 NEB 路径（每个作业跑 IMAGES 个像）
+    neb_gpus, neb_cpt = _ask_pair(
+        f"② 过渡态 NEB 路径（每个作业跑 IMAGES={n_img} 个可动像）",
+        gpu_default=min(total_gpus, n_img) if total_gpus else 0,
+        cpu_default=max(1, cores // n_img),
+        gpu_hint=f"VASP 把 rank 分给 {n_img} 个像，ntasks 必须是 {n_img} 的整数倍（给 IMAGES+2 会报 M_divide）。",
+        cpu_hint=f"建议每像 1 rank（ntasks={n_img}），CPU = 核数 / {n_img}。")
+    neb_cpt = max(1, min(neb_cpt, cores // n_img)) if cores else neb_cpt
+
+    print(f"\n  [√] 结构优化: --gres=gpu:{ep_gpus or '-'}，--cpus-per-task={ep_cpt}")
+    print(f"  [√] 过渡态  : --gres=gpu:{neb_gpus or '-'}，--cpus-per-task={neb_cpt}"
+          f"（ntasks={n_img}，{n_img} × {neb_cpt} = {n_img * neb_cpt} 核）")
 
     if not ASE_AVAILABLE:
         print("[-] 核心错误: 结构操作强依赖 ASE 库，请先安装: pip install ase")
@@ -760,7 +803,13 @@ def run_multi_neb_workflow(args=None):
         with open(log_file, "a", encoding="utf-8") as log:
             log.write(f"\n=== 断点续算启动 ({time.strftime('%Y-%m-%d %H:%M:%S')}) ===\n")
             log.write(f"已有端点: {', '.join(state_names)}\n")
-        # 已存在的路径目录也一并重调（不管里面有没有 CONTCAR）
+        # 端点脚本按「结构优化」的设置重调
+        eps = retune_endpoints(root_dir, gpus=ep_gpus, cpus_per_task=ep_cpt, cores=cores)
+        for name, nt, cpt, gpu in eps:
+            print(f"    [√] 端点 {name}/vasp_slurm.sh -> ntasks={nt}, "
+                  f"cpus-per-task={cpt}, gres=gpu:{gpu or '-'}")
+
+        # 已存在的路径目录按「过渡态」的设置重调
         fixed = retune_existing_scripts(root_dir, gpus=neb_gpus or None,
                                         cpus_per_task=neb_cpt)
         for name, n_conf, cpt, gpu in fixed:
@@ -897,6 +946,12 @@ def run_multi_neb_workflow(args=None):
         job_queue.append((sname, s_dir, f"Endpoint-{sname}"))
 
     # 统一批量提交各端点任务 (收归至 TaskSubmitter)
+    # 新生成的端点脚本按「结构优化」的设置重调
+    eps = retune_endpoints(root_dir, gpus=ep_gpus, cpus_per_task=ep_cpt, cores=cores)
+    for name, nt, cpt, gpu in eps:
+        print(f"    [√] 端点 {name}/vasp_slurm.sh -> ntasks={nt}, "
+              f"cpus-per-task={cpt}, gres=gpu:{gpu or '-'}")
+
     submitted_records = TaskSubmitter.submit_batch(job_queue, "vasp_slurm.sh")
     if not submitted_records:
         print("[-] 提示: 没有任务被成功提交。")

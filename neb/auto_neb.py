@@ -299,6 +299,35 @@ def _read_images_estimate(neb_dir):
     return 5
 
 
+def ask_endpoint_resources(interactive=True):
+    """端点结构优化（IS/FS 弛豫）的 GPU 与 CPU 线程数。"""
+    hw = detect_node_resources()
+    cores, gpus = hw["cores"], hw["gpus"]
+    g_default = min(gpus, 2) if gpus else 0
+    c_default = max(1, cores // 2) if cores else 32
+    print(f"\n[*] ① 端点结构优化（IS / FS 的弛豫）")
+    print(f"    节点: {hw['node'] or '本地'}  {cores} 核"
+          f"{'，' + str(gpus) + ' × GPU' if gpus else '（无 GPU）'}")
+    if not interactive:
+        return g_default, c_default
+    if gpus:
+        raw = input(f"  [?] 使用几张 GPU (1-{gpus}, 回车默认 {g_default}): ").strip()
+        try:
+            g = int(raw) if raw else g_default
+        except ValueError:
+            g = g_default
+        g = max(1, min(gpus, g))
+    else:
+        g = 0
+    raw = input(f"  [?] 每个 rank 的 CPU 线程数 (回车默认 {c_default}): ").strip()
+    try:
+        c = int(raw) if raw else c_default
+    except ValueError:
+        c = c_default
+    print(f"  [√] 结构优化: --gres=gpu:{g or '-'}，--cpus-per-task={max(1, c)}")
+    return g, max(1, c)
+
+
 def ask_resources(images_count, interactive=True):
     """按服务器配置推荐 GPU / CPU 线程 / 内存，并让用户确认。
 
@@ -457,6 +486,7 @@ def run_auto_neb_workflow(args=None):
 
     # ---- CPU / GPU / 内存：按服务器配置推荐并让用户确认 ----
     rd = _read_images_estimate(neb_dir)
+    print("\n[*] ② 过渡态 NEB 路径（每个作业跑 IMAGES 个可动像）")
     neb_gpus, neb_cpt, neb_mem = ask_resources(rd)
     try:
         (neb_dir / ".neb_resources.json").write_text(json.dumps(
@@ -465,6 +495,14 @@ def run_auto_neb_workflow(args=None):
     except OSError:
         pass
     print("-" * 70)
+
+    # ① 先设置「结构优化」的 CPU/GPU，并重调端点脚本（复用时端点已算完，不再询问）
+    if not reuse:
+        ep_gpus, ep_cpt = ask_endpoint_resources()
+        from .multi_neb import retune_endpoints
+        for _name, _nt, _cpt, _g in retune_endpoints(neb_dir, gpus=ep_gpus, cpus_per_task=ep_cpt):
+            print(f"  [√] 端点 {_name}/vasp_slurm.sh -> ntasks={_nt}, cpus-per-task={_cpt}, "
+                  f"gres=gpu:{_g or '-'}")
 
     # 提交 IS 和 FS 任务（复用模式下它们已收敛，不再提交）
     if reuse:
