@@ -632,6 +632,13 @@ python vaspflow.py pack A B --depth=2 --name=LOCPOT --list
 
 ### `neb`（自动 NEB）的收敛门禁
 
+`neb [NEB目录]` 的端点搜索顺序（明确、不静默）：
+
+1. 给了位置参数 → 用它作为 NEB 目录（如 `neb neb2` 会创建/使用 `./neb2/`）
+2. 当前目录含 `IS/`、`FS/` → 就地执行
+3. 只有 `neb/` 里含 `IS/`、`FS/` → **询问**是否使用，回答 `n` 则退出
+4. 都没有 → 新建 `./neb/`
+
 `neb` 会先提交 IS / FS 两个弛豫作业，等它们结束后**再校验是否真正收敛**：
 
 - 两端都出现 `reached required accuracy` → 插值建路径、提交 NEB

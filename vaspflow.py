@@ -262,4 +262,8 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except KeyboardInterrupt:
+        print("\n[!] 已取消（Ctrl-C）")
+        raise SystemExit(130)

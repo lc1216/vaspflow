@@ -403,13 +403,39 @@ def _node_mem_gb():
 
 def run_auto_neb_workflow(args=None):
     root_dir = Path(".").resolve()
-    # 当前目录本身已经是 NEB 工作目录（含 IS/FS）时不要再生一层 neb/
-    if (root_dir / "IS").is_dir() and (root_dir / "FS").is_dir():
+
+    def _has_eps(d):
+        return (d / "IS").is_dir() and (d / "FS").is_dir()
+
+    # 可选位置参数：neb <NEB目录>（如 neb neb2）
+    target = None
+    for a in (args or []):
+        s = str(a)
+        if s.startswith("-") or s.lower() in ("linear", "idpp"):
+            continue
+        target = Path(s).expanduser()
+        break
+
+    if target is not None:
+        neb_dir = target if target.is_absolute() else (root_dir / target)
+        neb_dir.mkdir(parents=True, exist_ok=True)
+        print(f"[i] 使用指定的 NEB 目录: {neb_dir}")
+    elif _has_eps(root_dir):
+        # 就地执行：IS/FS 就在当前目录
         neb_dir = root_dir
-        print(f"[i] 当前目录已是 NEB 工作目录（含 IS/FS），就地执行，不再嵌套 neb/")
+        print("[i] 当前目录含 IS/FS，就地执行（不再搜索 neb/）")
+    elif _has_eps(root_dir / "neb"):
+        # 只有 neb/ 里有 IS/FS —— 明确询问，不再静默使用
+        print(f"[i] 当前目录没有 IS/FS，但发现 {root_dir / 'neb'}/IS 与 FS；")
+        ans = input("    使用 neb/ 里的端点继续？(Y/n，n = 不使用并退出): ").strip().lower()
+        if ans == "n":
+            print("[-] 已取消。请到含 IS/FS 的目录执行，或用 `neb <目录>` 指定 NEB 目录。")
+            return
+        neb_dir = root_dir / "neb"
     else:
         neb_dir = root_dir / "neb"
         neb_dir.mkdir(exist_ok=True)
+        print(f"[i] 当前目录与 neb/ 都没有 IS/FS，将新建 {neb_dir}")
     log_file = neb_dir / "neb_daemon.log"
 
     print("\n" + "=" * 90)
