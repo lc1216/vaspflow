@@ -636,7 +636,7 @@ python vaspflow.py pack A B --depth=2 --name=LOCPOT --list
 
 1. 给了位置参数 → 用它作为 NEB 目录（如 `neb neb2` 会创建/使用 `./neb2/`）
 2. 当前目录含 `IS/`、`FS/` → 就地执行
-3. 只有 `neb/` 里含 `IS/`、`FS/` → **询问**：`y` 用 `neb/`，`n` 改为在当前目录新建 IS/FS
+3. 只有 `neb/` 里含 `IS/`、`FS/` → **询问**：`y` 用 `neb/`；`n` 退出，并提醒用 `neb <目录名>` 指定
 4. 都没有 → 新建 `./neb/`
 
 `neb` 会先提交 IS / FS 两个弛豫作业，等它们结束后**再校验是否真正收敛**：
