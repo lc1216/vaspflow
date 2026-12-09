@@ -427,11 +427,12 @@ def run_auto_neb_workflow(args=None):
     elif _has_eps(root_dir / "neb"):
         # 只有 neb/ 里有 IS/FS —— 明确询问，不再静默使用
         print(f"[i] 当前目录没有 IS/FS，但发现 {root_dir / 'neb'}/IS 与 FS；")
-        ans = input("    使用 neb/ 里的端点继续？(Y/n，n = 不使用并退出): ").strip().lower()
+        ans = input("    使用 neb/ 里的端点继续？(Y/n，n = 不用它，改在当前目录新建): ").strip().lower()
         if ans == "n":
-            print("[-] 已取消。请到含 IS/FS 的目录执行，或用 `neb <目录>` 指定 NEB 目录。")
-            return
-        neb_dir = root_dir / "neb"
+            neb_dir = root_dir
+            print("    [i] 将在当前目录新建 IS/FS（不使用 neb/ 里的旧端点）")
+        else:
+            neb_dir = root_dir / "neb"
     else:
         neb_dir = root_dir / "neb"
         neb_dir.mkdir(exist_ok=True)
