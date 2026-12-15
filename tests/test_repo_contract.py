@@ -68,6 +68,22 @@ class TestRepoContract(unittest.TestCase):
         self.assertIn("Copyright (c) 2026", out)
         self.assertIn("██╗", out)
 
+    def test_help_command_colors_and_alignment(self):
+        import help as help_mod
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            help_mod.show_help()
+        out = buf.getvalue()
+        # 指令名绿色加粗、参数黄色加粗
+        self.assertIn("\x1b[1m\x1b[32mcheck\x1b[0m", out)
+        self.assertIn("\x1b[1m\x1b[33m gpu", out)
+        # 同一节内冒号列对齐
+        plain = re.sub(r"\x1b\[[0-9;]*m", "", out)
+        block = plain.split("【✅ CHECK", 1)[1].split("【", 1)[0]
+        cols = {l.index(" : ") for l in block.splitlines()
+                if l.strip().startswith("•") and " : " in l}
+        self.assertEqual(len(cols), 1, f"CHECK 节冒号未对齐: {cols}")
+
 
 if __name__ == "__main__":
     unittest.main()
