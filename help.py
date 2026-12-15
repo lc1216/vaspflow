@@ -20,8 +20,8 @@ C_DIM = "\033[2m"
 
 
 def banner_text():
-    """终端顶部的 ASCII 横幅（VASPFLOW 字标 + 版本/版权）。"""
-    return "\n".join(BANNER_LINES)
+    """终端顶部的 ASCII 横幅（VASPFLOW 字标 + 版本/版权），绿色加粗。"""
+    return "\n".join(f"{C_BOLD}{C_GREEN}{line}{C_RESET}" for line in BANNER_LINES)
 
 
 def render_markdown_to_terminal(md_text: str) -> str:
