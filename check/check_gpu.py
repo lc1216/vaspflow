@@ -11,41 +11,7 @@
 import os
 import re
 import subprocess
-
-
-def _run(cmd, timeout=20):
-    try:
-        return subprocess.run(cmd, capture_output=True, text=True,
-                              timeout=timeout).stdout
-    except Exception:
-        return ""
-
-
-def _hostname():
-    return _run(["hostname", "-s"]).strip() or "localhost"
-
-
-def _slurm_node_info():
-    """-> dict(gres_total, gres_alloc, cpu_alloc, cpu_total)"""
-    info = {"gres_total": 0, "gres_alloc": 0, "cpu_alloc": 0, "cpu_total": 0}
-    out = _run(["scontrol", "show", "node", _hostname()])
-    m = re.search(r"Gres=(\S*)", out)
-    if m:
-        mg = re.search(r"gpu:[^:]*:(\d+)", m.group(1)) or re.search(r"gpu:(\d+)", m.group(1))
-        if mg:
-            info["gres_total"] = int(mg.group(1))
-    m = re.search(r"AllocTRES=([^\n]*)", out)
-    if m:
-        mg = re.search(r"gres/gpu=(\d+)", m.group(1))
-        if mg:
-            info["gres_alloc"] = int(mg.group(1))
-    m = re.search(r"CPUAlloc=(\d+)", out)
-    if m:
-        info["cpu_alloc"] = int(m.group(1))
-    m = re.search(r"CPUTot=(\d+)", out)
-    if m:
-        info["cpu_total"] = int(m.group(1))
-    return info
+from ._common import _run, _hostname, _slurm_node_info
 
 
 def _gpu_table():

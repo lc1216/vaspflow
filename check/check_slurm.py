@@ -15,18 +15,7 @@
 import os
 import re
 import subprocess
-
-
-def _run(cmd, timeout=20):
-    try:
-        return subprocess.run(cmd, capture_output=True, text=True,
-                              timeout=timeout).stdout
-    except Exception:
-        return ""
-
-
-def _hostname():
-    return _run(["hostname", "-s"]).strip() or "localhost"
+from ._common import _run, _hostname
 
 
 def _squeue_rows(all_users=False):

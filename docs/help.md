@@ -49,7 +49,7 @@
 ---
 ## 🧭 NEB 模块
 * `neb`                 : 母版目录（需初末态）
-* `neb multi`           : 母版目录（别名 `neb chain`）
+* `neb multi`           : 母版目录（别名 `neb chain`）；`--images=N` 指定中间像数（默认 5，可从已有 path/INCAR 读取）
 * `neb1`                : 母版目录
 * `neb2 [目录名]`       : 母版目录
 * `neb3`                : `neb2` 生成的目录内
@@ -59,7 +59,7 @@
 * `neb_energy [n]`      : NEB 根目录（别名 `energy`）
 * `neb_force [f_tol]`   : NEB 根目录（别名 `force`）
 * `neb_traj`            : NEB 根目录（别名 `traj`）
-* `sym_energy [目录名]` : `sym/` 母容器；产出 `CONTCARs_results.tar.gz`（别名 `symen`）
+* `sym_energy [目录名]` : `sym/` 母容器；产出 `CONTCARs_results.tar.gz`（别名 `symen` / `defect_energy`）
 ---
 ## 🧰 TOOL 模块（辅助工具）
 * `pack [文件夹...]``       : 层级扫描与打包；`--mode=single|multi`、`--depth=`、`--levels=`、`--name=`、`--out=`、`--no-compress`、`--list`

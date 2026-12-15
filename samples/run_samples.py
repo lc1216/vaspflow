@@ -252,6 +252,34 @@ def suite_lobster(case, wants):
         check(not bad_r, f"Regime 分档全部符合统一阈值（不符 {len(bad_r)} 条）")
 
 
+def suite_routes():
+    """路由表 ↔ docs/help.md ↔ `help` 输出的一致性检查。"""
+    print(" [routes] 路由表 ↔ 帮助文档一致性")
+    vf = (ROOT / "vaspflow.py").read_text(encoding="utf-8")
+    cmds = set()
+    for m in re.finditer(r"cmd\s+in\s*\[([^\]]+)\]", vf):
+        cmds |= set(re.findall(r"'([^']+)'", m.group(1)))
+    for m in re.finditer(r"cmd\s*==\s*'([^']+)'", vf):
+        cmds.add(m.group(1))
+    # 纯别名：主命令已在文档中；这里只允许这些不在 help.md 里
+    aliases = {"check_cpu", "check_gpu", "check_slurm", "checkinp", "cpucheck",
+               "gpucheck", "slurmcheck", "util", "-h", "--help", "help"}
+    help_md = (ROOT / "docs" / "help.md").read_text(encoding="utf-8")
+    missing = sorted(c for c in cmds if c not in help_md and c not in aliases)
+    check(not missing, f"路由命令都在 docs/help.md 里（缺 {missing}）")
+    check("defect_energy" in help_md, "docs/help.md 记录 defect_energy（sym_energy 的别名）")
+
+    import help as help_mod
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        help_mod.show_help()
+    out = buf.getvalue()
+    primary = ["cpu", "gpu", "opt", "esc", "neb", "cohp", "cdd", "pack",
+               "check", "status", "defect", "sym"]
+    miss = [c for c in primary if c not in out]
+    check(not miss, f"`help` 输出包含一级命令（缺 {miss}）")
+
+
 # ===========================================================================
 def main(argv):
     spec = importlib.util.spec_from_file_location("_ms", SAMPLES / "make_samples.py")
@@ -262,7 +290,9 @@ def main(argv):
         print(f"[-] 未找到样例目录 {CASES}\n    请先运行: python samples/make_samples.py")
         return 1
 
-    wants = set(argv) if argv else {'pbc', 'dbc', 'bca', 'cfs', 'rsh'}
+    wants = set(argv) if argv else {'pbc', 'dbc', 'bca', 'cfs', 'rsh', 'routes'}
+    if 'routes' in wants:
+        suite_routes()
     if wants & {'pbc', 'dbc', 'bca'}:
         suite_semiconductor(ms.CASE_A, wants)
     if wants & {'dbc', 'bca'}:

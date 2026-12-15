@@ -448,7 +448,7 @@ def _ensure_endpoint_converged(s_dir, name, log, poll=20, idle_min=60):
         time.sleep(poll)
 
 
-def _daemon_multi_neb_loop(root_dir, state_names, stage_tuples, spring_val, nsw_val, interp_method, log_file_path=None, neb_gpus=0, neb_cpt=None):
+def _daemon_multi_neb_loop(root_dir, state_names, stage_tuples, spring_val, nsw_val, interp_method, log_file_path=None, neb_gpus=0, neb_cpt=None, neb_images=None):
     """后台多段流水线总督"""
     with open(log_file_path, "a", encoding="utf-8") as log:
         log.write(f"\n{'=' * 85}\n")
@@ -534,7 +534,7 @@ def _daemon_multi_neb_loop(root_dir, state_names, stage_tuples, spring_val, nsw_
             run_neb2_workflow(
                 args=[str(root_dir)],
                 auto_mode=True,
-                n_replicas=7,
+                n_replicas=(int(neb_images) + 2) if neb_images else 7,
                 interp_method=interp_method,
                 spring_val=spring_val,
                 nsw_val=nsw_val,
@@ -674,15 +674,42 @@ def build_endpoint_structure(atoms, base_atoms, anchor_slot, target_global):
     return st_atoms
 
 
+def _estimate_multi_images(root_dir):
+    """从已有 *_path/INCAR 里读 IMAGES（中间像数）；读不到返回 5。"""
+    root_dir = Path(root_dir)
+    for incar in sorted(root_dir.glob("*_path/INCAR")) + sorted(root_dir.glob("path/INCAR")):
+        try:
+            for line in incar.read_text(encoding="utf-8", errors="ignore").splitlines():
+                clean = line.split("#")[0].strip()
+                if clean.upper().startswith("IMAGES"):
+                    m = re.search(r"=\s*(\d+)", clean)
+                    if m:
+                        return max(1, int(m.group(1)))
+        except OSError:
+            continue
+    return 5
+
+
 def run_multi_neb_workflow(args=None):
     """🚀 VASPFLOW 多段连续跳转 NEB 自动化构建与监督总控台"""
     base_dir = Path(".").resolve()
 
     # 工作目录：neb multi [文件夹名]，省略时用 neb_multi
     work_name = "neb_multi"
+    images_arg = None          # --images=N（中间像数）；--n-replicas=R 则 N = R-2
     for a in (args or []):
         if a.startswith("--name="):
             work_name = a.split("=", 1)[1].strip() or work_name
+        elif a.startswith("--images="):
+            try:
+                images_arg = max(1, int(a.split("=", 1)[1]))
+            except ValueError:
+                images_arg = None
+        elif a.startswith("--n-replicas=") or a.startswith("--replicas="):
+            try:
+                images_arg = max(1, int(a.split("=", 1)[1]) - 2)
+            except ValueError:
+                images_arg = None
         elif not a.startswith("-") and a.strip():
             work_name = a.strip()
             break
@@ -707,7 +734,13 @@ def run_multi_neb_workflow(args=None):
     # ---- 资源检测：结构优化与过渡态分别设置 CPU/GPU ----
     hw = detect_node_resources()
     cores, total_gpus = hw["cores"], hw["gpus"]
-    n_img = 5            # 默认 IMAGES = 5（n_replicas 7 - 2）
+    n_img = images_arg if images_arg else _estimate_multi_images(root_dir)
+    if images_arg:
+        print(f"[i] 使用命令行指定的 IMAGES = {n_img}（n_replicas = {n_img + 2}）")
+    elif n_img != 5:
+        print(f"[i] 从已有路径目录的 INCAR 读到 IMAGES = {n_img}")
+    else:
+        print(f"[i] 使用默认 IMAGES = 5（n_replicas = 7）；可加 --images=N 修改")
     print(f"[*] 节点资源: {hw['node'] or '本地'}  {cores} 核"
           f"{'，' + str(total_gpus) + ' × ' + (hw['gpu_model'] or 'GPU') if total_gpus else '（未检测到 GPU）'}")
 

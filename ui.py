@@ -236,35 +236,66 @@ class TaskSubmitter:
         except Exception:
             pass
 
-    # 每个目录只自检一次（批量循环里不重复打扰）
+    # 每个目录只自检一次（批量循环里不重复打扰）；缓存键含关键文件指纹，文件改动后自动重查
     _CHECK_CACHE: dict = {}
+    LAST_CHECK_ERROR: str = ""
+
+    @staticmethod
+    def _dir_fingerprint(work_dir: Path):
+        """关键输入文件的 (名字, mtime_ns, size) 元组，用于让自检缓存随文件变化失效。"""
+        parts = []
+        for name in ("CONTCAR", "POSCAR", "INCAR", "KPOINTS", "POTCAR"):
+            try:
+                st = (Path(work_dir) / name).stat()
+                parts.append((name, st.st_mtime_ns, st.st_size))
+            except OSError:
+                parts.append((name, 0, 0))
+        return tuple(parts)
 
     @classmethod
-    def _precheck(cls, work_dir: Path, verbose: bool = True) -> bool:
-        """提交前核对 POTCAR/POSCAR/INCAR；有致命问题时询问是否仍然提交。"""
-        key = str(Path(work_dir).resolve())
+    def _precheck(cls, work_dir: Path, verbose: bool = True, interactive=None) -> bool:
+        """提交前核对 POTCAR/POSCAR/INCAR；有致命问题时询问是否仍然提交。
+
+        - 缓存按「目录 + 关键文件指纹」索引，修好文件后会重新检查（不会一直沿用旧结论）；
+        - 非交互环境（守护进程 / 管道 / nohup）不调用 input()，直接拒绝并打印原因
+          （守护进程的 stdout/stderr 已重定向到 daemon 日志，所以原因可见）。
+        """
+        work_dir = Path(work_dir)
+        key = (str(work_dir.resolve()), cls._dir_fingerprint(work_dir))
         if key in cls._CHECK_CACHE:
             return cls._CHECK_CACHE[key]
         try:
             from check import check_dir, format_issues
             issues = check_dir(work_dir)
-        except Exception:
+        except Exception as exc:
             issues = []
+            print(f"  [!] 输入自检模块不可用（跳过自检）: {exc}")
         text = format_issues(issues)
         if text and verbose:
             print(text)
         fatal = [m for lv, m in issues if lv == "fatal"]
         ok = True
+        cls.LAST_CHECK_ERROR = ""
         if fatal:
             if os.environ.get("VASPFLOW_IGNORE_CHECK") == "1":
                 print("  [!] VASPFLOW_IGNORE_CHECK=1：跳过拦截，强制提交")
             else:
-                try:
-                    ans = input("  [?] 有致命问题，仍要提交吗？(y/N): ").strip().lower()
-                except Exception:
-                    ans = ""
-                ok = ans == "y"
+                if interactive is None:
+                    try:
+                        interactive = bool(sys.stdin.isatty())
+                    except Exception:
+                        interactive = False
+                if interactive:
+                    try:
+                        ans = input("  [?] 有致命问题，仍要提交吗？(y/N): ").strip().lower()
+                    except Exception:
+                        ans = ""
+                    ok = ans == "y"
+                else:
+                    ok = False
+                    print("  [!] 非交互环境：输入自检发现致命问题，直接拒绝提交（不询问）")
             if not ok:
+                cls.LAST_CHECK_ERROR = "输入自检发现致命问题: " + "; ".join(fatal)
                 print("  [×] 已取消提交。修好 POTCAR / INCAR 后重跑；"
                       "确实要强制提交可设 VASPFLOW_IGNORE_CHECK=1")
         cls._CHECK_CACHE[key] = ok
@@ -285,6 +316,8 @@ class TaskSubmitter:
 
         # 提交前自检：POTCAR/POSCAR 顺序、MAGMOM 个数、f 元素 LDAUL 等
         if not cls._precheck(work_dir, verbose=verbose):
+            if cls.LAST_CHECK_ERROR and not verbose:
+                print(f"      [-] 提交被输入自检拦下: {cls.LAST_CHECK_ERROR}")
             return None
 
         # 提交前就地修正脚本（钩子由入口层注入；未注入 = 不改动任何东西）

@@ -13,18 +13,7 @@ import os
 import re
 import subprocess
 import time
-
-
-def _run(cmd, timeout=20):
-    try:
-        return subprocess.run(cmd, capture_output=True, text=True,
-                              timeout=timeout).stdout
-    except Exception:
-        return ""
-
-
-def _hostname():
-    return _run(["hostname", "-s"]).strip() or "localhost"
+from ._common import _run, _hostname, _slurm_node_info
 
 
 def _threads():
@@ -90,21 +79,6 @@ def _cpu_sample(interval=0.5):
     di = i2 - i1
     busy = max(0.0, (dt - di) / dt)
     return busy, busy * _threads()
-
-
-def _slurm_node_info():
-    info = {"cpu_alloc": 0, "cpu_total": 0, "load": None}
-    out = _run(["scontrol", "show", "node", _hostname()])
-    m = re.search(r"CPUAlloc=(\d+)", out)
-    if m:
-        info["cpu_alloc"] = int(m.group(1))
-    m = re.search(r"CPUTot=(\d+)", out)
-    if m:
-        info["cpu_total"] = int(m.group(1))
-    m = re.search(r"CPULoad=([\d.]+)", out)
-    if m:
-        info["load"] = float(m.group(1))
-    return info
 
 
 def _top_jobs(limit=6):
