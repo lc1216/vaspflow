@@ -56,7 +56,7 @@ def _render_command(cmd_md):
     rest = plain[len(first):]
     out = f"{C_BOLD}{C_GREEN}{first}{C_RESET}"
     if rest.strip():
-        out += f"{C_BOLD}{C_YELLOW}{rest}{C_RESET}"
+        out += f"{C_BOLD}{C_CYAN}{rest}{C_RESET}"
     return out, plain
 
 

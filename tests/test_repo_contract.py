@@ -74,9 +74,9 @@ class TestRepoContract(unittest.TestCase):
         with contextlib.redirect_stdout(buf):
             help_mod.show_help()
         out = buf.getvalue()
-        # 指令名绿色加粗、参数黄色加粗
+        # 指令名绿色加粗、参数青色加粗
         self.assertIn("\x1b[1m\x1b[32mcheck\x1b[0m", out)
-        self.assertIn("\x1b[1m\x1b[33m gpu", out)
+        self.assertIn("\x1b[1m\x1b[36m gpu", out)
         # 同一节内冒号列对齐
         plain = re.sub(r"\x1b\[[0-9;]*m", "", out)
         block = plain.split("【✅ CHECK", 1)[1].split("【", 1)[0]
