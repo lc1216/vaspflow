@@ -20,6 +20,7 @@ import re
 from pathlib import Path
 
 import numpy as np
+from core import read_poscar_geometry
 
 
 def has_content(p) -> bool:
@@ -230,55 +231,6 @@ def find_orbital_cols_mode(col_names, g_idx):
     return "name-only"
 
 
-def read_poscar_geometry(poscar_path="POSCAR"):
-    """读 POSCAR/CONTCAR 的晶格与笛卡尔坐标。
-
-    返回 (lattice, elements, counts, cart_coords)；解析失败返回 (None, None, None, None)。
-    原子顺序与 POSCAR 中元素块顺序一致（全局序号 1..N 对应 cart_coords[0..N-1]）。
-    """
-    p = Path(poscar_path)
-    if not has_content(p):
-        return None, None, None, None
-    try:
-        with open(p, 'r', encoding='utf-8', errors='ignore') as f:
-            lines = [line.strip() for line in f if line.strip()]
-        if len(lines) < 8:
-            return None, None, None, None
-        scale = float(lines[1].split()[0])
-        lattice = np.array([[float(x) for x in lines[i].split()[:3]] for i in range(2, 5)]) * scale
-
-        parts5 = lines[5].split()
-        if parts5 and parts5[0].isalpha() and not parts5[0].isdigit():
-            elements = parts5
-            counts = [int(x) for x in lines[6].split()]
-            check_start = 7
-        else:
-            counts = [int(x) for x in parts5]
-            elements = [f"X{i+1}" for i in range(len(counts))]
-            check_start = 6
-
-        coord_start, is_direct = None, True
-        for i in range(check_start, len(lines)):
-            head = lines[i].split()[0].lower()
-            if head.startswith('s'):
-                continue
-            if head.startswith('d'):
-                coord_start, is_direct = i + 1, True
-                break
-            if head.startswith('c') or head.startswith('k'):
-                coord_start, is_direct = i + 1, False
-                break
-        if coord_start is None:
-            return None, None, None, None
-
-        coords = []
-        for i in range(coord_start, coord_start + sum(counts)):
-            coords.append([float(x) for x in lines[i].split()[:3]])
-        coords = np.array(coords)
-        cart = np.dot(coords, lattice) if is_direct else coords * scale
-        return lattice, elements, counts, cart
-    except Exception:
-        return None, None, None, None
 
 
 def mic_distance(cart1, cart2, lattice):

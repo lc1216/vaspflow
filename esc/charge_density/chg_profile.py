@@ -19,8 +19,8 @@ from pathlib import Path
 import numpy as np
 
 from ..work_function.wf_report import read_locpot as read_grid   # 同一套网格文件格式
-from tools.pack import unique_labels
-from ..work_function.wf import detect_vacuum_axis, read_poscar_geometry
+
+from core import detect_vacuum_axis, read_poscar_geometry, unique_labels
 
 
 def read_chgcar(path: Path):

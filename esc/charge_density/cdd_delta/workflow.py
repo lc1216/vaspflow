@@ -33,8 +33,10 @@ from pathlib import Path
 import numpy as np
 
 from core import smart_modify_incar
-from ..work_function.wf_report import read_locpot as read_grid
-from ..work_function.wf import read_poscar_geometry
+from ...work_function.wf_report import read_locpot as read_grid
+from core import read_poscar_geometry
+from .molecule import (COVALENT_RADII, parse_formula, _min_dist, _bond_cut,
+                       find_molecules, _molecule_split)
 
 
 def _poscar_text(cell, elements, counts, cart, comment="CDD part"):
@@ -233,150 +235,6 @@ def _expand_magmom(raw: str, nions: int):
     return out if len(out) == nions else None
 
 
-COVALENT_RADII = {
-    "H": 0.31, "C": 0.76, "N": 0.71, "O": 0.66, "F": 0.57, "Na": 1.66,
-    "P": 1.07, "S": 1.05, "Cl": 1.02, "K": 2.03, "Ca": 1.76, "Sc": 1.70,
-    "Ti": 1.60, "V": 1.53, "Cr": 1.39, "Mn": 1.39, "Fe": 1.32, "Co": 1.26,
-    "Ni": 1.24, "Cu": 1.32, "Zn": 1.22, "Ga": 1.22, "Ge": 1.20, "As": 1.19,
-    "Se": 1.20, "Br": 1.20, "In": 1.42, "Sn": 1.39, "Sb": 1.39, "Te": 1.38,
-    "I": 1.39, "Ce": 1.96, "La": 2.07, "U": 1.96,
-}
-
-
-def parse_formula(formula):
-    """'H2O' -> [('H',2),('O',1)]；'C6H6'、'NaCl'、'Fe(CN)6' 这类也尽量吃下。"""
-    import re
-    text = str(formula).replace(" ", "")
-    pairs, i = [], 0
-    while i < len(text):
-        m = re.match(r"([A-Z][a-z]?)", text[i:])
-        if not m:
-            i += 1
-            continue
-        el = m.group(1)
-        i += len(el)
-        m2 = re.match(r"(\d+)", text[i:])
-        n = int(m2.group(1)) if m2 else 1
-        if m2:
-            i += len(m2.group(1))
-        pairs.append((el, n))
-    # 合并同元素
-    merged = {}
-    for el, n in pairs:
-        merged[el] = merged.get(el, 0) + n
-    return list(merged.items())
-
-
-def _min_dist(cell, cart, i, j):
-    import numpy as np
-    inv = np.linalg.inv(cell)
-    f = (cart[i] - cart[j]) @ inv
-    f -= np.round(f)
-    return float(np.linalg.norm(f @ cell))
-
-
-def _bond_cut(el1, el2):
-    """成键判据（Å）：含 H 的键严格限制在 1.25 Å 内，避免把氢键算成共价键。"""
-    if "H" in (el1, el2):
-        return 1.25
-    return (COVALENT_RADII.get(el1, 1.5) + COVALENT_RADII.get(el2, 1.5)) * 1.12
-
-
-def find_molecules(cell, per_atom, cart, formula, scale=1.25, log=None):
-    """按化学连接性找出结构里所有符合化学式的分子（如 H2O、NH3、C6H6）。
-
-    判据：
-      * 含 H 的键 cutoff = 1.25 Å（氢键 ~1.8-2.0 Å 不会被算成共价键）
-      * 其它键 cutoff = (r_i + r_j) × 1.12
-    然后取连通分量、比对元素组成。
-    返回 [(分子内原子序号 0基列表), ...]
-    """
-    import numpy as np
-    want = dict(parse_formula(formula))
-    n = len(per_atom)
-    if n == 0 or not want:
-        return []
-    cart = np.asarray(cart, dtype=float)
-
-    # 邻接表
-    adj = [[] for _ in range(n)]
-    for i in range(n):
-        for j in range(i + 1, n):
-            if _min_dist(cell, cart, i, j) <= _bond_cut(per_atom[i], per_atom[j]):
-                adj[i].append(j)
-                adj[j].append(i)
-
-    # 连通分量
-    seen = [False] * n
-    comps = []
-    for s in range(n):
-        if seen[s]:
-            continue
-        stack, comp = [s], []
-        seen[s] = True
-        while stack:
-            u = stack.pop()
-            comp.append(u)
-            for v in adj[u]:
-                if not seen[v]:
-                    seen[v] = True
-                    stack.append(v)
-        comps.append(sorted(comp))
-
-    # 比对组成
-    hits = []
-    for comp in comps:
-        cnt = {}
-        for idx in comp:
-            cnt[per_atom[idx]] = cnt.get(per_atom[idx], 0) + 1
-        if cnt == want:
-            hits.append(comp)
-    if log:
-        log(f"      连通分量 {len(comps)} 个，其中 {len(hits)} 个符合 {formula}")
-    return hits
-
-
-def _molecule_split(calc_dir, cell, per_atom, cart, formula, log=print, scale=1.30):
-    """按化学式识别所有分子 -> (宿主元素/计数/坐标, 分子元素/计数/坐标, 分子原子序号)。
-
-    宿主 = 不在任何分子里的原子；分子 = 所有识别到的分子原子（按原顺序）。
-    """
-    import numpy as np
-
-    mols = find_molecules(cell, per_atom, cart, formula, scale=scale, log=log)
-    if not mols:
-        log(f"  [-] {calc_dir.name}: 结构里没找到 {formula}（可试 --scale 放宽判据）")
-        return None
-    mol_idx = sorted(i for m in mols for i in m)
-    mol_set = set(mol_idx)
-    host_idx = [i for i in range(len(per_atom)) if i not in mol_set]
-    if not host_idx:
-        log(f"  [-] {calc_dir.name}: 整个结构都是 {formula}，没有宿主")
-        return None
-
-    def _group(idx):
-        order, cnt = [], {}
-        for i in idx:
-            el = per_atom[i]
-            if el not in cnt:
-                order.append(el)
-                cnt[el] = 0
-            cnt[el] += 1
-        return order, [cnt[e] for e in order]
-
-    host_el, host_ct = _group(host_idx)
-    mol_el, mol_ct = _group(mol_idx)
-    cart = np.asarray(cart, dtype=float)
-    log(f"  [√] 识别到 {len(mols)} 个 {formula}"
-        f"（{', '.join(f'{e}{c}' for e, c in zip(mol_el, mol_ct))}），"
-        f"宿主 {len(host_idx)} 个原子（{', '.join(f'{e}{c}' for e, c in zip(host_el, host_ct))}）")
-    log("      分子位置: " + ", ".join(
-        "-".join(f"{per_atom[i]}{i + 1}" for i in m) for m in mols[:6])
-        + (" …" if len(mols) > 6 else ""))
-    return (host_el, host_ct, cart[host_idx],
-            mol_el, mol_ct, cart[mol_idx],
-            host_idx, mol_idx)
-
 def _doped_split(calc_dir: Path, cell, per_atom, cart, nmol, dopants, log=print, sites=None):
     """掺杂模型：CONTCAR2 = 所选掺杂元素的全部原子，CONTCAR1 = 其余原子。
 
@@ -451,7 +309,7 @@ def _doped_split(calc_dir: Path, cell, per_atom, cart, nmol, dopants, log=print,
 
 
 def build_one(calc_dir: Path, submit=True, task=TASK_SURFACE, dopants=None,
-              nmol=None, log=print, sites=None, formula=None):
+              nmol=None, log=print, sites=None, formula=None, bond_tolerance=1.0):
     """为一个 d** 目录建 cdd/ 并（可选）提交两个单点计算。返回 cdd 目录或 None。
 
     task="surface": 基底取上层干净的 CONTCAR，分子按元素计数差切出（原有行为）
@@ -479,7 +337,8 @@ def build_one(calc_dir: Path, submit=True, task=TASK_SURFACE, dopants=None,
 
     if task == TASK_MOLECULE:
         formula = formula or "H2O"
-        split = _molecule_split(calc_dir, cell, per_atom, cart, formula, log=log)
+        split = _molecule_split(calc_dir, cell, per_atom, cart, formula, log=log,
+                                 tolerance=bond_tolerance)
         if split is None:
             return None
         (slab_el, slab_ct, slab_cart, mol_el, mol_ct, mol_cart,
@@ -1204,6 +1063,7 @@ def run_cdd3_workflow(args=None):
       --task=surface  表面模型：基底取上层干净 CONTCAR，分子按元素计数差切出
       --task=doped    掺杂模型：CONTCAR2 = 所选元素，CONTCAR1 = 其余（--dopant=V）
       --task=molecule 分子识别：CONTCAR2 = 所有化学式为 --formula 的分子（如 H2O），
+                     成键判据可用 --bond-tolerance=1.1 微调（默认 1.0），
                       CONTCAR1 = 其余骨架
     阶段二（--diff）：每个结构的两份 CHGCAR 都齐了就做差（整体 − CONTCAR1 − CONTCAR2）；
       --wait 时轮询直到全部完成。
@@ -1211,6 +1071,13 @@ def run_cdd3_workflow(args=None):
     from ui import TaskSubmitter  # noqa: F401
 
     args = list(args or [])
+    bond_tolerance = 1.0
+    for a in args:
+        if a.startswith("--bond-tolerance="):
+            try:
+                bond_tolerance = max(0.2, float(a.split("=", 1)[1]))
+            except ValueError:
+                pass
     root = Path(".")
     depth_sel = None
     do_diff = False
@@ -1422,7 +1289,8 @@ def run_cdd3_workflow(args=None):
     for d in dirs:
         got = build_one(d, submit=submit, task=task_sel,
                         dopants=dopant_sel, nmol=nmol_sel, sites=sites_sel,
-                        formula=(formula_sel if task_sel == TASK_MOLECULE else None))
+                        formula=(formula_sel if task_sel == TASK_MOLECULE else None),
+                        bond_tolerance=bond_tolerance)
         if got is not None:
             built.append(got)
     print(f"\n[√] 准备了 {len(built)} 个 cdd 目录")

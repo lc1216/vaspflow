@@ -33,7 +33,7 @@ KINDS = (
 # --------------------------------------------------------------------------
 def _read_structure(folder: Path):
     """读目录里的 CONTCAR / POSCAR -> (cell, elements, counts, cart)。"""
-    from esc.work_function.wf import read_poscar_geometry
+    from core import read_poscar_geometry
 
     for name in ("CONTCAR", "POSCAR"):
         p = folder / name

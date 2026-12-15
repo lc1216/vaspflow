@@ -149,13 +149,13 @@ def main():
         neb.run_neb3_workflow(args)
 
     elif cmd in ['neb_energy', 'energy']:
-        conv.run_neb_energy_workflow(args)
+        neb.run_neb_energy_workflow(args)
 
     elif cmd in ['neb_traj', 'traj']:
-        conv.run_neb_traj_workflow(args)
+        neb.run_neb_traj_workflow(args)
 
     elif cmd in ['neb_force', 'force']:
-        conv.run_neb_force_workflow(args)
+        neb.run_neb_force_workflow(args)
 
     elif cmd in ['sym_energy', 'symen', 'defect_energy']:
         conv.run_sym_energy_workflow(args)

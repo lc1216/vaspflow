@@ -15,8 +15,8 @@ from pathlib import Path
 import numpy as np
 
 from .wf_report import _read_fermi, planar_profile, vacuum_level, vacuum_levels
-from tools.pack import unique_labels
-from .wf import detect_vacuum_axis, read_poscar_geometry
+
+from core import detect_vacuum_axis, read_poscar_geometry, unique_labels
 
 
 def plot_one(tdir: Path, out_name="wf_potential", shift="fermi", dpi=300,

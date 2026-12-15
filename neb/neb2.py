@@ -21,6 +21,7 @@ except ImportError:
     ASE_AVAILABLE = False
 
 from core import smart_modify_incar
+from .common import _node_cpu_total
 
 
 def show_neb_endpoint_diff(is_atoms, fs_atoms, threshold=0.8):
@@ -64,21 +65,6 @@ def show_neb_endpoint_diff(is_atoms, fs_atoms, threshold=0.8):
         print(f"  • 骨架平均弛豫 : {np.mean([r[5] for r in skeleton_records]):.4f} Å")
     print("=" * 90 + "\n")
     return diff_mic, displacements
-
-
-def _node_cpu_total():
-    """取本节点 CPU 总核数（优先 scontrol 的 CPUTot，退回 os.cpu_count()）。"""
-    cores = os.cpu_count() or 0
-    try:
-        node = subprocess.run(["hostname", "-s"], capture_output=True, text=True, timeout=10).stdout.strip()
-        out = subprocess.run(["scontrol", "show", "node", node or "localhost"],
-                             capture_output=True, text=True, timeout=10).stdout
-        m = re.search(r"CPUTot=(\d+)", out)
-        if m:
-            return int(m.group(1))
-    except Exception:
-        pass
-    return cores
 
 
 def run_neb2_workflow(args=None, auto_mode=False, n_replicas=7, interp_method='linear',

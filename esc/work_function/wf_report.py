@@ -9,7 +9,7 @@ from pathlib import Path
 import numpy as np
 
 from .wf import read_poscar_geometry, detect_vacuum_axis
-from conv.status import inspect_dir as inspect_calc_dir, STATE_OK
+from core import inspect_dir as inspect_calc_dir, STATE_OK
 
 
 def _structure_of(d: Path):

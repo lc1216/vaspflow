@@ -441,7 +441,7 @@ def run_model_surf_workflow(args=None):
 
     # 输入必须是体相；如果已经带真空（slab），切面没有意义
     try:
-        from esc.work_function.wf import detect_vacuum_axis
+        from core import detect_vacuum_axis
         _axis, _axis_name, _max_gap = detect_vacuum_axis(cell, cart)
         if _max_gap > 8.0:
             print(f"[!] 该结构沿 {_axis_name.upper()} 轴已有 {_max_gap:.2f} Å 真空 —— "

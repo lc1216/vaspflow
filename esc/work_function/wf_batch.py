@@ -11,7 +11,7 @@ from core import get_fft_grid_from_outcar, smart_modify_incar
 from .wf import (read_poscar_geometry, detect_vacuum_axis, ask_gga,
                  strip_paren_descriptions)
 from .wf_report import _read_fermi, _structure_of, _find_series
-from conv.status import inspect_dir as inspect_calc_dir, STATE_OK
+from core import inspect_dir as inspect_calc_dir, STATE_OK
 from ui import TaskSubmitter
 
 WF_INHERIT = ["INCAR", "POTCAR", "KPOINTS", "vasp_slurm.sh", "CHGCAR"]

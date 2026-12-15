@@ -11,6 +11,7 @@
 """
 import csv
 import re
+from core import unique_labels
 import tarfile
 from pathlib import Path
 
@@ -106,26 +107,6 @@ def candidate_files(dirs):
     return counts
 
 
-def unique_labels(root: Path, dirs, max_parts=3):
-    """给每个目录取"最短唯一前缀"作为标签。
-
-    例如同时存在 TiO2/001/H2O 与 TiO2/001_v2/H2O 时：
-        Al/001/H2O      -> Al
-        TiO2/001/H2O    -> TiO2/001
-        TiO2/001_v2/H2O -> TiO2/001_v2
-    这样 001 与 001_v2 不会被合并成同一个 TiO2。
-    """
-    rels = [d.relative_to(root).parts for d in dirs]
-    labels = []
-    for i, r in enumerate(rels):
-        label = None
-        for k in range(1, min(len(r), max_parts) + 1):
-            cand = "/".join(r[:k])
-            if all(j == i or "/".join(rr[:k]) != cand for j, rr in enumerate(rels)):
-                label = cand
-                break
-        labels.append(label if label else "/".join(r))
-    return labels
 
 
 def arcnames(root: Path, dirs, filename, sys_levels=1):
@@ -503,6 +484,7 @@ def _pack_main(args=None):
     levels_sel = None        # multi 模式的层级列表
     roots = []               # 可指定多个文件夹：逐个独立打包
     min_dirs = 1             # 默认每一层都列出（--min-dirs=N 可收紧）
+    out_tag_arg = None        # --tag= 显式指定压缩包名前缀（多根目录同名时自动去重）
     for a in args:
         if a.startswith("--depth="):
             _raw = a.split("=", 1)[1]
@@ -531,6 +513,8 @@ def _pack_main(args=None):
             mode_sel = "multi"
         elif a in ("--single",):
             mode_sel = "single"
+        elif a.startswith("--tag="):
+            out_tag_arg = a.split("=", 1)[1].strip() or None
         elif a.startswith("--min-dirs="):
             try:
                 min_dirs = max(1, int(a.split("=", 1)[1]))
@@ -547,16 +531,22 @@ def _pack_main(args=None):
 
     # ---- 多个文件夹：逐个独立处理，不触碰未指定的目录 ----
     if len(roots) > 1:
-        flag_args = [x for x in args if x.startswith("-")]
+        # 排除 --tag=，由这里为每个根目录生成唯一标签
+        flag_args = [x for x in args if x.startswith("-") and not x.startswith("--tag=")]
+        name_counts = {}
+        for r in roots:
+            name_counts[r.name] = name_counts.get(r.name, 0) + 1
         print(f"\n[*] 指定了 {len(roots)} 个文件夹，将逐个独立打包（其余目录不受影响）：")
         for r in roots:
-            print(f"      · {r}")
+            tag_show = r.name if name_counts[r.name] == 1 else f"{r.parent.name}_{r.name}"
+            print(f"      · {r}   （压缩包前缀: {tag_show}_）")
         rc_all = 0
         for idx, r in enumerate(roots, 1):
+            tag = r.name if name_counts[r.name] == 1 else f"{r.parent.name}_{r.name}"
             print(f"\n{'#' * 92}")
             print(f"# [{idx}/{len(roots)}] {r}")
             print(f"{'#' * 92}")
-            rc_all = _pack_main([str(r)] + flag_args) or rc_all
+            rc_all = _pack_main([str(r), f"--tag={tag}"] + flag_args) or rc_all
         return rc_all
     root = roots[0] if roots else Path(".")
 
@@ -574,7 +564,7 @@ def _pack_main(args=None):
     out_dir = Path(".").resolve()      # 压缩包统一放在「执行命令的当前目录」
     # 指定了某个子文件夹时，压缩包名带上该文件夹名（如 CeO3_v2_CHGCAR_depth0.tar.gz）
     _root_abs, _cwd_abs = root.resolve(), Path(".").resolve()
-    tag = _root_abs.name if _root_abs != _cwd_abs else ""
+    tag = out_tag_arg if out_tag_arg else (_root_abs.name if _root_abs != _cwd_abs else "")
     levels = scan_levels(root, max_depth=5, min_dirs=min_dirs)
     if not levels:
         print("[-] 没有任何一层的目录拥有共同文件")

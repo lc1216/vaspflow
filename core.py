@@ -3,6 +3,7 @@ import os
 import sys
 import re
 import math
+import numpy as np
 from pathlib import Path
 
 try:
@@ -437,3 +438,201 @@ def smart_modify_incar(filepath, overrides, to_disable=None):
         
     with open(filepath, 'w', encoding='utf-8') as f: 
         f.writelines(final_lines)
+
+
+def read_poscar_geometry(poscar_path="POSCAR"):
+    """读 POSCAR/CONTCAR 的晶格与笛卡尔坐标。
+
+    返回 (lattice, elements, counts, cart_coords)；解析失败返回 (None, None, None, None)。
+    原子顺序与 POSCAR 中元素块顺序一致（全局序号 1..N 对应 cart_coords[0..N-1]）。
+    """
+    p = Path(poscar_path)
+    if not (p.is_file() and p.stat().st_size > 0):
+        return None, None, None, None
+    try:
+        with open(p, 'r', encoding='utf-8', errors='ignore') as f:
+            lines = [line.strip() for line in f if line.strip()]
+        if len(lines) < 8:
+            return None, None, None, None
+        scale = float(lines[1].split()[0])
+        lattice = np.array([[float(x) for x in lines[i].split()[:3]] for i in range(2, 5)]) * scale
+
+        parts5 = lines[5].split()
+        if parts5 and parts5[0].isalpha() and not parts5[0].isdigit():
+            elements = parts5
+            counts = [int(x) for x in lines[6].split()]
+            check_start = 7
+        else:
+            counts = [int(x) for x in parts5]
+            elements = [f"X{i+1}" for i in range(len(counts))]
+            check_start = 6
+
+        coord_start, is_direct = None, True
+        for i in range(check_start, len(lines)):
+            head = lines[i].split()[0].lower()
+            if head.startswith('s'):
+                continue
+            if head.startswith('d'):
+                coord_start, is_direct = i + 1, True
+                break
+            if head.startswith('c') or head.startswith('k'):
+                coord_start, is_direct = i + 1, False
+                break
+        if coord_start is None:
+            return None, None, None, None
+
+        coords = []
+        for i in range(coord_start, coord_start + sum(counts)):
+            coords.append([float(x) for x in lines[i].split()[:3]])
+        coords = np.array(coords)
+        cart = np.dot(coords, lattice) if is_direct else coords * scale
+        return lattice, elements, counts, cart
+    except Exception:
+        return None, None, None, None
+
+
+def detect_vacuum_axis(cell, coords_cart):
+    """自动扫描 x, y, z 轴，识别最大连续无原子空隙所在的真空层指向轴"""
+    axis_names = ['x', 'y', 'z']
+    max_gaps = []
+
+    for axis_idx in range(3):
+        vals = np.sort(coords_cart[:, axis_idx])
+        cell_len = np.linalg.norm(cell[axis_idx])
+
+        # 内部相邻原子最大间距
+        diffs = np.diff(vals)
+        max_internal_gap = np.max(diffs) if len(diffs) > 0 else 0.0
+
+        # 跨周期边界间隙
+        periodic_gap = (vals[0] + cell_len) - vals[-1]
+        actual_max_gap = max(max_internal_gap, periodic_gap)
+        max_gaps.append(actual_max_gap)
+
+    vac_axis_idx = int(np.argmax(max_gaps))
+    vac_axis_name = axis_names[vac_axis_idx]
+    return vac_axis_idx, vac_axis_name, max_gaps[vac_axis_idx]
+
+
+def unique_labels(root: Path, dirs, max_parts=3):
+    """给每个目录取"最短唯一前缀"作为标签。
+
+    例如同时存在 TiO2/001/H2O 与 TiO2/001_v2/H2O 时：
+        Al/001/H2O      -> Al
+        TiO2/001/H2O    -> TiO2/001
+        TiO2/001_v2/H2O -> TiO2/001_v2
+    这样 001 与 001_v2 不会被合并成同一个 TiO2。
+    """
+    rels = [d.relative_to(root).parts for d in dirs]
+    labels = []
+    for i, r in enumerate(rels):
+        label = None
+        for k in range(1, min(len(r), max_parts) + 1):
+            cand = "/".join(r[:k])
+            if all(j == i or "/".join(rr[:k]) != cand for j, rr in enumerate(rels)):
+                label = cand
+                break
+        labels.append(label if label else "/".join(r))
+    return labels
+
+
+CONVERGED_RE = re.compile(r"reached required accuracy", re.IGNORECASE)
+FINISHED_OUTCAR_RE = re.compile(r"General timing and accounting", re.IGNORECASE)
+JOB_STARTED_RE = re.compile(r"Job started at", re.IGNORECASE)
+JOB_FINISHED_RE = re.compile(r"Job finished at", re.IGNORECASE)
+ENERGY_RE = re.compile(r"^\s*\d+\s+F=\s*(-?[\d\.]+E[+-]\d+)", re.MULTILINE)
+ERROR_RE = re.compile(r"\bERROR\b|I REFUSE TO CONTINUE|fatal error", re.IGNORECASE)
+
+STATE_OK = "OK"
+STATE_UNCONV = "UNCONVERGED"
+STATE_RUNNING = "RUNNING"
+STATE_SUSPECT = "INTERRUPTED"
+STATE_EMPTY = "NOT_STARTED"
+
+
+def _read(path, limit=2_000_000):
+    """读文件的前若干字节 —— OUTCAR 可能几百 MB，只关心尾部标志。"""
+    try:
+        p = Path(path)
+        size = p.stat().st_size
+        with open(p, "r", encoding="utf-8", errors="ignore") as f:
+            if size > limit:
+                # 结束标志在文件末尾，直接跳到尾部
+                f.seek(max(0, size - limit))
+            return f.read()
+    except OSError:
+        return ""
+
+
+def inspect_dir(d: Path, stale_minutes=30):
+    """检查单个计算目录，返回状态字典。"""
+    outcar = d / "OUTCAR"
+    vlog = d / "vasp.log"
+    res = {
+        "dir": d,
+        "state": STATE_EMPTY,
+        "energy": None,
+        "ionic_steps": 0,
+        "mtime": None,
+        "note": "",
+    }
+    if not outcar.exists() and not vlog.exists():
+        return res
+
+    # 最近改动时间（取目录及其主要输出里最新的）
+    stamps = []
+    for name in ("OUTCAR", "OSZICAR", "vasp.log", "CONTCAR", "vasprun.xml"):
+        p = d / name
+        if p.exists():
+            try:
+                stamps.append(p.stat().st_mtime)
+            except OSError:
+                pass
+    if stamps:
+        res["mtime"] = max(stamps)
+
+    tail = _read(outcar) if outcar.exists() else ""
+    log_txt = _read(vlog) if vlog.exists() else ""
+
+    # 能量和离子步要从 OSZICAR 取 —— F= 在 OSZICAR 里，OUTCAR 用的是
+    # "free  energy   TOTEN  =" 的写法。OUTCAR 作为兜底。
+    osz = _read(d / "OSZICAR") if (d / "OSZICAR").exists() else ""
+    energies = ENERGY_RE.findall(osz)
+    if energies:
+        res["energy"] = float(energies[-1])
+        res["ionic_steps"] = len(energies)
+    elif tail:
+        m2 = re.findall(r"free\s+energy\s+TOTEN\s*=\s*(-?[\d\.]+)\s*eV", tail)
+        if m2:
+            res["energy"] = float(m2[-1])
+        res["ionic_steps"] = len(re.findall(r"free\s+energy\s+TOTEN", tail))
+
+    converged = bool(CONVERGED_RE.search(tail))
+    finished = bool(FINISHED_OUTCAR_RE.search(tail)) or bool(JOB_FINISHED_RE.search(log_txt))
+    has_error = bool(ERROR_RE.search(tail)) or bool(ERROR_RE.search(log_txt))
+
+    if converged:
+        res["state"] = STATE_OK
+        res["note"] = f"{res['ionic_steps']} 个离子步"
+        return res
+
+    if finished:
+        res["state"] = STATE_UNCONV
+        res["note"] = "结束但未达收敛判据（NSW 用完 / 单点 / EDIFFG 过严）"
+        if has_error:
+            res["note"] += "，且日志里有 ERROR"
+        return res
+
+    # 没有结束标志
+    if res["mtime"] is not None:
+        age_min = (time.time() - res["mtime"]) / 60.0
+        if age_min <= stale_minutes:
+            res["state"] = STATE_RUNNING
+            res["note"] = f"{age_min:.0f} 分钟内有更新"
+        else:
+            res["state"] = STATE_SUSPECT
+            res["note"] = f"{age_min:.0f} 分钟无更新（可能被杀/崩溃）"
+    else:
+        res["state"] = STATE_SUSPECT
+        res["note"] = "有输入但没有任何输出时间戳"
+    return res

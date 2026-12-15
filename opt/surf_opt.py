@@ -7,7 +7,7 @@ import subprocess
 import numpy as np
 from pathlib import Path
 
-from core import parse_poscar, setup_magmom_and_u, smart_modify_incar, TM_DATA, TRANSITION_METALS, NON_METALS
+from core import parse_poscar, setup_magmom_and_u, smart_modify_incar, TM_DATA, TRANSITION_METALS, NON_METALS, detect_vacuum_axis
 from .common import (apply_vaspkit_kpoints, resolve_metal_smearing,
                      potcar_recommended_encut, read_incar_value, ask_ibrion, suggest_ibrion)
 from ui import TaskSubmitter
@@ -52,25 +52,6 @@ def find_ancestor_file(base_dir, name, max_up=4, prefer_parent=True):
     return None
 
 
-def detect_vacuum_axis(cell, coords_cart):
-    """自动扫描 x, y, z 轴，识别最大连续无原子空隙所在的真空层指向轴"""
-    axis_names = ['x', 'y', 'z']
-    max_gaps = []
-
-    for axis_idx in range(3):
-        vals = np.sort(coords_cart[:, axis_idx])
-        cell_len = np.linalg.norm(cell[axis_idx])
-
-        diffs = np.diff(vals)
-        max_internal_gap = np.max(diffs) if len(diffs) > 0 else 0.0
-
-        periodic_gap = (vals[0] + cell_len) - vals[-1]
-        actual_max_gap = max(max_internal_gap, periodic_gap)
-        max_gaps.append(actual_max_gap)
-
-    vac_axis_idx = int(np.argmax(max_gaps))
-    vac_axis_name = axis_names[vac_axis_idx]
-    return vac_axis_idx, vac_axis_name, max_gaps[vac_axis_idx]
 
 
 def parse_parent_magnetic_and_u(base_incar_path, parent_elements):

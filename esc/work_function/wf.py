@@ -8,7 +8,7 @@ import numpy as np
 from pathlib import Path
 
 from core import parse_poscar, get_fft_grid_from_outcar, smart_modify_incar
-from ..pdos_common import read_poscar_geometry
+from core import read_poscar_geometry, detect_vacuum_axis
 from ..esc_core import get_inherited_algo
 from ui import TaskSubmitter
 
@@ -66,27 +66,6 @@ def strip_paren_descriptions(incar_path):
     p.write_text(chr(10).join(lines) + chr(10), encoding="utf-8")
 
 
-def detect_vacuum_axis(cell, coords_cart):
-    """自动扫描 x, y, z 轴，识别最大连续无原子空隙所在的真空层指向轴"""
-    axis_names = ['x', 'y', 'z']
-    max_gaps = []
-
-    for axis_idx in range(3):
-        vals = np.sort(coords_cart[:, axis_idx])
-        cell_len = np.linalg.norm(cell[axis_idx])
-
-        # 内部相邻原子最大间距
-        diffs = np.diff(vals)
-        max_internal_gap = np.max(diffs) if len(diffs) > 0 else 0.0
-
-        # 跨周期边界间隙
-        periodic_gap = (vals[0] + cell_len) - vals[-1]
-        actual_max_gap = max(max_internal_gap, periodic_gap)
-        max_gaps.append(actual_max_gap)
-
-    vac_axis_idx = int(np.argmax(max_gaps))
-    vac_axis_name = axis_names[vac_axis_idx]
-    return vac_axis_idx, vac_axis_name, max_gaps[vac_axis_idx]
 
 
 def run_wf_workflow(args=None):

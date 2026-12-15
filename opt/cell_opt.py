@@ -5,8 +5,8 @@ from pathlib import Path
 import numpy as np
 
 from .common import deploy_single_cell_calc, ask_vdw
-from .surf_opt import detect_vacuum_axis
-from esc.work_function.wf import read_poscar_geometry
+from core import detect_vacuum_axis
+from core import read_poscar_geometry
 from ui import TaskSubmitter
 
 

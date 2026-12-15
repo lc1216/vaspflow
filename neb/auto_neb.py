@@ -10,9 +10,11 @@ from pathlib import Path
 
 from .neb1 import run_neb1_workflow
 from .neb2 import run_neb2_workflow
-from .multi_neb import (detect_node_resources, retune_slurm_script,
-                        retune_existing_scripts, check_neb_script_layout)
-import conv
+from .neb_energy import run_neb_energy_workflow
+from .neb_traj import run_neb_traj_workflow
+from .common import (detect_node_resources, retune_slurm_script,
+                     retune_existing_scripts, check_neb_script_layout,
+                     _node_mem_gb)
 from ui import TaskSubmitter, job_is_running
 
 
@@ -230,7 +232,7 @@ def _daemon_neb_supervision_loop(neb_dir, is_jid, fs_jid, spring_val, nsw_val, i
             os.chdir(path_dir)
             with open(report_path, "w", encoding="utf-8") as rf:
                 sys.stdout = rf
-                conv.run_neb_energy_workflow()
+                run_neb_energy_workflow()
             sys.stdout = old_stdout
             log.write(f"    [+] NEB 收敛报告大表导出成功: {report_path.resolve()}\n")
         except Exception as e:
@@ -243,7 +245,7 @@ def _daemon_neb_supervision_loop(neb_dir, is_jid, fs_jid, spring_val, nsw_val, i
         log.write(f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] 阶段 5: 熔炼 3D 轨迹至 neb/POSCAR_traj ...\n")
         try:
             os.chdir(path_dir)
-            conv.run_neb_traj_workflow()
+            run_neb_traj_workflow()
             os.chdir(orig_cwd)
 
             src_traj = path_dir / "POSCAR_traj"
@@ -383,24 +385,6 @@ def ask_resources(images_count, interactive=True):
     return g, c, m
 
 
-def _node_mem_gb():
-    """节点物理内存（GB）；优先 scontrol 的 RealMemory(MB)。"""
-    try:
-        node = subprocess.run(["hostname", "-s"], capture_output=True, text=True, timeout=10).stdout.strip()
-        out = subprocess.run(["scontrol", "show", "node", node or "localhost"],
-                             capture_output=True, text=True, timeout=10).stdout
-        m = re.search(r"RealMemory=(\d+)", out)
-        if m:
-            return int(m.group(1)) / 1024.0
-    except Exception:
-        pass
-    try:
-        import psutil
-        return psutil.virtual_memory().total / (1024 ** 3)
-    except Exception:
-        return 0.0
-
-
 def run_auto_neb_workflow(args=None):
     root_dir = Path(".").resolve()
 
@@ -530,7 +514,7 @@ def run_auto_neb_workflow(args=None):
     # ① 先设置「结构优化」的 CPU/GPU，并重调端点脚本（复用时端点已算完，不再询问）
     if not reuse:
         ep_gpus, ep_cpt = ask_endpoint_resources()
-        from .multi_neb import retune_endpoints
+        from .common import retune_endpoints
         for _name, _nt, _cpt, _g in retune_endpoints(neb_dir, gpus=ep_gpus, cpus_per_task=ep_cpt):
             print(f"  [√] 端点 {_name}/vasp_slurm.sh -> ntasks={_nt}, cpus-per-task={_cpt}, "
                   f"gres=gpu:{_g or '-'}")
