@@ -26,7 +26,7 @@ import subprocess
 from pathlib import Path
 
 from ui import TaskSubmitter, job_is_running
-from core import parse_poscar
+from core import push_dir, parse_poscar
 
 
 # =========================================================================
@@ -579,19 +579,17 @@ def _daemon_local_loop(container: Path, collect_name: str, plan, worker_kind: st
                 log.write(f"\n[{time.strftime('%Y-%m-%d %H:%M:%S')}] [>>>] 处理 {sub_name} ...\n")
                 log.flush()
                 try:
-                    os.chdir(sub_dir)
-                    if worker_kind == 'bader':
-                        from .bader import run_bader_workflow
-                        run_bader_workflow([])
-                    elif worker_kind == 'chgspin':
-                        from .esc_core import run_chgspin
-                        run_chgspin([])
+                    with push_dir(sub_dir):
+                        if worker_kind == 'bader':
+                            from .bader import run_bader_workflow
+                            run_bader_workflow([])
+                        elif worker_kind == 'chgspin':
+                            from .esc_core import run_chgspin
+                            run_chgspin([])
                 except (Exception, SystemExit) as e:
                     # core.parse_poscar / run_bader_workflow 用 sys.exit 报错，
                     # SystemExit 不属于 Exception，必须一并捕获，否则单个目录失败会杀掉守护进程
                     log.write(f"    [-] {sub_name} 执行失败: {e!r}\n")
-                finally:
-                    os.chdir(origin)
                 log.flush()
 
             calc_dir = (sub_dir / collect_subdir) if collect_subdir else sub_dir
@@ -651,16 +649,13 @@ def _daemon_slurm_loop(container: Path, collect_name: str, jobs, artifacts,
 
         def _handle(sub_name, sub_dir, post=True):
             if post:
-                os.chdir(origin)
                 try:
-                    os.chdir(sub_dir)
-                    if worker_kind == 'bader_vtst':
-                        from .bader import finalize_vtst_bader
-                        finalize_vtst_bader(sub_dir / collect_subdir, sub_dir)
+                    with push_dir(sub_dir):
+                        if worker_kind == 'bader_vtst':
+                            from .bader import finalize_vtst_bader
+                            finalize_vtst_bader(sub_dir / collect_subdir, sub_dir)
                 except (Exception, SystemExit) as e:
                     log.write(f"    [-] {sub_name} 后处理失败: {e!r}\n")
-                finally:
-                    os.chdir(origin)
                 log.flush()
 
             calc_dir = sub_dir / collect_subdir
@@ -831,12 +826,10 @@ def _start_slurm_batch(container, collect_name, checker, worker_kind, artifacts,
         for d_name, d in todo:
             jid = None
             try:
-                os.chdir(d)
-                jid = deployer()
+                with push_dir(d):
+                    jid = deployer()
             except (Exception, SystemExit) as e:
                 print(f"    [-] {d_name} 部署失败: {e!r}")
-            finally:
-                os.chdir(origin)
             if jid:
                 print(f"    [+] {d_name}: 作业已提交 (Job {jid})")
             else:

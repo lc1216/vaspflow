@@ -3,6 +3,7 @@ import os
 import sys
 import re
 import math
+from contextlib import contextmanager
 import numpy as np
 from pathlib import Path
 
@@ -636,3 +637,15 @@ def inspect_dir(d: Path, stale_minutes=30):
         res["state"] = STATE_SUSPECT
         res["note"] = "有输入但没有任何输出时间戳"
     return res
+
+
+@contextmanager
+def push_dir(path):
+    """临时切换工作目录并在退出（含异常）时恢复的上下文管理器。"""
+    import os
+    old = os.getcwd()
+    os.chdir(str(path))
+    try:
+        yield Path(path)
+    finally:
+        os.chdir(old)

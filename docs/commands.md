@@ -1568,3 +1568,8 @@ b/cdd/CHGCAR
 ### pack 的同名文件夹
 
 多个文件夹同名时（如 `A/x` 与 `B/x`），压缩包前缀自动用 `<父目录>_<名>` 去重；也可用 `--tag=` 显式指定前缀。
+
+
+### check 的 JSON 输出
+
+`check gpu --json`、`check cpu --json`、`check slurm --json` 输出机器可读 JSON。

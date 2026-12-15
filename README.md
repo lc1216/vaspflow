@@ -104,8 +104,13 @@ docs/                 help.md、commands.md
 ## 自检
 
 ```bash
-python samples/run_samples.py     # 期望：通过 39 项，失败 0 项
+python -m unittest discover -s tests -v    # 单元测试（25 项）
+python samples/make_samples.py             # 生成样例数据
+python samples/run_samples.py              # 期望：通过 42 项，失败 0 项
 ```
+
+CI：`.github/workflows/ci.yml`（推送/PR 时跑编译、单元测试与样例自检）。
+版本：`python vaspflow.py version`（当前 0.1.0）。
 
 ## 许可
 

@@ -9,6 +9,7 @@
 非 Linux 或读取失败时自动退回 os.cpu_count()，不会报错。
 """
 
+import json
 import os
 import re
 import subprocess
@@ -129,6 +130,19 @@ def run_check_cpu(args=None):
     jobs = _top_jobs()
     procs = _top_procs()
 
+    as_json = "--json" in (args or [])
+    if as_json:
+        data = {
+            "node": node, "physical_cores": physical, "threads": threads,
+            "used_cores": round(used, 2) if used is not None else None,
+            "busy_percent": round(busy * 100, 1) if busy is not None else None,
+            "slurm": slurm,
+            "top_processes": [{"name": n, "cores": round(p / 100, 2)} for n, p in procs],
+            "jobs": [{"jobid": j, "name": nm, "state": st, "cpus": c, "nodelist": nl}
+                     for j, nm, st, c, nl in jobs],
+        }
+        print(json.dumps(data, ensure_ascii=False, indent=2))
+        return 0
     print("=" * 90)
     print(f" 🧠 CPU 使用情况  ➡️  {node}")
     print("-" * 90)

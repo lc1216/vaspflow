@@ -15,6 +15,7 @@ from .neb_traj import run_neb_traj_workflow
 from .common import (detect_node_resources, retune_slurm_script,
                      retune_existing_scripts, check_neb_script_layout,
                      _node_mem_gb)
+from logutil import LogFile
 from ui import TaskSubmitter, job_is_running
 
 
@@ -119,7 +120,7 @@ def ensure_endpoints_converged(neb_dir, log, names=("IS", "FS")):
 
 
 def _daemon_neb_supervision_loop(neb_dir, is_jid, fs_jid, spring_val, nsw_val, interp_method, log_file_path=None, neb_gpus=0, neb_cpt=None, neb_mem=None):
-    with open(log_file_path, "a", encoding="utf-8") as log:
+    with LogFile(log_file_path, "a") as log:
         log.write(f"\n{'=' * 80}\n")
         log.write(f"⏱️  [VASPFLOW NEB 守护监听已激活] PID: {os.getpid()}\n")
         log.write(f"    工作根目录: {neb_dir.resolve()}\n")
@@ -227,26 +228,23 @@ def _daemon_neb_supervision_loop(neb_dir, is_jid, fs_jid, spring_val, nsw_val, i
         report_path = neb_dir / "NEB_REPORT.txt"
 
         old_stdout = sys.stdout
-        orig_cwd = Path.cwd()
+        from core import push_dir
         try:
-            os.chdir(path_dir)
-            with open(report_path, "w", encoding="utf-8") as rf:
-                sys.stdout = rf
-                run_neb_energy_workflow()
+            with push_dir(path_dir):
+                with open(report_path, "w", encoding="utf-8") as rf:
+                    sys.stdout = rf
+                    run_neb_energy_workflow()
             sys.stdout = old_stdout
             log.write(f"    [+] NEB 收敛报告大表导出成功: {report_path.resolve()}\n")
         except Exception as e:
             sys.stdout = old_stdout
             log.write(f"    [-] 提取收敛报告失败: {e}\n")
-        finally:
-            os.chdir(orig_cwd)
         log.flush()
 
         log.write(f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] 阶段 5: 熔炼 3D 轨迹至 neb/POSCAR_traj ...\n")
         try:
-            os.chdir(path_dir)
-            run_neb_traj_workflow()
-            os.chdir(orig_cwd)
+            with push_dir(path_dir):
+                run_neb_traj_workflow()
 
             src_traj = path_dir / "POSCAR_traj"
             dest_traj = neb_dir / "POSCAR_traj"
@@ -255,8 +253,6 @@ def _daemon_neb_supervision_loop(neb_dir, is_jid, fs_jid, spring_val, nsw_val, i
                 log.write(f"    [+] 轨迹文件已成功归档至: {dest_traj.resolve()}\n")
         except Exception as e:
             log.write(f"    [-] 轨迹结构熔炼移动失败: {e}\n")
-        finally:
-            os.chdir(orig_cwd)
         log.flush()
 
         log.write(f"\n{'=' * 80}\n")

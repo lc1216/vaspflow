@@ -8,6 +8,7 @@
 没有 nvidia-smi 或不在 GPU 节点时，自动退回 Slurm 信息，不会报错。
 """
 
+import json
 import os
 import re
 import subprocess
@@ -75,6 +76,17 @@ def run_check_gpu(args=None):
     gpus = _gpu_processes(_gpu_table())
     slurm = _slurm_node_info()
 
+    as_json = "--json" in (args or [])
+    if as_json:
+        data = {
+            "node": node,
+            "gpus": gpus,
+            "total": len(gpus),
+            "in_use": [g["index"] for g in gpus if g["procs"] or g["mem_used"] > 0 or g["util"] > 0],
+            "slurm": slurm,
+        }
+        print(json.dumps(data, ensure_ascii=False, indent=2))
+        return 0
     print("=" * 90)
     print(f" 🎮 GPU 使用情况  ➡️  {node}")
     print("-" * 90)

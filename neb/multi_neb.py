@@ -28,6 +28,7 @@ from .common import (detect_node_resources, recommend_neb_layout,
                      retune_slurm_script, retune_endpoints,
                      retune_existing_scripts, check_neb_script_layout,
                      _node_cpu_total, _node_mem_gb)
+from logutil import LogFile
 from ui import TaskSubmitter, job_is_running
 
 
@@ -152,10 +153,9 @@ def merge_multi_stage_trajectories(stage_dirs, output_traj_file):
     for idx, s_dir in enumerate(stage_dirs):
         if not Path(s_dir).is_dir():
             continue
-        orig = Path.cwd()
-        os.chdir(s_dir)
-        run_neb_traj_workflow()
-        os.chdir(orig)
+        from core import push_dir
+        with push_dir(s_dir):
+            run_neb_traj_workflow()
 
         traj_f = s_dir / "POSCAR_traj"
         if not traj_f.exists():
@@ -267,7 +267,7 @@ def _ensure_endpoint_converged(s_dir, name, log, poll=20, idle_min=60):
 
 def _daemon_multi_neb_loop(root_dir, state_names, stage_tuples, spring_val, nsw_val, interp_method, log_file_path=None, neb_gpus=0, neb_cpt=None, neb_images=None):
     """后台多段流水线总督"""
-    with open(log_file_path, "a", encoding="utf-8") as log:
+    with LogFile(log_file_path, "a") as log:
         log.write(f"\n{'=' * 85}\n")
         log.write(f"⏱️  [VASPFLOW 多段链式 NEB 守护进程已激活] PID: {os.getpid()}\n")
         log.write(f"    规划阶段序列: {' -> '.join(state_names)}\n")

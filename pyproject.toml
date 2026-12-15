@@ -1,0 +1,36 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "vaspflow"
+version = "0.1.0"
+description = "VASP 工作流命令行工具：建模、提交、监控与后处理（含 NEB、COHP、电荷差分、AIMD 等）"
+readme = "README.md"
+requires-python = ">=3.9"
+license = { file = "LICENSE" }
+authors = [{ name = "lc1216" }]
+dependencies = [
+    "numpy>=1.21",
+    "ase>=3.22",
+    "spglib>=2.0",
+    "scipy>=1.7",
+    "matplotlib>=3.4",
+    "psutil>=5.8",
+]
+
+[project.scripts]
+vaspflow = "vaspflow:main"
+
+[tool.setuptools]
+py-modules = ["vaspflow", "core", "config", "cont", "dispersion", "freq", "help",
+              "logutil", "slurm_gen", "ui", "voltage"]
+packages = ["aimd", "check", "conv", "esc", "esc.charge_density",
+            "esc.charge_density.cdd_delta", "esc.cohp", "esc.work_function",
+            "model", "neb", "opt", "tools"]
+
+[tool.setuptools.package-data]
+"*" = ["*.md", "*.json", "*.yml"]
+
+[tool.setuptools.exclude-package-data]
+"*" = ["__pycache__/*", "*.pyc"]

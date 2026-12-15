@@ -67,7 +67,7 @@ def show_neb_endpoint_diff(is_atoms, fs_atoms, threshold=0.8):
     return diff_mic, displacements
 
 
-def run_neb2_workflow(args=None, auto_mode=False, n_replicas=7, interp_method='linear',
+def _run_neb2_workflow_impl(args=None, auto_mode=False, n_replicas=7, interp_method='linear',
                       spring_val=-5.0, nsw_val=500, out_dir=None, is_path=None, fs_path=None):
     diff_only_mode = False
     specified_method = None
@@ -316,3 +316,16 @@ LCLIMB = .FALSE.      # .FALSE. -> Standard NEB, .TRUE. -> CI-NEB
     print(f"[√] 🎉 NEB 跨周期路径插值环境组装成功！执行区: {path_base.resolve()}/")
     print("=" * 80)
     os.chdir(current_origin)
+
+def run_neb2_workflow(*args, **kwargs):
+    """外层包装：无论内部正常返回、sys.exit 还是异常，都恢复调用前的工作目录。"""
+    from core import push_dir
+    import os
+    old = os.getcwd()
+    try:
+        return _run_neb2_workflow_impl(*args, **kwargs)
+    finally:
+        try:
+            os.chdir(old)
+        except OSError:
+            pass

@@ -106,4 +106,5 @@
 * `freq [目录名]`       : 计算目录（别名 `frequency`）
 ---
 ## ❓ 帮助
-* `help` / `-h`         : 显示本页；细节见 `docs/commands.md`
+* `help` / `-h`         : 显示本页
+* `version` / `--version` : 打印版本号；细节见 `docs/commands.md`

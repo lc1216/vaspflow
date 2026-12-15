@@ -1,4 +1,6 @@
 # -*- coding: utf-8 -*-
+__version__ = "0.1.0"
+
 import sys
 
 try:
@@ -58,6 +60,9 @@ def main():
     # =====================================================================
     if cmd in ['help', '-h', '--help']:
         help.show_help()
+
+    elif cmd in ['version', '-v', '--version']:
+        print(f"vaspflow {__version__}")
 
     elif cmd in ['cpu', 'sol', 'gpu', 'vtst', 'w90', 'script']:
         target_type = args[0].lower() if cmd == 'script' and len(args) > 0 else cmd

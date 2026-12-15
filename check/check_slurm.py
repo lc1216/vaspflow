@@ -12,6 +12,7 @@
   check slurm --all    看全部用户的作业
 """
 
+import json
 import os
 import re
 import subprocess
@@ -89,6 +90,20 @@ def run_check_slurm(args=None):
     all_users = any(a in ("--all", "-a", "all") for a in args)
 
     rows = _squeue_rows(all_users=all_users)
+    as_json = "--json" in args
+    if as_json:
+        jobs = []
+        for jid, user, state, tm, part, nodes, name, nodelist in rows:
+            d = _job_detail(jid)
+            jobs.append({"jobid": jid, "user": user, "state": state, "time": tm,
+                         "partition": part, "nodes": nodes, "name": name,
+                         "nodelist": nodelist, "workdir": d["workdir"],
+                         "workdir_type": _dir_hint(d["workdir"]) if d["workdir"] else "",
+                         "command": d["command"], "gres": d["gres"],
+                         "num_cpus": d["cpus"], "stdout": d["stdout"]})
+        print(json.dumps({"node": _hostname(), "all_users": all_users, "jobs": jobs},
+                         ensure_ascii=False, indent=2))
+        return 0
     print("=" * 90)
     print(f" 🖥️  Slurm 任务  ➡️  {_hostname()}"
           f"{'（全部用户）' if all_users else '（本用户）'}")
