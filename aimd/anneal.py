@@ -8,22 +8,9 @@ import subprocess
 from pathlib import Path
 
 from core import smart_modify_incar, parse_poscar, setup_magmom_and_u, TM_DATA
-from ui import TaskSubmitter, job_is_running
+from ui import TaskSubmitter, job_is_running, wait_jobs as wait_slurm_jobs
 
 
-def wait_slurm_jobs(job_records, log, interval=20):
-    """监听 Slurm 队列（统一使用 ui.job_is_running 的精确匹配 + 查询失败重试）"""
-    remaining = list(job_records)
-    while remaining:
-        time.sleep(interval)
-        active = []
-        for jid, folder, name in remaining:
-            if job_is_running(jid):
-                active.append((jid, folder, name))
-            else:
-                log.write(f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] [√] {name} (Job {jid}) 已执行完毕！\n")
-                log.flush()
-        remaining = active
 
 
 def setup_aimd_incar(src_incar, dest_incar, poscar_path, tebeg, teend, nsw, potim, mdalgo=2, nblock=1):

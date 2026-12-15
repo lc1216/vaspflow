@@ -104,7 +104,7 @@ docs/                 help.md、commands.md
 ## 自检
 
 ```bash
-python -m unittest discover -s tests -v    # 单元测试（25 项）
+python -m unittest discover -s tests -v    # 单元测试（29 项）
 python samples/make_samples.py             # 生成样例数据
 python samples/run_samples.py              # 期望：通过 42 项，失败 0 项
 ```

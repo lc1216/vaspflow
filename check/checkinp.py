@@ -60,14 +60,15 @@ def _incar_value(lines, key):
 
 
 def parse_poscar(path) -> tuple[list, list]:
-    """返回 (元素名列表, 计数列表)；读不到时给空列表。"""
-    lines = _read_lines(path)
-    if len(lines) < 7:
+    """返回 (元素名列表, 计数列表)；读不到时给空列表（复用 core.read_poscar_geometry）。"""
+    try:
+        from core import read_poscar_geometry
+        _cell, elements, counts, _cart = read_poscar_geometry(path)
+        if not elements or not counts:
+            return [], []
+        return list(elements), [int(x) for x in counts]
+    except Exception:
         return [], []
-    # 第 6 行是元素名（0-based 5），第 7 行是计数（0-based 6）
-    names = lines[5].split()
-    counts = [x for x in lines[6].split() if _DIGITS.match(x)]
-    return names, [int(x) for x in counts]
 
 
 _VARIANT_SUFFIX = re.compile(r"_(pv|sv|d|h|s|2|3|f|f3|z|sp|hp)$", re.IGNORECASE)

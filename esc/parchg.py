@@ -6,26 +6,9 @@ import time
 import shutil
 import subprocess
 from pathlib import Path
-from core import get_fft_grid_from_outcar, smart_modify_incar
+from core import get_fft_grid_from_outcar, smart_modify_incar, get_inherited_algo
 from ui import TaskSubmitter, job_is_running
 
-def get_inherited_algo():
-    """继承当前工作目录下 INCAR 中的 ALGO 设置"""
-    algo_val = "Normal"
-    incar_path = Path("INCAR")
-    if incar_path.exists():
-        try:
-            with open(incar_path, 'r', encoding='utf-8', errors='ignore') as f:
-                for line in f:
-                    line_clean = line.split('#')[0].split('!')[0].strip()
-                    if '=' in line_clean:
-                        k, v = map(str.strip, line_clean.split('=', 1))
-                        if k.upper() == 'ALGO':
-                            algo_val = v
-                            break
-        except Exception:
-            pass
-    return algo_val
 
 def get_sigma_from_incar(incar_path="INCAR"):
     """从 INCAR 提取展宽参数 SIGMA，默认返回 0.05"""

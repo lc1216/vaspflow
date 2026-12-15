@@ -16,22 +16,9 @@ except ImportError:
     ASE_AVAILABLE = False
 
 from core import smart_modify_incar, parse_poscar, setup_magmom_and_u, TM_DATA, get_fft_grid_from_outcar
-from ui import TaskSubmitter, job_is_running
+from ui import TaskSubmitter, job_is_running, wait_jobs as wait_slurm_jobs
 
 
-def wait_slurm_jobs(job_records, log, interval=20):
-    """监听 Slurm 队列状态（统一使用 ui.job_is_running）"""
-    remaining = list(job_records)
-    while remaining:
-        time.sleep(interval)
-        active = []
-        for jid, folder, name in remaining:
-            if job_is_running(jid):
-                active.append((jid, folder, name))
-            else:
-                log.write(f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] [√] {name} (Job {jid}) 已离开队列！\n")
-                log.flush()
-        remaining = active
 
 
 def setup_aimd_incar_for_temp(src_incar, dest_incar, poscar_path, temp_k, nsw, potim, mdalgo, isif, nblock):

@@ -649,3 +649,75 @@ def push_dir(path):
         yield Path(path)
     finally:
         os.chdir(old)
+
+
+def read_poscar_full(poscar_path="POSCAR"):
+    """一次性读出 POSCAR 的全部结构信息 —— **全仓唯一的 POSCAR 读取实现**。
+
+    返回 dict；解析失败返回 None。字段：
+      lattice / elements / counts / cart_coords
+      atom_map        : {元素: [{'global_idx','local_idx','tag','elem','cart_coord'}, ...]}
+      tag_to_global   : 'El<局部序号>' / 'El<全局序号>' / '<全局序号>' -> 全局序号
+      coord_lookup    : 'El<局部>' / 'El<全局>' / 'El_<全局>' / 'El_<局部>' -> 笛卡尔坐标
+      global_to_local : 'El<全局>' / 'El_<全局>' -> 'El<局部>'
+
+    原先 pbc / bca / dbc / rsh / cfs 各写一份读取器，返回的字段组合互不相同
+    （有的给原子表、有的给标签映射、有的只给坐标查找表），同一处修正要改五遍。
+    这里统一成一份超集，各模块按需取用。
+    """
+    lattice, elements, counts, cart = read_poscar_geometry(poscar_path)
+    if lattice is None or not elements or not counts or cart is None:
+        return None
+
+    atom_map = {el: [] for el in elements}
+    tag_to_global, coord_lookup, global_to_local = {}, {}, {}
+    idx = 1
+    for el, count in zip(elements, counts):
+        for local_i in range(1, count + 1):
+            tag_local, tag_global = f"{el}{local_i}", f"{el}{idx}"
+            coord = cart[idx - 1]
+            atom_map[el].append({
+                'global_idx': idx,
+                'local_idx': local_i,
+                'tag': tag_local,
+                'elem': el,
+                'cart_coord': coord,
+            })
+            tag_to_global[tag_local] = idx
+            tag_to_global[tag_global] = idx
+            tag_to_global[str(idx)] = idx
+            for alias in (tag_local, tag_global, f"{el}_{idx}", f"{el}_{local_i}"):
+                coord_lookup[alias] = coord
+            global_to_local[tag_global] = tag_local
+            global_to_local[f"{el}_{idx}"] = tag_local
+            idx += 1
+
+    return {
+        'lattice': lattice,
+        'elements': elements,
+        'counts': counts,
+        'cart_coords': cart,
+        'atom_map': atom_map,
+        'tag_to_global': tag_to_global,
+        'coord_lookup': coord_lookup,
+        'global_to_local': global_to_local,
+    }
+
+
+def get_inherited_algo(work_dir="."):
+    """继承指定目录下 INCAR 中的 ALGO 设置（默认 Normal）；读不到时返回 Normal。"""
+    algo_val = "Normal"
+    incar_path = Path(work_dir) / "INCAR"
+    if incar_path.exists():
+        try:
+            with open(incar_path, 'r', encoding='utf-8', errors='ignore') as f:
+                for line in f:
+                    line_clean = line.split('#')[0].split('!')[0].strip()
+                    if '=' in line_clean:
+                        k, v = map(str.strip, line_clean.split('=', 1))
+                        if k.upper() == 'ALGO':
+                            algo_val = v
+                            break
+        except Exception:
+            pass
+    return algo_val

@@ -7,7 +7,7 @@ import shlex
 import shutil
 import subprocess
 from pathlib import Path
-from core import parse_poscar, smart_modify_incar, get_fft_grid_from_outcar
+from core import parse_poscar, smart_modify_incar, get_fft_grid_from_outcar, get_inherited_algo
 from ui import TaskSubmitter, job_is_running
 from .batch import is_batch_args, run_bader_batch, run_bader_vtst_batch
 
@@ -17,23 +17,6 @@ from .batch import is_batch_args, run_bader_batch, run_bader_vtst_batch
 VTST_SCRIPTS_DIR = "/home/user/vasp/vtstscripts-1040"
 
 
-def get_inherited_algo():
-    """反演当前母版 INCAR 中的 ALGO 设置"""
-    algo_val = "Normal"
-    incar_path = Path("INCAR")
-    if incar_path.exists():
-        try:
-            with open(incar_path, 'r', encoding='utf-8', errors='ignore') as f:
-                for line in f:
-                    line_clean = line.split('#')[0].split('!')[0].strip()
-                    if '=' in line_clean:
-                        k, v = map(str.strip, line_clean.split('=', 1))
-                        if k.upper() == 'ALGO':
-                            algo_val = v
-                            break
-        except Exception:
-            pass
-    return algo_val
 
 
 def get_bader_cmd():

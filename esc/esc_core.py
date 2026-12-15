@@ -6,29 +6,13 @@ import shutil
 import subprocess
 import numpy as np
 from pathlib import Path
-from core import parse_poscar, setup_magmom_and_u, get_fft_grid_from_outcar, get_kspacing_from_kpoints, smart_modify_incar
+from core import parse_poscar, setup_magmom_and_u, get_fft_grid_from_outcar, get_kspacing_from_kpoints, smart_modify_incar, get_inherited_algo
 from .pdos_common import read_poscar_geometry, check_hubbard_species_consistency
 from ui import TaskSubmitter
 from .batch import is_batch_args
 
 MAG_THRESHOLD = 0.05
 
-def get_inherited_algo():
-    algo_val = "Normal"
-    incar_path = Path("INCAR")
-    if incar_path.exists():
-        try:
-            with open(incar_path, 'r', encoding='utf-8', errors='ignore') as f:
-                for line in f:
-                    line_clean = line.split('#')[0].split('!')[0].strip()
-                    if '=' in line_clean:
-                        k, v = map(str.strip, line_clean.split('=', 1))
-                        if k.upper() == 'ALGO':
-                            algo_val = v
-                            break
-        except Exception:
-            pass
-    return algo_val
 
 def get_cell_params(cell):
     a = np.linalg.norm(cell[0])

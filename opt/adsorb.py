@@ -20,7 +20,7 @@ from pathlib import Path
 
 import numpy as np
 
-from core import smart_modify_incar, NON_METALS
+from core import smart_modify_incar, NON_METALS, read_poscar_geometry
 from .common import (potcar_recommended_encut, read_incar_value,
                      resolve_metal_smearing, ask_ibrion, suggest_ibrion)
 from .surf_opt import (detect_layer_groups, detect_vacuum_axis, find_ancestor_file,
@@ -43,38 +43,6 @@ VDW_OPTIONS = {
 }
 
 
-def read_poscar_full(path):
-    """读 POSCAR，返回 dict(elements, counts, cell, frac, cart, comment)。"""
-    raw = [l.strip() for l in Path(path).read_text(encoding="utf-8", errors="ignore").splitlines() if l.strip()]
-    comment = raw[0]
-    scale = float(raw[1])
-    cell = np.array([[float(x) for x in raw[i].split()[:3]] for i in range(2, 5)]) * scale
-
-    line5 = raw[5].split()
-    if line5[0].isalpha():
-        elements = line5
-        counts = [int(x) for x in raw[6].split()]
-        idx = 7
-    else:
-        counts = [int(x) for x in line5]
-        elements = [f"X{i+1}" for i in range(len(counts))]
-        idx = 6
-
-    if raw[idx].lower().startswith("s"):      # Selective dynamics
-        idx += 1
-    coord_type = raw[idx].lower()
-    idx += 1
-
-    n = sum(counts)
-    vals = np.array([[float(x) for x in raw[idx + i].split()[:3]] for i in range(n)])
-    if coord_type.startswith(("d", "f")):
-        frac, cart = vals, vals @ cell
-    else:
-        cart, frac = vals, vals @ np.linalg.inv(cell)
-    frac = frac % 1.0                        # 折回原胞
-    cart = frac @ cell
-    return {"elements": elements, "counts": counts, "cell": cell,
-            "frac": frac, "cart": cart, "comment": comment}
 
 
 def expand_elements(elements, counts):
@@ -397,9 +365,10 @@ def run_adsorb_workflow(args=None):
         return
     print(f"[*] 吸附模型来源: {src}")
 
-    pos = read_poscar_full(src)
-    cell, elements, counts = pos["cell"], pos["elements"], pos["counts"]
-    cart = pos["cart"]
+    cell, elements, counts, cart = read_poscar_geometry(src)
+    if cell is None or cart is None:
+        print(f"[-] 错误：无法解析结构文件 {src}")
+        return
     total = len(cart)
 
     axis_idx, axis_name, max_gap = detect_vacuum_axis(cell, cart)

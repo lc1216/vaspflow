@@ -6,7 +6,7 @@ import time
 import shutil
 import subprocess
 from pathlib import Path
-from core import get_fft_grid_from_outcar, smart_modify_incar, parse_poscar
+from core import get_fft_grid_from_outcar, smart_modify_incar, parse_poscar, get_inherited_algo
 from ui import TaskSubmitter, job_is_running
 from .batch import is_batch_args, _force_flag
 
@@ -25,23 +25,6 @@ ORBITAL_NUM_MAP = {
     'sp3': 4, 'sp2': 3, 'sp': 2
 }
 
-def get_inherited_algo(work_dir="."):
-    """继承指定工作目录下 INCAR 中的 ALGO 设置"""
-    algo_val = "Normal"
-    incar_path = Path(work_dir) / "INCAR"
-    if incar_path.exists():
-        try:
-            with open(incar_path, 'r', encoding='utf-8', errors='ignore') as f:
-                for line in f:
-                    line_clean = line.split('#')[0].split('!')[0].strip()
-                    if '=' in line_clean:
-                        k, v = map(str.strip, line_clean.split('=', 1))
-                        if k.upper() == 'ALGO':
-                            algo_val = v
-                            break
-        except Exception:
-            pass
-    return algo_val
 
 def _is_calc_finished(path: Path) -> tuple[bool, list]:
     """严格检查计算是否已完整收敛完成"""

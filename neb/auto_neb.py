@@ -16,7 +16,7 @@ from .common import (detect_node_resources, retune_slurm_script,
                      retune_existing_scripts, check_neb_script_layout,
                      _node_mem_gb)
 from logutil import LogFile
-from ui import TaskSubmitter, job_is_running
+from ui import TaskSubmitter, job_is_running, wait_jobs
 
 
 def check_vasp_convergence(calc_dir):
@@ -37,23 +37,17 @@ def check_vasp_convergence(calc_dir):
 
 
 def wait_slurm_jobs(job_records, log, interval=20):
-    remaining = list(job_records)
-    while remaining:
-        time.sleep(interval)
-        active = []
-        for jid, folder, name in remaining:
-            if job_is_running(jid):
-                active.append((jid, folder, name))
-            else:
-                has_contcar, reached_acc = check_vasp_convergence(folder)
-                if has_contcar and reached_acc:
-                    log.write(f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] [√] {name} (Job {jid}) 已离开队列，OUTCAR 确认收敛！\n")
-                elif has_contcar:
-                    log.write(f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] [!] 提示: {name} (Job {jid}) 已离开队列，检测到 CONTCAR (可能未完全达到 EDIFFG 标准)。\n")
-                else:
-                    log.write(f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] [-] 严重错误: {name} (Job {jid}) 已离开队列，但未能生成有效的 CONTCAR！\n")
-                log.flush()
-        remaining = active
+    """等待 NEB 端点/路径作业结束并逐项检查收敛情况（循环实现复用 ui.wait_jobs）。"""
+    def _on_done(jid, folder, name, lg):
+        has_contcar, reached_acc = check_vasp_convergence(folder)
+        if has_contcar and reached_acc:
+            lg.write(f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] [√] {name} (Job {jid}) 已离开队列，OUTCAR 确认收敛！\n")
+        elif has_contcar:
+            lg.write(f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] [!] 提示: {name} (Job {jid}) 已离开队列，检测到 CONTCAR (可能未完全达到 EDIFFG 标准)。\n")
+        else:
+            lg.write(f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] [-] 严重错误: {name} (Job {jid}) 已离开队列，但未能生成有效的 CONTCAR！\n")
+        lg.flush()
+    wait_jobs(job_records, log, interval=interval, on_done=_on_done)
 
 
 def _ionic_steps_and_nsw(folder):

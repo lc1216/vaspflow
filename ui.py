@@ -195,6 +195,29 @@ def job_is_running(job_id, retries=3, retry_interval=5):
     return True
 
 
+def wait_jobs(job_records, log, interval=20, on_done=None):
+    """等待一组 Slurm 作业离开队列（统一实现）。
+
+    job_records : [(job_id, folder, name), ...]
+    log         : 带 write/flush 的对象（文件或 logger）
+    on_done(jid, folder, name, log) : 可选回调；未提供时写默认“已离开队列”日志。
+    """
+    remaining = list(job_records)
+    while remaining:
+        time.sleep(interval)
+        active = []
+        for jid, folder, name in remaining:
+            if job_is_running(jid):
+                active.append((jid, folder, name))
+            else:
+                if on_done is not None:
+                    on_done(jid, folder, name, log)
+                else:
+                    log.write(f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] [√] {name} (Job {jid}) 已离开队列！\n")
+                    log.flush()
+        remaining = active
+
+
 class TaskSubmitter:
     """
     VASPFLOW 统一作业提交与守护中心 (UI)
