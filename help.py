@@ -68,27 +68,18 @@ def render_markdown_to_terminal(md_text: str) -> str:
     """
     lines = md_text.splitlines()
 
-    # 第一遍：解析每个 * 条目，并按节（## 或 >）统计命令部分的最大宽度
+    # 第一遍：解析每个 * 条目，统计**全篇**命令部分的最大宽度（冒号统一一列）
     parsed = [None] * len(lines)
     widths = {}
-    sections = {}
-    cur_section, cur_max = [], 0
+    maxw = 0
     for idx, line in enumerate(lines):
-        if line.startswith("## ") or line.startswith("> "):
-            for j in cur_section:
-                sections[j] = cur_max
-            cur_section, cur_max = [], 0
-            continue
         if line.startswith("* "):
             cmd, desc = _split_bullet(line[2:].strip())
             parsed[idx] = (cmd, desc)
             if desc is not None:
                 w = len(_plain(cmd))
                 widths[idx] = w
-                cur_max = max(cur_max, w)
-            cur_section.append(idx)
-    for j in cur_section:
-        sections[j] = cur_max
+                maxw = max(maxw, w)
 
     rendered_lines = []
     for idx, line in enumerate(lines):
@@ -124,7 +115,7 @@ def render_markdown_to_terminal(md_text: str) -> str:
             if desc is None:
                 rendered_lines.append(f"  {C_BOLD}{C_CYAN}•{C_RESET} {cmd_colored}")
                 continue
-            pad = max(0, sections.get(idx, widths.get(idx, 0)) - len(cmd_plain))
+            pad = max(0, maxw - len(cmd_plain))
             desc_colored = _color_spans(desc, C_CYAN)
             rendered_lines.append(f"  {C_BOLD}{C_CYAN}•{C_RESET} {cmd_colored}"
                                   f"{' ' * pad} {C_DIM}:{C_RESET} {desc_colored}")

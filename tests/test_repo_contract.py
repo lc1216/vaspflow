@@ -55,7 +55,7 @@ class TestRepoContract(unittest.TestCase):
         self.assertIn("## ✅ CHECK 模块", md)
         # 从 CHECK 标题到下一个 ## 之间应包含四个 check 命令
         block = md.split("## ✅ CHECK 模块", 1)[1].split("\n## ", 1)[0]
-        for k in ("check gpu", "check cpu", "check slurm", "check [目录...]"):
+        for k in ("check gpu", "check cpu", "check slurm", "check [dir...]"):
             self.assertIn(k, block)
 
     def test_help_has_banner(self):
@@ -83,6 +83,21 @@ class TestRepoContract(unittest.TestCase):
         cols = {l.index(" : ") for l in block.splitlines()
                 if l.strip().startswith("•") and " : " in l}
         self.assertEqual(len(cols), 1, f"CHECK 节冒号未对齐: {cols}")
+
+    def test_all_colons_aligned_globally(self):
+        import help as help_mod
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            help_mod.show_help()
+        plain = re.sub(r"\x1b\[[0-9;]*m", "", buf.getvalue())
+        cols = {l.index(" : ") for l in plain.splitlines()
+                if l.strip().startswith("•") and " : " in l}
+        self.assertEqual(len(cols), 1, f"全篇冒号未对齐: {sorted(cols)}")
+
+    def test_no_chinese_placeholders(self):
+        md = (ROOT / "docs" / "help.md").read_text(encoding="utf-8")
+        bad = [m for m in re.findall(r"[<\[][^>\]]+[>\]]", md) if re.search(r"[\u4e00-\u9fff]", m)]
+        self.assertEqual(bad, [], f"help.md 仍有中文占位符: {sorted(set(bad))}")
 
 
 if __name__ == "__main__":

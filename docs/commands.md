@@ -56,7 +56,7 @@ python vaspflow.py check cpu    # 物理核心/逻辑线程、已用/空闲核�
 **主入口**
 
 ```bash
-python ~/vasp/vaspflow/vaspflow.py <指令> [参数] [--no-submit]
+python ~/vasp/vaspflow/vaspflow.py <cmd> [args] [--no-submit]
 ```
 
 不带任何参数（或 `help` / `-h` / `--help`）会打印 [`help.md`](help.md) 渲染出的彩色速查手册；内容超过一屏时自动调用 `less`（按 `q` 退出）。
@@ -67,7 +67,7 @@ python ~/vasp/vaspflow/vaspflow.py <指令> [参数] [--no-submit]
 
 **参数位置**
 
-统一为 `<指令> [目录名]`。目录名省略时使用各模块的默认目录（见各条目"默认目录"）。
+统一为 `<cmd> [dir]`。目录名省略时使用各模块的默认目录（见各条目"默认目录"）。
 
 **指令别名**
 
@@ -115,7 +115,7 @@ python ~/vasp/vaspflow/vaspflow.py <指令> [参数] [--no-submit]
 
 ## 🧩 MODEL 模块 — 模型构建
 
-### `model <分子.mol2> <结构文件>` · 单个构建
+### `model <mol.mol2> <structure>` · 单个构建
 **执行**：在**准备放模型的那个目录**执行。第一个参数是分子文件（`.mol2`，相对当前目录或绝对路径），第二个是基底结构（`POSCAR`/`CONTCAR`，支持 `../CONTCAR` 这样的相对路径）。
 **作用**：把该分子按与批量模式**完全相同**的几何规则吸附到该基底上：
 - 贴面原子旋到分子最底部（质心朝上），因此它一定是分子里离基底最近的原子
@@ -129,16 +129,16 @@ python vaspflow.py model H2O.mol2 ../CONTCAR
 ls          # POSCAR  MODEL_INFO.txt
 ```
 **参数**：`--ref=N` 直接指定贴面原子序号；`--dist=2.0` 直接给距离；`--no-write` 只预览。
-**与批量模式的区别**：批量是 `model [目录]`，扫 `<体系>/001/CONTCAR` 并输出到 `<体系>/001/<分子名>/`；单个模式只处理这一对文件，输出到当前目录。
+**与批量模式的区别**：批量是 `model [dir]`，扫 `<system>/001/CONTCAR` 并输出到 `<system>/001/<molecule>/`；单个模式只处理这一对文件，输出到当前目录。
 
-### `model [根目录]` · 别名 `mk`
+### `model [root]` · 别名 `mk`
 **执行**：在**系列目录的上一级**执行（该级下每个子目录都应有一个 `001/`，其中 `CONTCAR` 是已优化的干净基底）。**交互式**。
-**作用**：构建**表面吸附模型**。对每个 `<体系>/001/CONTCAR`：
+**作用**：构建**表面吸附模型**。对每个 `<system>/001/CONTCAR`：
 1. 读入 `.mol2` 分子（自动取根目录下的 `*.mol2`，多个时让你选）；
 2. 选**贴面原子**（默认最重的元素，H2O 即 O），把它**旋转到分子的最底部** —— 分子质心朝上，因此该原子一定是分子里离基底最近的那个，其余原子尽量远离基底；
 3. 找基底**顶层里最靠近晶胞横向中心**的原子作为**中心原子**；
 4. 把贴面原子放到中心原子正上方，沿真空轴的距离 = 你给的值；
-5. 落到 `<体系>/001/<分子名>/`。
+5. 落到 `<system>/001/<molecule>/`。
 
 **产出**（每个体系一个目录，**只出结构**）：
 - `POSCAR` —— 基底 + 分子的合并结构（分数坐标，元素按基底在前、分子在后排列）
@@ -259,9 +259,9 @@ python vaspflow.py model surf
 - 输入数字 → `#SBATCH --mem=<数字>G`（超过上限会被回落到上限）
 - 输入 `0` → 不写 `--mem`，交 Slurm 分配整节点内存
 
-### `script <类型>`
+### `script <type>`
 **执行**：`python vaspflow.py script cpu|sol|gpu|vtst|w90`。
-**作用**：上面五个指令的显式写法，`<类型>` 即 `cpu` / `sol` / `gpu` / `vtst` / `w90`。
+**作用**：上面五个指令的显式写法，`<type>` 即 `cpu` / `sol` / `gpu` / `vtst` / `w90`。
 
 ### 机器配置（换服务器必读，代码不用改）
 
@@ -337,13 +337,13 @@ python vaspflow.py model surf
 > **不询问的命令**（算法由其物理意义固定）：`aimd`（`IBRION=0`）、`freq`（`IBRION=5`）、`neb`（`IBRION=3`）、`bader`/`dos`/`elf`/`cohp`/`wf`/`parchg`（单点 `IBRION=-1`）、`cont`（继承）。
 
 
-### `cell [目录名]` · 别名 `i`
+### `cell [dir]` · 别名 `i`
 **执行**：母版目录执行；给出目录名则**隔离输出**到该目录。**交互式**（确认参数）。
 **作用**：全胞变胞完全优化。`ISIF=3`，晶格常数、体积与原子坐标全放开弛豫。
 **纯金属体系**：`POSCAR` 只含金属元素时（如纯 Mo、FeNi），自动把 `ISMEAR` 设为 `1`（Methfessel-Paxton），并**交互询问 `SIGMA`**（默认 `0.2`，回车即可）。含非金属元素时保持模板原值不变。
 **产出**：目标目录（或原位）的 `INCAR`/`POSCAR`/`KPOINTS`/`POTCAR` 与提交脚本。
 
-### `check [目录...]` · 别名 `chk` —— 提交前自检
+### `check [dir...]` · 别名 `chk` —— 提交前自检
 
 ```bash
 python vaspflow.py check              # 检查当前目录
@@ -367,7 +367,7 @@ python vaspflow.py check d1 d2 d3     # 批量检查
 VASPFLOW_IGNORE_CHECK=1 python vaspflow.py cell
 ```
 
-### `cell [目录名]` · 别名 `i` —— 变胞弛豫（ISIF=3）
+### `cell [dir]` · 别名 `i` —— 变胞弛豫（ISIF=3）
 
 母版目录执行（需 `POSCAR`），交互顺序：
 
@@ -411,12 +411,12 @@ python vaspflow.py cell --vdw=mbd      # 也接受短名：d3bj/d3zero/d2/ts/tsh
 
 > `geo` / `defect` 走同一个装配函数，默认 `vdw=None`（沿用母版），行为不变。
 
-### `geo [目录名]`
+### `geo [dir]`
 **执行**：母版目录执行；可给出目录名隔离输出。
 **作用**：固定单胞几何优化。`ISIF=2`，固定晶格参数与体积，仅优化原子内部坐标。
 **纯金属体系**：同上——只含金属元素时 `ISMEAR` 自动为 `1`，`SIGMA` 交互询问（默认 `0.2`）。
 
-### `surf [目录名]` · 别名 `surf_opt`
+### `surf [dir]` · 别名 `surf_opt`
 **执行**：**不带目录名时原位生成**（直接写在当前目录，不建 `surf/`）；带目录名才隔离输出到该目录。**交互式**（固定方式、K 点、LREAL/ENCUT）。源结构优先 **`POSCAR_surf`**，没有则回退 **`POSCAR`** 并校验真空层 ≥ 8 Å（体相会被拒绝）。
 **作用**：表面平板模型定向固定与结构弛豫。自适应检测最大真空层指向轴，支持厚度区间选择性固定，自适应继承并对齐自旋与 Hubbard U。
 **固定方式（两选一）**：
@@ -428,7 +428,7 @@ python vaspflow.py cell --vdw=mbd      # 也接受短名：d3bj/d3zero/d2/ts/tsh
 **LREAL / ENCUT**：再各问一次，`LREAL` 默认沿用母版（母版没有则 `Auto`）；`ENCUT` 默认取本目录 `POTCAR` 的 `1.3 × max(ENMAX)`（读不到才退回母版值），输入数字即覆盖。
 **产出**：`surf/POSCAR`（带 `Selective dynamics`，底层 `F F F`、其余 `T T T`）、`INCAR`（`ISIF=2`、`ISYM=0`、`LDIPOL/IDIPOL` 自动指向真空轴）、`KPOINTS`（真空法向 k 点折为 1）、`vasp_slurm.sh`。
 
-### `adsorb [输出目录]` · 别名 `ads`
+### `adsorb [outdir]` · 别名 `ads`
 **执行**：在**已含吸附分子**的模型目录执行（读 `./POSCAR`，没有则向上查找）。**交互式**。默认在当前目录下按距离建子目录 `d2.00/`、`d2.10/`…；给出输出目录名则全部生成在其下。
 **作用**：吸附构型**距离扫描**。固定基底（按层数），可选固定整个分子或分子中的指定原子，再按一串「分子参考原子到基底表面的距离」生成一批构型，批量提交结构优化。
 **交互顺序**：
@@ -442,9 +442,9 @@ python vaspflow.py cell --vdw=mbd      # 也接受短名：d3bj/d3zero/d2/ts/tsh
 8. 是否立即批量提交。
 **几何处理**：分子按**刚性平移**（内部相对位置不变）使参考原子恰好落在目标距离；基底原子不动；POSCAR 带 `Selective dynamics`（基底与指定分子原子 `F F F`，其余 `T T T`）。
 **继承**：`INCAR`/`KPOINTS`/`POTCAR`/`vasp_slurm.sh` 都从当前目录向上找母版。`INCAR` 继承全部参数后覆写 `ISIF=2`、`IBRION=2`、`NSW=500`、`EDIFF`、`EDIFFG`、`ISYM=0`、`LREAL`、`ENCUT`、`LDIPOL=.TRUE.`+`IDIPOL=真空轴`、`IVDW`；基底全金属时自动 `ISMEAR=1` 并交互确认 `SIGMA`（只问一次）。
-**产出**：`<输出根>/d<距离>/` 系列，每个含 `POSCAR`/`INCAR`/`KPOINTS`/`POTCAR`/`vasp_slurm.sh`，并按需批量 `sbatch`。
+**产出**：`<输出根>/d<dist>/` 系列，每个含 `POSCAR`/`INCAR`/`KPOINTS`/`POTCAR`/`vasp_slurm.sh`，并按需批量 `sbatch`。
 
-### `adsorb [输出目录]` · 别名 `ads` —— 吸附构型距离扫描
+### `adsorb [outdir]` · 别名 `ads` —— 吸附构型距离扫描
 
 **执行**：在含吸附分子的目录执行（优先读 `CONTCAR`，没有则用 `POSCAR`）。
 
@@ -476,16 +476,16 @@ python vaspflow.py cell --vdw=mbd      # 也接受短名：d3bj/d3zero/d2/ts/tsh
 
 标签沿用 `atom_labels` 的全局编号（`V1..V40`、`O1`、`H1`、`H2`），脚本会先列出"基底顶层之上的原子"供参考。
 
-### `cont [目录名]` · 别名 `restart`
+### `cont [dir]` · 别名 `restart`
 **执行**：在**已算完的计算目录**内执行。
 **作用**：无损接续计算。提取 `CONTCAR` 转成 `POSCAR`，继承已收敛的 `WAVECAR`/`CHGCAR` 并配置热启动标签。
 
-### `defect [目录名]`
+### `defect [dir]`
 **执行**：母版目录执行，**交互式**（选择缺陷/掺杂元素、扣除数量、是否随机乱序与随机种子）。默认收纳到 **`defect/`**。
 **作用**：缺陷/掺杂与梯度剥离高通量引擎。支持 Spglib 空间群位点反演、链式梯度剥离与随机种子可复现乱序；全量深度继承母版收敛参数，并按**扣除原子数升序**批量提交。
-**产出**：`defect/<子目录>/` 系列；其子目录名通常形如 `Na15_del1`（元素 + 剩余数 + `_del` 扣除数）。
+**产出**：`defect/<subdir>/` 系列；其子目录名通常形如 `Na15_del1`（元素 + 剩余数 + `_del` 扣除数）。
 
-### `sym [目录名]`
+### `sym [dir]`
 **执行**：在含 `POSCAR` 的目录执行（读 `POSCAR`，**不读** `CONTCAR`）；默认收纳至 **`./sym/`**，可给出目录名改写。交互问 `symprec`（默认 0.01）。
 **作用**：晶体空间群与 Wyckoff 位点深度解析。流式反演点阵对称性及原子点群；支持**防 SCF 震荡的不等价点位**定向造样。
 **只读模式**：不造样时**不写任何文件**，只打印空间群符号/编号/晶系与逐原子 `Atom_ID | Wyckoff | 点群对称性 | 分数坐标` 表。
@@ -523,24 +523,24 @@ python vaspflow.py cell --vdw=mbd      # 也接受短名：d3bj/d3zero/d2/ts/tsh
 
 ## 🔥 MD 模块 — 分子动力学、热力学退火与阿伦尼乌斯扩散
 
-### `aimd [目录名]`
+### `aimd [dir]`
 **执行**：母版目录执行，**交互式**（可切除特定原子构建缺陷初态、确认系综与时间步长）。
 **作用**：常规定温分子动力学控制台。自动重置自旋 `MAGMOM`，配置 `NVT` 系综与时间步长。
 
-### `aimd gradient [目录名]` · 别名 `aimd grad`
-**执行**：`python vaspflow.py aimd gradient [目录名]`，**交互式**（元素种类、步长、随机种子）。
+### `aimd gradient [dir]` · 别名 `aimd grad`
+**执行**：`python vaspflow.py aimd gradient [dir]`，**交互式**（元素种类、步长、随机种子）。
 **作用**：可复现随机接续梯度脱出高通量中心。按指定种子严格递进缺损，继承母版 INCAR 泛函，统一下发动力学参数。
 
-### `aimd dp [目录名]` · 别名 `aimd nn` / `aimd dp_gen`
-**执行**：`python vaspflow.py aimd dp [目录名]`。
+### `aimd dp [dir]` · 别名 `aimd nn` / `aimd dp_gen`
+**执行**：`python vaspflow.py aimd dp [dir]`。
 **作用**：神经网络力场（NN/DP）高通量造样矩阵。**多浓度 × 各浓度多组独立无序构型 × 多温区**的笛卡尔积采样。
 **产出**：目录格式为 `c浓度_s构型_温度K`。
 
-### `arrhenius [目录名]` · 别名 `arr` / `aimd arrhenius`
+### `arrhenius [dir]` · 别名 `arr` / `aimd arrhenius`
 **执行**：母版目录执行，**交互式**（温度区间与步长，会校验 `T_step>0`、`T_min<=T_max` 且温区数不超过上限）。
 **作用**：阿伦尼乌斯公式多温区扩散激活能流水线。第一阶段自动随机缺陷造样并在 `opt/` 执行优化，**后台守护监听收敛后**全自动生成指定温区工作区并批量下发 AIMD 动力学任务。
 
-### `anneal [目录名]`
+### `anneal [dir]`
 **执行**：母版目录执行；可给出目录名隔离输出。
 **作用**：升温熔融-降温退火全自动控温流水线。后台静默双阶段自动衔接。
 **产出**：连续拼接轨迹 `XDATCAR_anneal` 与热力学大表 `AIMD_THERMO.dat`。
@@ -549,8 +549,8 @@ python vaspflow.py cell --vdw=mbd      # 也接受短名：d3bj/d3zero/d2/ts/tsh
 
 ## 🔋 VOLT 模块 — 开路电压与晶格形变后处理分析
 
-### `volt [目录名]` · 别名 `voltage` / `voltage_calc`
-**执行**：`python vaspflow.py volt [目录名]`；**默认分析 `defect/`**。也接受 `volt calc [目录名]`（`calc` 会被自动剥离）。
+### `volt [dir]` · 别名 `voltage` / `voltage_calc`
+**执行**：`python vaspflow.py volt [dir]`；**默认分析 `defect/`**。也接受 `volt calc [dir]`（`calc` 会被自动剥离）。
 **作用**：脱嵌理论电压台阶与晶格演化求解。自动扫描并比对母相与子相收敛资产，**自动跳过未收敛子目录**。
 **产出**：晶格形变大表 `LATTICE_PARAMETERS.dat`、理论开路电压曲线 `VOLTAGE_PROFILE.dat`，以及骨架配位多面体 Baur 畸变指数/体积演化大表。
 
@@ -558,12 +558,12 @@ python vaspflow.py cell --vdw=mbd      # 也接受短名：d3bj/d3zero/d2/ts/tsh
 
 ## 🧭 NEB 模块 — 过渡态橡皮筋能带寻径
 
-### `pack [文件夹...]` —— 指定目录打包，其余不受影响
+### `pack [dir...]` —— 指定目录打包，其余不受影响
 
 ```bash
 python vaspflow.py pack                 # 打包当前目录
-python vaspflow.py pack 体系A           # 只打包 体系A
-python vaspflow.py pack 体系A 体系B     # 分别独立打包 A、B，其它目录完全不动
+python vaspflow.py pack systemA           # 只打包 systemA
+python vaspflow.py pack systemA systemB     # 分别独立打包 A、B，其它目录完全不动
 python vaspflow.py pack A B --depth=2 --name=LOCPOT --list
 ```
 
@@ -646,7 +646,7 @@ python vaspflow.py pack A B --depth=2 --name=LOCPOT --list
   日志给出 `[门禁终止]` 与处理建议（提高 NSW 重跑该端点）
 - 确需强行继续：`export VASPFLOW_NEB_FORCE=1`
 
-### `neb multi [文件夹名]` · 别名 `neb chain` —— 多段连续迁移
+### `neb multi [dir]` · 别名 `neb chain` —— 多段连续迁移
 
 在母版目录（含 `POSCAR`/`CONTCAR`、`INCAR`、`vasp_slurm.sh`）执行：
 
@@ -721,7 +721,7 @@ neb_multi/
 **作用**：智能缺陷初末态切片衍生。
 **产出**：原地衍生 `IS/` 与 `FS/` 初始构型。
 
-### `neb2 [目录名]`
+### `neb2 [dir]`
 **执行**：可给出目录名；`n_replicas` 需 ≥ 3。
 **作用**：跨周期智能路径插值与算力对齐。支持初末态 MIC 位移拓扑诊断，消除跨周期边界撕裂，自适应对齐并行核数与 `IMAGES`。
 
@@ -734,7 +734,7 @@ neb_multi/
 
 ## 📊 CONV 模块 — 多维数据矩阵监控中心
 
-### `status [目录]` · 别名 `conv_status` / `done` / `check`
+### `status [dir]` · 别名 `conv_status` / `done` / `check`
 **执行**：在**容器目录**（如 `defect/`、`sym/`、`H2O/`）执行，扫描其下一层子目录；给目录名则扫描该目录。
 **作用**：批量检查「一个系列文件夹是否算完」，不依赖目录名，只看 VASP 自己的输出标志。
 **判定依据**：
@@ -772,7 +772,7 @@ python vaspflow.py status H2O --csv > st.csv
 **作用**：真实优化路径轨迹无损熔炼。消除周期性边界断裂与跳跃。
 **产出**：可直接在 VESTA 中播放动画的轨迹文件 `POSCAR_traj`。
 
-### `sym_energy [目录名]` · 别名 `symen` / `defect_energy`
+### `sym_energy [dir]` · 别名 `symen` / `defect_energy`
 **执行**：在 `sym/` 这类**母容器目录**执行（每个一级子目录 = 一种掺杂/缺陷构型），无参数；也可给出目录名。**纯分析，不提交作业、不改任何输入文件**。
 **作用**：逐个读取子目录 `OUTCAR` **最后一段** `FREE ENERGIE OF THE ION-ELECTRON SYSTEM (eV)`，取 `free energy TOTEN` 与 `energy(sigma->0)`，汇总成**一张总表**（与子目录名一一对应，**不分组**），并指出**能量最低**的构型。缺 `OUTCAR` 时回退 `vasp.log` / `vasp_*.out`。
 **表格**：`Rank | 子目录 | 组分 | TOTEN (eV) | 离子步 | 状态`（按 TOTEN 升序；不设 ΔE 列，需要时用首行减该行即可）。
@@ -787,7 +787,7 @@ python vaspflow.py status H2O --csv > st.csv
 
 ## 🔬 ESC 模块 — 电子结构特性分析
 
-### `bader [目录名]`
+### `bader [dir]`
 **执行**：在**已算完并带有 `CHGCAR`** 的计算目录执行；默认子目录 `bader/`。若缺 `CHGCAR` 会直接报错退出。
 **作用**：自动化网格常规 Bader 价电子电荷布居拓扑拆解（本地直接调用 `bader` 可执行文件，**不提交 Slurm**）。
 **产出**：`bader/ACF.dat`，以及融合 POTCAR 价电子数（ZVAL）后的 9 列精细报告 `bader/bader.out`。
@@ -800,7 +800,7 @@ python vaspflow.py status H2O --csv > st.csv
 
 **作用**：批量 Bader。逐子目录校验 `CHGCAR`，**缺失即跳过并报"缺少 CHGCAR 文件"**；随后在后台守护进程内**本地顺序**执行 bader 引擎。
 **目录筛选**：容器里跟本轮计算无关的目录不会被当成"缺资产的待算目录"来报 —— 本工具自己的输出目录（`bader/`、`bader_vtst/`、`elf/`、`dos/` …）以及不含任何 VASP 标记文件（`OUTCAR`/`CONTCAR`/`POSCAR`/`INCAR`/`CHGCAR`/`WAVECAR`）的目录，会被单独列为 `• 非计算目录(已忽略)`，不计入 Skipped。
-**幂等（不重复计算）**：某子目录若已存在 `<子目录>/bader/bader.out`（判据就是本轮要归集的那个产物；`ACF.dat` 只是它的来源），则**跳过计算、只做归集与汇总**——所以"补算缺的那几个 + 重新整理总表"直接再跑一次 `bader batch` 即可。此时即使该子目录的 `CHGCAR` 已被清理，它仍会被算作就绪（因为它有结果、只差归集）。加 `--force` 可强制全部重算。
+**幂等（不重复计算）**：某子目录若已存在 `<subdir>/bader/bader.out`（判据就是本轮要归集的那个产物；`ACF.dat` 只是它的来源），则**跳过计算、只做归集与汇总**——所以"补算缺的那几个 + 重新整理总表"直接再跑一次 `bader batch` 即可。此时即使该子目录的 `CHGCAR` 已被清理，它仍会被算作就绪（因为它有结果、只差归集）。加 `--force` 可强制全部重算。
 **归集**：结果**复制**到 `<容器>/bader/<子目录名>/`（`bader.out` + `ACF.dat`；必须分子目录，因为各目录产物同名）。**各子目录内的 `bader/bader.out`、`bader/ACF.dat` 原样保留**——它们既是上面那条幂等判据，也方便逐个回看；这也与 `dos`/`elf`/`chgspin` 保留中间目录的约定一致。
 **汇总**：额外生成 ZVAL-CHARGE 大表 `<容器>/bader/bader_ZVAL_CHARGE.dat`：
   - 第一行 = 列名，第一列 = 元素符号，其后每行一个原子；
@@ -813,7 +813,7 @@ python vaspflow.py status H2O --csv > st.csv
 **收尾**：打包 `<容器>/bader_results.tar.gz` → 删除临时归集目录 `<容器>/bader/`（各子目录内的 `bader/`、`dos/` 等中间目录及其产物全部保留）。
 **日志**：`<容器>/bader_daemon.log`。
 
-### `bader_vtst [目录名]`
+### `bader_vtst [dir]`
 **执行**：在计算目录执行；默认子目录 `bader_vtst/`。**前置**：需 `CHGCAR`（缺则退出）。
 **作用**：全电子 VTST-Bader 高精电荷拆解。自动识别 `AECCAR0`/`AECCAR2` 资产；缺失时自动部署 `LAECHG=.TRUE.`、`NSW=0`、锁定原网格与波函数热启动的静态作业并**提交 Slurm**，实时监听收敛后调用 `chgsum.pl` 融合核心电荷，再以 `CHGCAR_sum` 为参考跑 bader。
 **产出**：`bader_vtst/CHGCAR_sum` 与 9 列精细报告 `bader_vtst/bader.out`。
@@ -821,11 +821,11 @@ python vaspflow.py status H2O --csv > st.csv
 ### `bader_vtst batch`
 **执行**：与 `bader batch` 相同的三种位置、`--label=` 与 `--force` 参数。
 **作用**：逻辑与 `bader batch` 一致，但先**并发提交**各子目录的 LAECHG 自洽作业，守护等待**全部**收敛后再逐个执行 `chgsum.pl` + `bader -ref` 并归集。
-**幂等（不重复提交）**：某子目录若已存在 `<子目录>/bader_vtst/bader.out`，则**不再提交作业、也不再重做后处理**，只做归集与汇总——省下的是实打实的队列时间。加 `--force` 可强制全部重新提交。控制台与日志都会列出复用名单（`[=] 其中 N/M 个已存在 bader.out…`），不会静默少算。
+**幂等（不重复提交）**：某子目录若已存在 `<subdir>/bader_vtst/bader.out`，则**不再提交作业、也不再重做后处理**，只做归集与汇总——省下的是实打实的队列时间。加 `--force` 可强制全部重新提交。控制台与日志都会列出复用名单（`[=] 其中 N/M 个已存在 bader.out…`），不会静默少算。
 **归集**：**复制**到 `<容器>/bader_vtst/<子目录名>/`，各子目录内的 `bader_vtst/bader.out`、`bader_vtst/ACF.dat` 原样保留。
-**产出**：`<容器>/bader_vtst/<子目录>/`、ZVAL-CHARGE 汇总大表与 `bader_vtst_results.tar.gz`。
+**产出**：`<容器>/bader_vtst/<subdir>/`、ZVAL-CHARGE 汇总大表与 `bader_vtst_results.tar.gz`。
 
-### `elf [目录名]`
+### `elf [dir]`
 **执行**：在计算目录执行；默认子目录 `elf/`。
 **作用**：建立电子定位函数静态分析子目录（`LELF=.TRUE.` 环境一键切换并通过统一接口派发）。
 **产出**：`elf/` 下的 VASP 输入与提交脚本；计算完成后得到 `ELFCAR`。
@@ -833,7 +833,7 @@ python vaspflow.py status H2O --csv > st.csv
 ### `elf batch`
 **执行**：与 `bader batch` 相同的三种位置与 `--force` 参数。
 **幂等（不重复提交）**：某子目录若已存在 `elf/ELFCAR`，则**不再提交作业**，只做归集——省下队列时间。加 `--force` 可强制全部重新提交。
-**产出**：`<容器>/elf/<子目录>/ELFCAR` 与 `elf_results.tar.gz`。
+**产出**：`<容器>/elf/<subdir>/ELFCAR` 与 `elf_results.tar.gz`。
 
 ### `elf batch`
 **执行**：与 `bader batch` 相同的三种位置。
@@ -841,21 +841,21 @@ python vaspflow.py status H2O --csv > st.csv
 **归集**：`ELFCAR` **复制**到 `<容器>/elf/<子目录名>/`。
 **收尾**：打包 `<容器>/elf_results.tar.gz` → 删除临时归集目录（**不生成汇总大表**）。
 
-### `dos [目录名]` · 批量子模式 `dos batch [目录名]`
+### `dos [dir]` · 批量子模式 `dos batch [dir]`
 **执行**：
-- **批量（推荐）**：`python vaspflow.py dos batch [目录名] [--force]` —— 目录名缺省为 `defect`（`./defect/` 不存在时退回当前目录）。可直接在 `defect/` 的**同级**执行，不必先 `cd defect`。容器解析规则与 `bader` / `bader_vtst` / `elf` / `chgspin` 的 batch **完全一致**。
-- **单目录**：在已算完的单目录内执行 `python vaspflow.py dos [目录名]`（`[目录名]` 是**作业工作子目录名**，缺省 `dos`）。
+- **批量（推荐）**：`python vaspflow.py dos batch [dir] [--force]` —— 目录名缺省为 `defect`（`./defect/` 不存在时退回当前目录）。可直接在 `defect/` 的**同级**执行，不必先 `cd defect`。容器解析规则与 `bader` / `bader_vtst` / `elf` / `chgspin` 的 batch **完全一致**。
+- **单目录**：在已算完的单目录内执行 `python vaspflow.py dos [dir]`（`[dir]` 是**作业工作子目录名**，缺省 `dos`）。
 - 不带 `batch` 而在母容器目录执行时，仍按历史行为把当前目录当容器（向后兼容）。
 **作用**：态密度高密网格分析执行环境（`LORBIT=11` 高阶投影、`NEDOS` 采样对齐、KPATH 自动重构；支持高通量自动后处理 PDOS 矩阵融合与 `pigz` 并行压缩打包）。
-**幂等（不重复提交）**：某子目录若 `<子目录>/dos/` 的 `DOSCAR` 非空**且** vaspkit 已产出元素级 PDOS（`PDOS_<元素>_UP/DW.dat`），则**不再提交作业、也不重跑 vaspkit**，只做归集——省下队列时间。加 `--force` 可强制重算。
+**幂等（不重复提交）**：某子目录若 `<subdir>/dos/` 的 `DOSCAR` 非空**且** vaspkit 已产出元素级 PDOS（`PDOS_<元素>_UP/DW.dat`），则**不再提交作业、也不重跑 vaspkit**，只做归集——省下队列时间。加 `--force` 可强制重算。
 **PDOS 融合**：UP/DW 两个通道合并成**一个** `PDOS_TOTAL_MERGED.dat`（自旋极化时先排全部 UP 元素列、再接全部 DW 元素列，如 `O_UP P_UP O_DW P_DW`；非自旋为 `O P V …`）。`PDOS_TOTAL_MERGED_UP.dat` / `_DW.dat` 仅作单自旋中间产物保留在 `dos/` 内，不再归集。
 **产出**：批量模式归集到 `<容器>/dos_all_results/<子目录名>/`——含 `BAND.dat`、`BAND_GAP`、`KLABELS`、`KLINES.dat`、合并总表 `PDOS_TOTAL_MERGED.dat`，以及 vaspkit 生成的元素级 `PDOS_<元素>_UP/DW.dat`；随后打包为 `<容器>/dos_all_results.tar.gz`（**归集目录保留**，便于逐个回看，需要清理时手动删）。单目录模式归集到 `<目录>_collected/`；两种模式都**不动**各子目录内的 `dos/` 与原始产物。
 
-### `dos_90 [目录名]` · 别名 `dos90` / `wannier_dos`
+### `dos_90 [dir]` · 别名 `dos90` / `wannier_dos`
 **执行**：计算目录执行，**交互式**（配置能窗与轨道投影）。
 **作用**：Wannier90 辅助高精态密度前处理，激活 `LWANNIER90=.TRUE.` 接口。
 
-### `cohp [目录名]`
+### `cohp [dir]`
 **执行**：计算目录执行；默认子目录 `cohp/`。
 **作用**：晶体轨道哈密顿布居分析。支持点对点成键、单中心配体及类中心批量搜索，一个参数自由控制 COHP/COOP/COBI 开关；VASP 收敛后**自动级联提交 LOBSTER**（经统一调度器，`--no-submit` 同样生效）。
 **产出**：可直接在 Origin 绘图的规整大表 `COHP_PLOT_DATA.dat`。
@@ -907,7 +907,7 @@ d2.00    -1.5000   2.8000   4.3000   平台 13.0Å→2.800eV, 20.5Å→3.900eV�
 | 靠近晶胞上下边界曲线开始下弯 | 真空太薄，周期镜像开始影响，c 再加 5–10 Å |
 | 某个平台宽度 < 3–4 Å | 真空不足，该平台不可信 |
 
-### `wf [目录名]` · 别名 `workfunction`
+### `wf [dir]` · 别名 `workfunction`
 
 #### `wf batch [容器目录]` —— 批量功函数计算
 **执行**：在**容器目录**（如 `H2O/`、`defect/`）执行，扫描含 `CONTCAR`/`POSCAR` 的子目录。
@@ -983,7 +983,7 @@ PBEsol 时前面再加 `_sol`，例如 `wf_sol_d3bj/`。
 **说明**：`LDIPOL` 默认开启（与单目录 `wf` 一致）。若做对称平板、希望用未修正的真空能级，可在生成后把 `wf/INCAR` 里的 `LDIPOL` 关掉再算。
 
 
-### `cdd batch [容器]` · 别名 `cdd3` / `cdd_delta` / `cdd_sub` —— 三分量电荷密度差分
+### `cdd batch [dir]` · 别名 `cdd3` / `cdd_delta` / `cdd_sub` —— 三分量电荷密度差分
 **执行**：在 `d**` 的上两级（如 `Mo/001/H2O/`）执行，按层级选择 `d**` 层。
 **作用**：对每个 `d**` 目录
 
@@ -1004,8 +1004,8 @@ PBEsol 时前面再加 `_sol`，例如 `wf_sol_d3bj/`。
 
 ```bash
 python vaspflow.py cdd                     # 当前目录：单目录模式（depth 0），先选任务类型
-python vaspflow.py cdd batch [容器]         # 容器目录：自动取最浅层，逐个建 cdd/
-python vaspflow.py cdd total [目录名]       # 旧的「只建静态计算环境」（复制 CHGCAR/INCAR 后提交一个作业）
+python vaspflow.py cdd batch [dir]         # 容器目录：自动取最浅层，逐个建 cdd/
+python vaspflow.py cdd total [dir]       # 旧的「只建静态计算环境」（复制 CHGCAR/INCAR 后提交一个作业）
 ```
 
 `cdd` 不带参数时，如果当前目录就有 `CONTCAR`，会识别为**单目录模式**（depth 0），直接在该目录建 `cdd/`；否则扫描其下子目录让你选层级。
@@ -1071,7 +1071,7 @@ python vaspflow.py cdd batch               # 建目录并批量提交（自动�
 python vaspflow.py cdd batch --diff --wait # 手动轮询做差分（或让后台监视自动跑）
 ```
 
-### `chg [目录]` · 别名 `chgprof` / `chg_plot` —— 平面平均电荷密度剖面
+### `chg [dir]` · 别名 `chgprof` / `chg_plot` —— 平面平均电荷密度剖面
 **执行**：在含 `CHGCAR` 的目录（画单份），或在含一系列子目录的目录（批量）。
 **批量模式先选层级、再选文件夹类型**：`d*/CHGCAR`、`d*/wf/CHGCAR`、`d*/cdd/CHGCAR` 都会命中，所以
 1. 先列出每个 depth 有多少个目录与样例路径，让你选一层（回车默认**最浅**层，通常是真正的计算目录）；
@@ -1107,7 +1107,7 @@ python vaspflow.py chg                 # 批量：各 d*/CHGCAR
 **归集**：`CHGCARspin` **复制**到 `<容器>/chgspin/<子目录名>/`。
 **收尾**：打包 `<容器>/chgspin_results.tar.gz` → 删除临时归集目录（**不生成汇总大表、不提交任何作业**）。
 
-### `mag [目录名]`
+### `mag [dir]`
 **执行**：计算目录执行。
 **作用**：磁矩三维空间矢量造样与演化追踪。捕获自洽前后分原子磁矩分量。
 **产出**：VESTA 与 MCIF 矢量可视化文件。
@@ -1121,8 +1121,8 @@ python vaspflow.py chg                 # 批量：各 d*/CHGCAR
 **作用**：全自动批量并发计算 **6 个**前线轨道（t/u/d × vbm/cbm），后台独立静默守护。
 **产出**：完工后自动打包归档 `PARCHG_all_orbitals.tar.gz`。
 
-### `f-band [文件夹名]` · 别名 `fband` / `forbidden_band`
-**执行**：`python vaspflow.py f-band [文件夹名]`。
+### `f-band [dir]` · 别名 `fband` / `forbidden_band`
+**执行**：`python vaspflow.py f-band [dir]`。
 **作用**：全自旋物理真禁带边缘电子态并发流水线。采用严格 **2σ 展宽判据**排除碎片微能隙，提取真禁带上下边缘 4 通道电子密度，自动提交并守护打包。
 
 ### `cdd` 掺杂模型 → 掺位点比对（掺杂元素选完之后追问）
@@ -1185,7 +1185,7 @@ python vaspflow.py cdd --task=doped --dopant=In --ref=../nfpp_pristine --radius=
 
 > 全胞积分不必为 0：In 与 Fe 价电子数不同，取代本身改变总电子数。
 
-### `chg [目录]` —— 平面平均电荷密度剖面
+### `chg [dir]` —— 平面平均电荷密度剖面
 
 执行时会先问**沿哪个晶轴**做平面平均，并列出 a/b/c 各自的实际长度：
 
@@ -1202,8 +1202,8 @@ python vaspflow.py cdd --task=doped --dopant=In --ref=../nfpp_pristine --radius=
 - 批量模式（`chg batch`）只问一次，整批统一用同一个轴，长度按各自晶胞算
 - 命令行跳过：`--axis=a` / `--axis=2`（也接受 `x`/`y`/`z`）
 
-### `cdd [文件夹名]`
-**执行**：`python vaspflow.py cdd [文件夹名]`。
+### `cdd [dir]`
+**执行**：`python vaspflow.py cdd [dir]`。
 **作用**：差分电荷密度高精度静态分析区构筑。VASPKIT 自动重构匹配 `POTCAR`/`KPOINTS`，锁定母版格点并提交任务。
 
 ### `cfs` · 别名 `10dq`
@@ -1229,11 +1229,11 @@ python vaspflow.py cdd --task=doped --dopant=In --ref=../nfpp_pristine --radius=
 
 ## 🧪 COHP 子模块（LOBSTER，代码在 `esc/cohp/`）
 
-### `cohp [目录名]` —— 构建 COHP 计算
+### `cohp [dir]` —— 构建 COHP 计算
 
 生成 `lobsterin` 并提交 VASP + LOBSTER 级联作业，产物在 `cohp/`。
 
-### `cohp report [目录]` · 别名 `cohp csv` / `cohp post` —— COHP 数据整理
+### `cohp report [dir]` · 别名 `cohp csv` / `cohp post` —— COHP 数据整理
 
 LOBSTER 跑完后（目录里有 `COHPCAR.lobster` / `ICOHPLIST.lobster`），一条命令出作图数据和报表：
 
@@ -1338,7 +1338,7 @@ Fe6-O12,-0.800000,Fe6-O12,,
 
 ## 🎵 FREQ 模块 — 振动频率与吉布斯自由能分析
 
-### `freq [目录名]` · 别名 `frequency`
+### `freq [dir]` · 别名 `frequency`
 **执行**：计算目录执行，**交互式**（选择完全固定基底或放开表层成键原子的 Selective dynamics 模式）。
 **作用**：振动频率计算自动化环境组装。自适应识别孤立分子 vs 表面吸附；表面模型自动定位吸附质；激活 `IBRION=5` 与精密自洽收敛。
 
@@ -1428,9 +1428,9 @@ TOOLS = {
 和具体计算类型无关的通用工具。`pack` 原属于 ESC 的功函数子模块，现已独立到这里
 （`wf pack` 仍可用，会提示改用 `pack`）。
 
-### `pack [根目录]` · 别名 `tool pack` —— 层级扫描与打包（TOOL 模块）
+### `pack [root]` · 别名 `tool pack` —— 层级扫描与打包（TOOL 模块）
 **执行**：在**体系根目录**（如 `CIF/`）执行，**逐层**扫描并让你选层级。
-**层级**（以 CIF 为例，`<子目录>` 不限定叫 001）：
+**层级**（以 CIF 为例，`<subdir>` 不限定叫 001）：
 | depth | 含义 | 例子 |
 |---|---|---|
 | 2 | 体系 / 子目录 | `Al/001` |
@@ -1445,7 +1445,7 @@ TOOLS = {
 ```
 Al/d2.00/LOCPOT   Al/d2.10/LOCPOT   Mo/d2.00/LOCPOT   TiO2/d2.00/LOCPOT
 ```
-分子层（depth 3）则压平为 `<体系>/POSCAR`。重名时自动追加 `_2`、`_3`。原文件不删除。
+分子层（depth 3）则压平为 `<system>/POSCAR`。重名时自动追加 `_2`、`_3`。原文件不删除。
 
 **报表合并（只对 csv 生效）**：如果打包的文件里有 `*.csv`（例如各体系的 `wf_report.csv`），打包后会询问是否额外整理成三张总表，写在**根目录**（原报表仍按原方式打包，互不影响）：
 - `wf_E_fermi.csv` —— 费米能级
@@ -1468,7 +1468,7 @@ python vaspflow.py pack --depth=5 --name=LOCPOT    # 打 wf 层的 LOCPOT
 python vaspflow.py pack                            # 交互选层级与文件（回车默认最深层）
 ```
 
-#### `wf plot [目录]` —— 平面平均静电势曲线
+#### `wf plot [dir]` —— 平面平均静电势曲线
 **执行**：在 `wf/` 目录（或它的上级，会自动进入 `wf/`）执行。
 **作用**：把 `LOCPOT` 沿真空轴做平面平均得到 `V_avg(z)`，再减去 `OUTCAR` 的 `E_Fermi`，画出标准的功函数示意图：
 - 黑实线：`V_avg(z) − E_Fermi`
@@ -1510,7 +1510,7 @@ python vaspflow.py wf plot            # 自动进 wf/
 
 #### `wf report [容器目录]` —— 功函数汇总报表
 **执行**：在同一容器目录执行（`wf batch` 的作业算完后）。
-**作用**：逐个读取 `<子目录>/wf/`：
+**作用**：逐个读取 `<subdir>/wf/`：
 - `E_Fermi` ← `OUTCAR` 的 `E-fermi :`
 - `E_vacuum` ← `LOCPOT` 的**平面平均**在真空区的**平台值**（真空区 = 原子最高点之上，取其中段均值）
 - **功函数 = E_vacuum − E_Fermi**
