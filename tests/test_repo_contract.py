@@ -58,6 +58,16 @@ class TestRepoContract(unittest.TestCase):
         for k in ("check gpu", "check cpu", "check slurm", "check [目录...]"):
             self.assertIn(k, block)
 
+    def test_help_has_banner(self):
+        import help as help_mod
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            help_mod.show_help()
+        out = buf.getvalue()
+        self.assertIn("VASPFLOW Developer Team", out)
+        self.assertIn("Copyright (c) 2026", out)
+        self.assertIn("██╗", out)
+
 
 if __name__ == "__main__":
     unittest.main()

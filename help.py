@@ -7,6 +7,8 @@ import subprocess
 from pathlib import Path
 
 
+BANNER_LINES = [' ************************************************************************************************************', ' ██╗   ██╗  █████╗  ███████╗ ██████╗  ███████╗ ██╗       ██████╗  ██╗    ██╗        v.2026.10                ', ' ██║   ██║ ██╔══██╗ ██╔════╝ ██╔══██╗ ██╔════╝ ██║      ██╔═══██╗ ██║    ██║        Copyright (c) 2026 lc1216', ' ██║   ██║ ███████║ ███████╗ ██████╔╝ █████╗   ██║      ██║   ██║ ██║ █╗ ██║        VASPFLOW Developer Team  ', ' ╚██╗ ██╔╝ ██╔══██║ ╚════██║ ██╔═══╝  ██╔══╝   ██║      ██║   ██║ ██║███╗██║                                 ', '  ╚████╔╝  ██║  ██║ ███████║ ██║      ██║      ███████╗ ╚██████╔╝ ╚███╔███╔╝                                 ', '   ╚═══╝   ╚═╝  ╚═╝ ╚══════╝ ╚═╝      ╚═╝      ╚══════╝  ╚═════╝   ╚══╝╚══╝                                  ', ' ************************************************************************************************************']
+
 # 终端 ANSI 极光冷蓝风格色盘
 C_RESET = "\033[0m"
 C_BOLD = "\033[1m"
@@ -15,6 +17,11 @@ C_BLUE = "\033[34m"
 C_GREEN = "\033[32m"
 C_YELLOW = "\033[33m"
 C_DIM = "\033[2m"
+
+
+def banner_text():
+    """终端顶部的 ASCII 横幅（VASPFLOW 字标 + 版本/版权）。"""
+    return "\n".join(BANNER_LINES)
 
 
 def render_markdown_to_terminal(md_text: str) -> str:
@@ -76,7 +83,7 @@ def show_help():
     with open(md_file, "r", encoding="utf-8") as f:
         raw_md = f.read()
 
-    rendered = render_markdown_to_terminal(raw_md)
+    rendered = banner_text() + "\n\n" + render_markdown_to_terminal(raw_md)
 
     is_interactive = sys.stdout.isatty()
     term_height = shutil.get_terminal_size((80, 24)).lines
