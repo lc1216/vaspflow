@@ -109,7 +109,7 @@ python samples/make_samples.py             # 生成样例数据
 python samples/run_samples.py              # 期望：通过 42 项，失败 0 项
 ```
 
-CI：`.github/workflows/ci.yml`（推送/PR 时跑编译、单元测试与样例自检）。
+（不启用 GitHub Actions；本地运行上面的命令即可。）
 版本：`python vaspflow.py version`（当前 0.1.0）。
 
 ## 许可
