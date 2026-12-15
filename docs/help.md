@@ -14,6 +14,13 @@
 * `setup --tool=lobster --path=~/vasp/lobster-6.0.0` : 非交互，单条设置
 * `setup --reset`       : 清空配置
 ---
+## ✅ CHECK 模块（自检 / 资源 / 任务）
+* `check [目录...]`     : 输入自检 `POTCAR`/`POSCAR`/`INCAR`（别名 `chk` / `checkinp`）
+* `check gpu`          : GPU 使用情况（总数/占用/进程；`--json` 机器可读）
+* `check cpu`          : CPU 使用情况（物理核心/逻辑线程/占用；`--json`）
+* `check slurm`        : 当前 Slurm 任务与各自执行目录（`--all` 看全部用户；`--json`）
+---
+---
 ## 🧩 MODEL 模块
 * `model <分子.mol2> <结构文件>` : 任意目录；产出当前目录 `POSCAR`
 * `model surf`          : 当前目录（需体相 `CONTCAR`）；产出 `<hkl>_<层数>L[_<na>x<nb>]/`；`--out=` 自定义（别名 `model surface` / `model slab`）
@@ -25,10 +32,6 @@
 * `script <类型>`       : 等价写法 `script cpu|sol|gpu|vtst|w90`
 ---
 ## ⚙️ OPT 模块
-* `check gpu` : GPU 使用情况（总数/占用/进程）
-* `check cpu` : CPU 使用情况（物理核心/逻辑线程/占用）
-* `check slurm` : 当前 Slurm 任务与各自执行目录（`--all` 看全部用户）
-* `check [目录...]`     : 提交前自检 `POTCAR`/`POSCAR`/`INCAR`（别名 `chk`）
 * `cell [目录名]`       : 母版目录（需 `POSCAR`）；`ISIF=3` 变胞弛豫；给目录名则输出到该目录（别名 `i`）
 * `geo [目录名]`        : 母版目录；给目录名则输出到该目录
 * `surf [目录名]`       : 母版目录；不给目录名就就地覆写（别名 `surf_opt`）
@@ -62,7 +65,7 @@
 * `sym_energy [目录名]` : `sym/` 母容器；产出 `CONTCARs_results.tar.gz`（别名 `symen` / `defect_energy`）
 ---
 ## 🧰 TOOL 模块（辅助工具）
-* `pack [文件夹...]``       : 层级扫描与打包；`--mode=single|multi`、`--depth=`、`--levels=`、`--name=`、`--out=`、`--no-compress`、`--list`
+* `pack [文件夹...]`       : 层级扫描与打包；`--mode=single|multi`、`--depth=`、`--levels=`、`--name=`、`--out=`、`--no-compress`、`--list`
 ---
 ## 🔬 ESC 模块
 > 电荷密度（chg / cdd）
@@ -106,5 +109,4 @@
 * `freq [目录名]`       : 计算目录（别名 `frequency`）
 ---
 ## ❓ 帮助
-* `help` / `-h`         : 显示本页
 * `version` / `--version` : 打印版本号；细节见 `docs/commands.md`

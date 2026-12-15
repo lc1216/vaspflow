@@ -39,6 +39,25 @@ class TestRepoContract(unittest.TestCase):
                     "pack", "check", "status", "defect", "sym", "version"):
             self.assertIn(cmd, out, f"help 输出缺少命令 {cmd}")
 
+    def test_help_sections_unique(self):
+        """文档不能出现重复的 ## 标题（真实踩过：help 输出章节重复）。"""
+        from collections import Counter
+        md = (ROOT / "docs" / "help.md").read_text(encoding="utf-8")
+        heads = [l.strip() for l in md.splitlines() if l.startswith("## ")]
+        dup = [k for k, v in Counter(heads).items() if v > 1]
+        self.assertEqual(dup, [], f"docs/help.md 有重复章节: {dup}")
+        bullets = [l.strip() for l in md.splitlines() if l.strip().startswith("* ")]
+        dup_b = [k for k, v in Counter(bullets).items() if v > 1]
+        self.assertEqual(dup_b, [], f"docs/help.md 有重复条目: {dup_b[:3]}")
+
+    def test_check_is_own_module(self):
+        md = (ROOT / "docs" / "help.md").read_text(encoding="utf-8")
+        self.assertIn("## ✅ CHECK 模块", md)
+        # 从 CHECK 标题到下一个 ## 之间应包含四个 check 命令
+        block = md.split("## ✅ CHECK 模块", 1)[1].split("\n## ", 1)[0]
+        for k in ("check gpu", "check cpu", "check slurm", "check [目录...]"):
+            self.assertIn(k, block)
+
 
 if __name__ == "__main__":
     unittest.main()
