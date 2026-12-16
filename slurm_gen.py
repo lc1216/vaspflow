@@ -307,6 +307,7 @@ def _sbatch_mem_line(mem):
 def _parse_scontrol_node(node_name):
     """通过 scontrol show node 精确读取 Slurm 登记的节点硬件与分配状态"""
     info = {
+        'ok': False,
         'total_cpus': 0,
         'alloc_cpus': 0,
         'real_mem': 'N/A',
@@ -319,7 +320,8 @@ def _parse_scontrol_node(node_name):
     }
     try:
         res = subprocess.run(["scontrol", "show", "node", node_name], capture_output=True, text=True)
-        if res.returncode == 0:
+        if res.returncode == 0 and res.stdout.strip():
+            info['ok'] = True
             text = res.stdout
             
             m_cpu = re.search(r'CPUTot=(\d+)', text)
@@ -467,12 +469,18 @@ def get_cluster_hardware_summary():
 
     # 获取所有注册的节点列表
     node_names = []
+    sinfo_fallback = {}
     try:
-        res = subprocess.run(["sinfo", "-N", "-h", "-o", "%N %P %T"], capture_output=True, text=True)
+        res = subprocess.run(["sinfo", "-N", "-h", "-o", "%N|%P|%T|%G"], capture_output=True, text=True)
         for line in res.stdout.strip().splitlines():
-            parts = line.split()
-            if parts:
-                n = parts[0]
+            parts = line.split("|")
+            if len(parts) >= 4:
+                n = parts[0].strip()
+                sinfo_fallback[n] = {
+                    'partition': parts[1].strip().rstrip('*'),
+                    'state': parts[2].strip(),
+                    'gres': parts[3].strip(),
+                }
                 if n not in node_names:
                     node_names.append(n)
     except Exception:
@@ -490,6 +498,24 @@ def get_cluster_hardware_summary():
 
     for n in node_names:
         slurm_info = _parse_scontrol_node(n)
+        fb = sinfo_fallback.get(n)
+        if fb:
+            if slurm_info['state'] == 'unknown':
+                slurm_info['state'] = fb.get('state') or slurm_info['state']
+            if slurm_info['partition'] == 'debug' and fb.get('partition'):
+                slurm_info['partition'] = fb['partition']
+            if slurm_info['total_gpus'] == 0:
+                gres = fb.get('gres', '')
+                if "gpu" in gres.lower():
+                    mg = re.search(r'gpu:([^:]+):(\d+)', gres, re.IGNORECASE)
+                    if mg:
+                        slurm_info['gpu_type'] = mg.group(1)
+                        slurm_info['total_gpus'] = int(mg.group(2))
+                    else:
+                        mg = re.search(r'gpu:(\d+)', gres, re.IGNORECASE)
+                        if mg:
+                            slurm_info['total_gpus'] = int(mg.group(1))
+                            slurm_info['gpu_type'] = "GPU"
         
         # 融合与校准
         tot_cpu = slurm_info['total_cpus'] if slurm_info['total_cpus'] > 0 else native_hw['total_threads']

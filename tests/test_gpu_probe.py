@@ -89,5 +89,28 @@ class TestLspciGpu(unittest.TestCase):
             slurm_gen.subprocess.run = old_sg
 
 
+class TestSinfoFallback(unittest.TestCase):
+    def test_scontrol_failure_uses_sinfo(self):
+        old = slurm_gen.subprocess.run
+
+        def fake(cmd, **k):
+            if cmd[:1] == ["sinfo"]:
+                return _Res(0, "bms-10974418|debug|drain|gpu:a10:8\n")
+            if cmd[:1] == ["hostname"]:
+                return _Res(0, "bms-10974418\n")
+            return _Res(1)
+
+        slurm_gen.subprocess.run = fake
+        try:
+            nodes = slurm_gen.get_cluster_hardware_summary()
+            info = nodes["bms-10974418"]
+            self.assertEqual(info["state"], "drain")
+            self.assertEqual(info["partition"], "debug")
+            self.assertEqual(info["total_gpus"], 8)
+            self.assertEqual(info["gpu_model"], "a10")
+        finally:
+            slurm_gen.subprocess.run = old
+
+
 if __name__ == "__main__":
     unittest.main()
