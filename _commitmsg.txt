@@ -1,7 +1,7 @@
-feat(gpu): 识别 nvidia-smi 与 lspci 卡数不一致并告警；Slurm 查不到节点状态时告警；无空闲 GPU 时提示排队
+feat(gpu): 解析 lspci -nnk 的驱动绑定（nvidia/vfio-pci/未绑定），check gpu 与 gpu 命令显示每类卡数；修复只按 lspci 数量误报可用卡
 
-现场: 驱动已恢复但 nvidia-smi 只暴露 1 张 A10（lspci 显示 8 张）；GPU0 被 python3/resident 占用；作业 246 仍 PD (ReqNodeNotAvail)，vaspflow 表格 state=unknown。
+现场: lspci -nnk -d 10de: 显示 8 张 A10 中 2 张 vfio-pci、6 张无 Kernel driver in use，nvidia-smi 只短暂出现 1 张；仅用 lspci 计数会把 vfio/未绑定卡误当成可用 GPU。
 
-改动: slurm_gen._parse_native_system 增加 gpu_mismatch=(smi_count,lspci_count)；get_cluster_hardware_summary 透传 gpu_mismatch；generate_slurm_script 表格后对卡数不一致、Slurm 状态 unknown、空闲 GPU=0 打印告警；check/check_gpu 对比 lspci 与 nvidia-smi 卡数并提示部分卡未被驱动接管。新增 tests/test_gpu_probe.py 的 TestMismatch。
+改动: ① slurm_gen 新增 lspci_gpu_details() 解析 `lspci -nnk -d 10de:` 的 bus/model/driver；lspci_gpus() 改为基于它计数与取型号。② _parse_native_system 统计 gpu_binding={nvidia,vfio,none}；nvidia-smi 失败时 gpus/model 仍取 lspci 硬件数，但透传绑定；get_cluster_hardware_summary 增加 gpu_binding；generate_slurm_script 在 vfio/未绑定/绑定不足时打印绑定数量告警。③ check/check_gpu 无驱动、卡数不一致时打印绑定详情；--json 增加 gpu_binding。④ 新增 TestBinding（nvidia/vfio-pci/未绑定三行解析）。
 
-验证: 单元测试 41 项通过；samples 42/42。
+验证: 单元测试 42 项通过；samples 42/42。

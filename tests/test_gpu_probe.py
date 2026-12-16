@@ -136,5 +136,25 @@ class TestMismatch(unittest.TestCase):
             slurm_gen.shutil.which = old_which
 
 
+class TestBinding(unittest.TestCase):
+    def test_parse_vfio_and_nvidia(self):
+        old = slurm_gen.subprocess.run
+        lspci_out = """3a:00.0 3D controller [0302]: NVIDIA Corporation GA102GL [A10] [10de:2236] (rev a1)
+        Kernel driver in use: nvidia
+3b:00.0 3D controller [0302]: NVIDIA Corporation GA102GL [A10] [10de:2236] (rev a1)
+        Kernel driver in use: vfio-pci
+3c:00.0 3D controller [0302]: NVIDIA Corporation GA102GL [A10] [10de:2236] (rev a1)
+"""
+        slurm_gen.subprocess.run = lambda cmd, **k: _Res(0, lspci_out)
+        try:
+            ds = slurm_gen.lspci_gpu_details()
+            self.assertEqual(len(ds), 3)
+            self.assertEqual([d["driver"] for d in ds], ["nvidia", "vfio-pci", ""])
+            self.assertEqual(ds[0]["model"], "A10")
+            self.assertEqual(slurm_gen.lspci_gpus(), (3, "A10"))
+        finally:
+            slurm_gen.subprocess.run = old
+
+
 if __name__ == "__main__":
     unittest.main()

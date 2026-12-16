@@ -76,13 +76,24 @@ def run_check_gpu(args=None):
     gpus = _gpu_processes(_gpu_table())
     slurm = _slurm_node_info()
 
-    # lspci 硬件卡数（驱动未加载 / 只暴露部分卡时用于对比）
-    lspci_gpus_n, lspci_model = 0, ""
+    # lspci 硬件卡数 / 驱动绑定（驱动未加载、只暴露部分卡或 vfio 直通时用于对比）
+    lspci_gpus_n, lspci_model, binding = 0, "", None
     try:
-        from slurm_gen import lspci_gpus
-        lspci_gpus_n, lspci_model = lspci_gpus()
+        from slurm_gen import lspci_gpu_details
+        _details = lspci_gpu_details()
+        if _details:
+            lspci_gpus_n, lspci_model = len(_details), _details[0]["model"]
+            binding = {"nvidia": 0, "vfio": 0, "none": 0}
+            for _d in _details:
+                _drv = _d["driver"].lower()
+                if _drv.startswith("nvidia"):
+                    binding["nvidia"] += 1
+                elif "vfio" in _drv:
+                    binding["vfio"] += 1
+                else:
+                    binding["none"] += 1
     except Exception:
-        lspci_gpus_n, lspci_model = 0, ""
+        pass
     hw_gpus, hw_model, driver_ok = lspci_gpus_n, lspci_model, bool(gpus)
     if gpus:
         hw_gpus, hw_model = len(gpus), (gpus[0]["name"] if gpus else "")
@@ -98,6 +109,7 @@ def run_check_gpu(args=None):
             "driver_ok": driver_ok,
             "hardware_gpus": hw_gpus if not gpus else len(gpus),
             "hardware_model": hw_model if not gpus else (gpus[0]["name"] if gpus else ""),
+            "gpu_binding": binding,
         }
         print(json.dumps(data, ensure_ascii=False, indent=2))
         return 0
@@ -109,6 +121,9 @@ def run_check_gpu(args=None):
         if hw_gpus:
             print(f"  [!] lspci 检测到 {hw_gpus} 张 NVIDIA 显卡（{hw_model}），"
                   f"但 nvidia-smi 不可用 —— NVIDIA 驱动未加载/异常。")
+            if binding:
+                print(f"      lspci 驱动绑定: nvidia {binding['nvidia']} 张, vfio-pci {binding['vfio']} 张, "
+                      f"未绑定 {binding['none']} 张（vfio-pci/未绑定 不能用于 VASP 计算）")
             print("      排查: nvidia-smi / lsmod | grep nvidia / dkms status / uname -r；"
                   "需管理员加载驱动或重建 DKMS 后重启节点。")
         else:
@@ -124,6 +139,9 @@ def run_check_gpu(args=None):
     if lspci_gpus_n > total:
         print(f"  [!] lspci 显示 {lspci_gpus_n} 张 NVIDIA 卡（{lspci_model}），但 nvidia-smi 仅暴露 {total} 张"
               f" —— 部分卡未被驱动接管（如 vfio-pci）或初始化失败。")
+        if binding and (binding['vfio'] or binding['none']):
+            print(f"      lspci 驱动绑定: nvidia {binding['nvidia']} 张, vfio-pci {binding['vfio']} 张, "
+                  f"未绑定 {binding['none']} 张")
     in_use = [g for g in gpus if g["procs"] or g["mem_used"] > 0 or g["util"] > 0]
     idle = [g for g in gpus if g not in in_use]
     n_proc = sum(len(g["procs"]) for g in gpus)

@@ -368,25 +368,44 @@ def _parse_scontrol_node(node_name):
     return info
 
 
+def lspci_gpu_details():
+    """解析 `lspci -nnk -d 10de:` 得到每张 NVIDIA 卡的驱动绑定情况。
+
+    返回 [{'bus','model','driver'}]；driver 可能是 'nvidia'、'vfio-pci' 或 ''（未绑定）。
+    """
+    try:
+        res = subprocess.run(["lspci", "-nnk", "-d", "10de:"], capture_output=True, text=True, timeout=10)
+        if res.returncode != 0:
+            return []
+        devices = []
+        for line in res.stdout.splitlines():
+            if line and not line[0].isspace():
+                m = re.match(r"^([0-9a-fA-F:.]+)\s+.*?NVIDIA Corporation\s+(.*)$", line)
+                if not m:
+                    continue
+                desc = re.sub(r"\s*\[[0-9a-fA-F]{4}:[0-9a-fA-F]{4}\].*$", "", m.group(2)).strip()
+                m_mod = re.search(r"\[([^\]]+)\]\s*(?:\(rev .*\))?$", desc)
+                devices.append({
+                    "bus": m.group(1),
+                    "model": m_mod.group(1) if m_mod else "NVIDIA GPU",
+                    "driver": "",
+                })
+            elif "Kernel driver in use:" in line and devices:
+                devices[-1]["driver"] = line.split(":", 1)[1].strip()
+        return devices
+    except Exception:
+        return []
+
+
 def lspci_gpus():
     """通过 lspci 识别 NVIDIA 显卡（驱动未加载时也能知道硬件数量）。
 
     返回 (count, model)；其中 model 取型号方括号里的短名（如 A10）。
     """
-    try:
-        res = subprocess.run(["lspci"], capture_output=True, text=True, timeout=10)
-        if res.returncode != 0:
-            return 0, ""
-        lines = [l for l in res.stdout.splitlines()
-                 if "nvidia" in l.lower()
-                 and any(k in l.lower() for k in ("vga", "3d controller", "display"))]
-        if not lines:
-            return 0, ""
-        m = re.search(r"\[([^\]]+)\]", lines[0])
-        model = m.group(1) if m else "NVIDIA GPU"
-        return len(lines), model
-    except Exception:
+    details = lspci_gpu_details()
+    if not details:
         return 0, ""
+    return len(details), details[0]["model"]
 
 
 def _parse_native_system():
@@ -440,9 +459,10 @@ def _parse_native_system():
     except Exception:
         pass
 
-    # 3. nvidia-smi（驱动可用时）；失败则用 lspci 识别硬件数量
+    # 3. nvidia-smi（驱动可用时）；失败则用 lspci 识别硬件数量与驱动绑定
     hw['gpu_driver_ok'] = False
     hw['gpu_mismatch'] = None
+    hw['gpu_binding'] = None
     if shutil.which("nvidia-smi"):
         try:
             res = subprocess.run(["nvidia-smi", "--query-gpu=gpu_name", "--format=csv,noheader"], capture_output=True, text=True)
@@ -454,17 +474,26 @@ def _parse_native_system():
                     hw['gpu_driver_ok'] = True
         except Exception:
             pass
-    if hw['gpus'] == 0:
-        n_cards, model = lspci_gpus()
-        if n_cards:
+
+    details = lspci_gpu_details()
+    if details:
+        binding = {"nvidia": 0, "vfio": 0, "none": 0}
+        for d in details:
+            drv = d["driver"].lower()
+            if drv.startswith("nvidia"):
+                binding["nvidia"] += 1
+            elif "vfio" in drv:
+                binding["vfio"] += 1
+            else:
+                binding["none"] += 1
+        hw['gpu_binding'] = binding
+        n_cards, model = len(details), details[0]["model"]
+        if hw['gpus'] == 0:
             hw['gpus'] = n_cards
             hw['gpu_model'] = model
-            hw['gpu_driver_ok'] = False
-    else:
-        # 驱动已加载但暴露的卡数少于 lspci 硬件数（如部分卡被 vfio-pci 接管/初始化失败）
-        n_lspci, _model = lspci_gpus()
-        if n_lspci > hw['gpus']:
-            hw['gpu_mismatch'] = (hw['gpus'], n_lspci)
+        elif n_cards > hw['gpus']:
+            # 驱动已加载但暴露的卡数少于 lspci 硬件数（如部分卡被 vfio-pci 接管/初始化失败）
+            hw['gpu_mismatch'] = (hw['gpus'], n_cards)
 
     return hw
 
@@ -547,6 +576,7 @@ def get_cluster_hardware_summary():
             'state': slurm_info['state'],
             'gpu_driver_ok': native_hw.get('gpu_driver_ok', True),
             'gpu_mismatch': native_hw.get('gpu_mismatch'),
+            'gpu_binding': native_hw.get('gpu_binding'),
             'total_cpus': tot_cpu,
             'phy_cores': phy_cores,
             'alloc_cpus': alloc_cpu,
@@ -977,6 +1007,12 @@ def generate_slurm_script(script_type="cpu"):
             _smi_n, _lspci_n = _info['gpu_mismatch']
             print(f"[!] 节点 {_n}: nvidia-smi 仅暴露 {_smi_n} 张 GPU，但 lspci 显示 {_lspci_n} 张 NVIDIA 卡 —— "
                   f"部分卡未被驱动接管（如 vfio-pci）或初始化失败。")
+        if _info.get('gpu_binding'):
+            _b = _info['gpu_binding']
+            if _b['vfio'] or (_b['none'] and not _info['gpu_driver_ok']) or _b['nvidia'] < _info['total_gpus']:
+                print(f"[!] 节点 {_n}: lspci GPU 驱动绑定: nvidia {_b['nvidia']} 张, "
+                      f"vfio-pci {_b['vfio']} 张, 未绑定 {_b['none']} 张"
+                      f"（vfio-pci/未绑定 的卡当前不能用于 VASP 计算）。")
         if _info.get('state') == 'unknown':
             print(f"[!] 节点 {_n}: 无法从 Slurm 读取节点状态（scontrol/sinfo 无有效返回），"
                   f"提交后可能一直 PD (ReqNodeNotAvail)；请检查 scontrol show node {_n}。")
