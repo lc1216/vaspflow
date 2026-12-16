@@ -76,14 +76,16 @@ def run_check_gpu(args=None):
     gpus = _gpu_processes(_gpu_table())
     slurm = _slurm_node_info()
 
-    # 驱动不可用时 nvidia-smi 会失败；此时用 lspci 判断硬件是否真实存在
-    hw_gpus, hw_model, driver_ok = 0, "", bool(gpus)
-    if not gpus:
-        try:
-            from slurm_gen import lspci_gpus
-            hw_gpus, hw_model = lspci_gpus()
-        except Exception:
-            hw_gpus, hw_model = 0, ""
+    # lspci 硬件卡数（驱动未加载 / 只暴露部分卡时用于对比）
+    lspci_gpus_n, lspci_model = 0, ""
+    try:
+        from slurm_gen import lspci_gpus
+        lspci_gpus_n, lspci_model = lspci_gpus()
+    except Exception:
+        lspci_gpus_n, lspci_model = 0, ""
+    hw_gpus, hw_model, driver_ok = lspci_gpus_n, lspci_model, bool(gpus)
+    if gpus:
+        hw_gpus, hw_model = len(gpus), (gpus[0]["name"] if gpus else "")
 
     as_json = "--json" in (args or [])
     if as_json:
@@ -119,6 +121,9 @@ def run_check_gpu(args=None):
 
     total = len(gpus)
     model = gpus[0]["name"]
+    if lspci_gpus_n > total:
+        print(f"  [!] lspci 显示 {lspci_gpus_n} 张 NVIDIA 卡（{lspci_model}），但 nvidia-smi 仅暴露 {total} 张"
+              f" —— 部分卡未被驱动接管（如 vfio-pci）或初始化失败。")
     in_use = [g for g in gpus if g["procs"] or g["mem_used"] > 0 or g["util"] > 0]
     idle = [g for g in gpus if g not in in_use]
     n_proc = sum(len(g["procs"]) for g in gpus)

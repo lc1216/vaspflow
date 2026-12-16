@@ -112,5 +112,29 @@ class TestSinfoFallback(unittest.TestCase):
             slurm_gen.subprocess.run = old
 
 
+class TestMismatch(unittest.TestCase):
+    def test_partial_visibility(self):
+        old = slurm_gen.subprocess.run
+        old_which = slurm_gen.shutil.which
+        slurm_gen.shutil.which = lambda name: "/usr/bin/" + name
+
+        def fake(cmd, **k):
+            if cmd[:1] == ["nvidia-smi"]:
+                return _Res(0, "NVIDIA A10\n")
+            if cmd[:1] == ["lspci"]:
+                return _Res(0, LSPCI)
+            return _Res(1)
+
+        slurm_gen.subprocess.run = fake
+        try:
+            hw = slurm_gen._parse_native_system()
+            self.assertEqual(hw["gpus"], 1)
+            self.assertTrue(hw["gpu_driver_ok"])
+            self.assertEqual(hw["gpu_mismatch"], (1, 8))
+        finally:
+            slurm_gen.subprocess.run = old
+            slurm_gen.shutil.which = old_which
+
+
 if __name__ == "__main__":
     unittest.main()

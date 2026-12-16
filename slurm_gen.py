@@ -442,6 +442,7 @@ def _parse_native_system():
 
     # 3. nvidia-smi（驱动可用时）；失败则用 lspci 识别硬件数量
     hw['gpu_driver_ok'] = False
+    hw['gpu_mismatch'] = None
     if shutil.which("nvidia-smi"):
         try:
             res = subprocess.run(["nvidia-smi", "--query-gpu=gpu_name", "--format=csv,noheader"], capture_output=True, text=True)
@@ -459,6 +460,11 @@ def _parse_native_system():
             hw['gpus'] = n_cards
             hw['gpu_model'] = model
             hw['gpu_driver_ok'] = False
+    else:
+        # 驱动已加载但暴露的卡数少于 lspci 硬件数（如部分卡被 vfio-pci 接管/初始化失败）
+        n_lspci, _model = lspci_gpus()
+        if n_lspci > hw['gpus']:
+            hw['gpu_mismatch'] = (hw['gpus'], n_lspci)
 
     return hw
 
@@ -540,6 +546,7 @@ def get_cluster_hardware_summary():
             'partition': slurm_info['partition'],
             'state': slurm_info['state'],
             'gpu_driver_ok': native_hw.get('gpu_driver_ok', True),
+            'gpu_mismatch': native_hw.get('gpu_mismatch'),
             'total_cpus': tot_cpu,
             'phy_cores': phy_cores,
             'alloc_cpus': alloc_cpu,
@@ -966,6 +973,13 @@ def generate_slurm_script(script_type="cpu"):
                   f"但 nvidia-smi 不可用 —— NVIDIA 驱动未加载/异常，GPU 作业目前无法运行。")
         elif _info['total_gpus'] == 0 and not _info['gpu_driver_ok']:
             print(f"[!] 节点 {_n}: 未识别到 GPU（nvidia-smi 不可用，lspci 也没列出 NVIDIA 显卡）。")
+        if _info.get('gpu_mismatch'):
+            _smi_n, _lspci_n = _info['gpu_mismatch']
+            print(f"[!] 节点 {_n}: nvidia-smi 仅暴露 {_smi_n} 张 GPU，但 lspci 显示 {_lspci_n} 张 NVIDIA 卡 —— "
+                  f"部分卡未被驱动接管（如 vfio-pci）或初始化失败。")
+        if _info.get('state') == 'unknown':
+            print(f"[!] 节点 {_n}: 无法从 Slurm 读取节点状态（scontrol/sinfo 无有效返回），"
+                  f"提交后可能一直 PD (ReqNodeNotAvail)；请检查 scontrol show node {_n}。")
 
     # 1. 交互选择节点
     while True:
@@ -983,6 +997,8 @@ def generate_slurm_script(script_type="cpu"):
     total_threads = sel_info['total_cpus']
 
     if script_type.lower() == 'gpu':
+        if sel_info['total_gpus'] > 0 and sel_info['idle_gpus'] == 0:
+            print("  [!] 当前节点没有空闲 GPU（已被占用）；作业会排队等待 GPU 空闲。")
         max_gpus = sel_info['total_gpus'] if sel_info['total_gpus'] > 0 else 1
         free_g = max(1, sel_info['idle_gpus']) if sel_info['total_gpus'] > 0 else 1
         default_gpu_req = min(1, free_g)

@@ -1,7 +1,7 @@
-fix(slurm): scontrol show node 无输出时退回 sinfo 获取节点状态/分区/Gres，避免 gpu 表格显示 unknown
+feat(gpu): 识别 nvidia-smi 与 lspci 卡数不一致并告警；Slurm 查不到节点状态时告警；无空闲 GPU 时提示排队
 
-现场: gpu 表格仍显示 state unknown，且 sbatch 后作业 245 处于 PD (ReqNodeNotAvail)，说明 Slurm 侧节点信息异常/不可调度。
+现场: 驱动已恢复但 nvidia-smi 只暴露 1 张 A10（lspci 显示 8 张）；GPU0 被 python3/resident 占用；作业 246 仍 PD (ReqNodeNotAvail)，vaspflow 表格 state=unknown。
 
-改动: _parse_scontrol_node 增加 ok 标记（rc==0 且 stdout 非空）；get_cluster_hardware_summary 改用 sinfo -N -h -o "%N|%P|%T|%G" 解析节点清单与兜底信息，scontrol 失败时用 sinfo 填充 state/partition/total_gpus/gpu_type；新增 tests/test_gpu_probe.py 的 TestSinfoFallback。
+改动: slurm_gen._parse_native_system 增加 gpu_mismatch=(smi_count,lspci_count)；get_cluster_hardware_summary 透传 gpu_mismatch；generate_slurm_script 表格后对卡数不一致、Slurm 状态 unknown、空闲 GPU=0 打印告警；check/check_gpu 对比 lspci 与 nvidia-smi 卡数并提示部分卡未被驱动接管。新增 tests/test_gpu_probe.py 的 TestMismatch。
 
-验证: 单元测试 40 项通过；samples 42/42。
+验证: 单元测试 41 项通过；samples 42/42。
