@@ -76,6 +76,15 @@ def run_check_gpu(args=None):
     gpus = _gpu_processes(_gpu_table())
     slurm = _slurm_node_info()
 
+    # 驱动不可用时 nvidia-smi 会失败；此时用 lspci 判断硬件是否真实存在
+    hw_gpus, hw_model, driver_ok = 0, "", bool(gpus)
+    if not gpus:
+        try:
+            from slurm_gen import lspci_gpus
+            hw_gpus, hw_model = lspci_gpus()
+        except Exception:
+            hw_gpus, hw_model = 0, ""
+
     as_json = "--json" in (args or [])
     if as_json:
         data = {
@@ -84,6 +93,9 @@ def run_check_gpu(args=None):
             "total": len(gpus),
             "in_use": [g["index"] for g in gpus if g["procs"] or g["mem_used"] > 0 or g["util"] > 0],
             "slurm": slurm,
+            "driver_ok": driver_ok,
+            "hardware_gpus": hw_gpus if not gpus else len(gpus),
+            "hardware_model": hw_model if not gpus else (gpus[0]["name"] if gpus else ""),
         }
         print(json.dumps(data, ensure_ascii=False, indent=2))
         return 0
@@ -92,7 +104,13 @@ def run_check_gpu(args=None):
     print("-" * 90)
 
     if not gpus:
-        print("  [-] 本节点未检测到 nvidia-smi 或没有可用的 GPU。")
+        if hw_gpus:
+            print(f"  [!] lspci 检测到 {hw_gpus} 张 NVIDIA 显卡（{hw_model}），"
+                  f"但 nvidia-smi 不可用 —— NVIDIA 驱动未加载/异常。")
+            print("      排查: nvidia-smi / lsmod | grep nvidia / dkms status / uname -r；"
+                  "需管理员加载驱动或重建 DKMS 后重启节点。")
+        else:
+            print("  [-] 本节点未检测到 nvidia-smi 或没有可用的 GPU。")
         if slurm["gres_total"]:
             print(f"  [i] Slurm 记录本节点 GRES: gpu × {slurm['gres_total']}"
                   f"（已分配 {slurm['gres_alloc']}）")

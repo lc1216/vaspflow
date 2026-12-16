@@ -366,6 +366,27 @@ def _parse_scontrol_node(node_name):
     return info
 
 
+def lspci_gpus():
+    """通过 lspci 识别 NVIDIA 显卡（驱动未加载时也能知道硬件数量）。
+
+    返回 (count, model)；其中 model 取型号方括号里的短名（如 A10）。
+    """
+    try:
+        res = subprocess.run(["lspci"], capture_output=True, text=True, timeout=10)
+        if res.returncode != 0:
+            return 0, ""
+        lines = [l for l in res.stdout.splitlines()
+                 if "nvidia" in l.lower()
+                 and any(k in l.lower() for k in ("vga", "3d controller", "display"))]
+        if not lines:
+            return 0, ""
+        m = re.search(r"\[([^\]]+)\]", lines[0])
+        model = m.group(1) if m else "NVIDIA GPU"
+        return len(lines), model
+    except Exception:
+        return 0, ""
+
+
 def _parse_native_system():
     """通过系统原生工具 (lscpu, free, nvidia-smi) 兜底并提取超线程架构"""
     hw = {
@@ -417,7 +438,8 @@ def _parse_native_system():
     except Exception:
         pass
 
-    # 3. nvidia-smi
+    # 3. nvidia-smi（驱动可用时）；失败则用 lspci 识别硬件数量
+    hw['gpu_driver_ok'] = False
     if shutil.which("nvidia-smi"):
         try:
             res = subprocess.run(["nvidia-smi", "--query-gpu=gpu_name", "--format=csv,noheader"], capture_output=True, text=True)
@@ -426,8 +448,15 @@ def _parse_native_system():
                 if gpu_names:
                     hw['gpus'] = len(gpu_names)
                     hw['gpu_model'] = gpu_names[0]
+                    hw['gpu_driver_ok'] = True
         except Exception:
             pass
+    if hw['gpus'] == 0:
+        n_cards, model = lspci_gpus()
+        if n_cards:
+            hw['gpus'] = n_cards
+            hw['gpu_model'] = model
+            hw['gpu_driver_ok'] = False
 
     return hw
 
@@ -484,6 +513,7 @@ def get_cluster_hardware_summary():
         nodes[n] = {
             'partition': slurm_info['partition'],
             'state': slurm_info['state'],
+            'gpu_driver_ok': native_hw.get('gpu_driver_ok', True),
             'total_cpus': tot_cpu,
             'phy_cores': phy_cores,
             'alloc_cpus': alloc_cpu,
@@ -896,12 +926,20 @@ def generate_slurm_script(script_type="cpu"):
         info = nodes_info[n]
         cpu_str = f"{info['idle_cpus']}/{info['total_cpus']} (物理:{info['phy_cores']})"
         if info['total_gpus'] > 0:
-            gpu_str = f"{info['idle_gpus']}/{info['total_gpus']} ({info['gpu_model'][:12]})"
+            warn = "" if info.get('gpu_driver_ok', True) else " ⚠"
+            gpu_str = f"{info['idle_gpus']}/{info['total_gpus']} ({info['gpu_model'][:12]}){warn}"
         else:
             gpu_str = "无 GPU"
         print(f" {idx+1:^6d} | {n:^10s} | {info['partition']:^9s} | {cpu_str:^24s} | {gpu_str:^26s} | {info['mem']:^8s} | {info['state']:^9s} |")
 
     print("-" * sep_len)
+
+    for _n, _info in nodes_info.items():
+        if _info['total_gpus'] > 0 and not _info.get('gpu_driver_ok', True):
+            print(f"[!] 节点 {_n}: 检测到 {_info['total_gpus']} 张 GPU（{_info['gpu_model']}），"
+                  f"但 nvidia-smi 不可用 —— NVIDIA 驱动未加载/异常，GPU 作业目前无法运行。")
+        elif _info['total_gpus'] == 0 and not _info['gpu_driver_ok']:
+            print(f"[!] 节点 {_n}: 未识别到 GPU（nvidia-smi 不可用，lspci 也没列出 NVIDIA 显卡）。")
 
     # 1. 交互选择节点
     while True:

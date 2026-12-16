@@ -38,6 +38,14 @@ def detect_node_resources():
                     gpus = int(mg.group(1))
     except Exception:
         pass
+    if gpus == 0:
+        try:
+            from slurm_gen import lspci_gpus
+            n_cards, model = lspci_gpus()
+            if n_cards:
+                gpus, gpu_model = n_cards, model
+        except Exception:
+            pass
     return {"cores": cores, "gpus": gpus, "gpu_model": gpu_model, "node": node}
 
 

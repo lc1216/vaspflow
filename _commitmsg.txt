@@ -1,0 +1,7 @@
+fix(gpu): nvidia-smi 不可用（驱动未加载）时用 lspci 兜底识别 GPU 硬件；vaspflow gpu 表格标注 ⚠ 驱动并给出警告；check gpu 报告硬件卡数与驱动异常；neb 资源探测同步兜底
+
+现场: bms-10974418 上 nvidia-smi 报 couldn't communicate with the NVIDIA driver、lsmod | grep nvidia 为空，但 lspci 显示 8 张 GA102GL [A10]；vaspflow gpu 因此显示无 GPU、可选卡数 1-1，输入 2 被拒。
+
+改动: ① slurm_gen 新增 lspci_gpus()；_parse_native_system 在 nvidia-smi 成功时置 gpu_driver_ok=True，否则用 lspci 填 gpus/gpu_model 且 gpu_driver_ok=False；get_cluster_hardware_summary 透传 gpu_driver_ok；generate_slurm_script 表格在无驱动时加 ⚠，并在表后打印节点告警。② check/check_gpu：nvidia-smi 失败时用 lspci 数卡，输出 lspci 检测到 N 张 NVIDIA 显卡（型号），但 nvidia-smi 不可用 —— 驱动未加载/异常 与排查命令；--json 增加 driver_ok/hardware_gpus/hardware_model。③ neb/common.detect_node_resources 同样在 Gres 为空时用 lspci 兜底。④ 新增 tests/test_gpu_probe.py（lspci 计数/型号、_parse_native_system 驱动不可用、detect_node_resources 兜底、check gpu 文案）。
+
+验证: 单元测试 39 项通过（新增 4 项）；samples 42/42。
