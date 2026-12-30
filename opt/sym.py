@@ -160,7 +160,6 @@ def _prompt_batch_submit(created, master_folder_name, script_name="vasp_slurm.sh
         print(f"\n[√] 已提交 {len(submitted)} 个作业：")
         for name, _dir, jid in submitted:
             print(f"    · {name:<30s} -> Job {jid}")
-        print("    👉 提交记录已追加到当前目录的 SUBMISSION_LOG.txt")
     else:
         print("[!] 没有作业被成功提交（--no-submit 演练模式，或 sbatch 报错，详见上方输出）。")
     return submitted

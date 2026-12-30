@@ -248,17 +248,6 @@ class TaskSubmitter:
         m2 = re.search(r'(\d+)', stdout_text.strip())
         return m2.group(1) if m2 else stdout_text.strip()
 
-    @staticmethod
-    def _log_submission(job_id: str, work_dir: Path, script_name: str, desc: str = ""):
-        """向主目录持久化写入任务提交审计流水 SUBMISSION_LOG.txt"""
-        try:
-            log_file = Path("SUBMISSION_LOG.txt")
-            timestamp = time.strftime('%Y-%m-%d %H:%M:%S')
-            with open(log_file, "a", encoding="utf-8") as f:
-                f.write(f"[{timestamp}] Job_ID: {job_id:<10s} | Dir: {str(work_dir):<32s} | Script: {script_name:<16s} | Desc: {desc}\n")
-        except Exception:
-            pass
-
     # 每个目录只自检一次（批量循环里不重复打扰）；缓存键含关键文件指纹，文件改动后自动重查
     _CHECK_CACHE: dict = {}
     LAST_CHECK_ERROR: str = ""
@@ -366,7 +355,6 @@ class TaskSubmitter:
                                              verbose=verbose, sbatch_bin=sbatch_bin)
             if rc == 0:
                 jid = cls.extract_job_id(stdout)
-                cls._log_submission(jid, work_dir, script_name, desc)
                 if verbose:
                     desc_tag = f" ({desc})" if desc else ""
                     print(f"      [+] 提交成功 -> {work_dir.name}/ (Job ID: {jid}){desc_tag}")
@@ -406,7 +394,6 @@ class TaskSubmitter:
                                              sbatch_bin=sbatch_bin)
             if rc == 0:
                 jid = cls.extract_job_id(stdout)
-                cls._log_submission(jid, work_dir, script_name, f"Depends on Job {parent_job_id} | {desc}")
                 return jid
             else:
                 print(f"      [-] 级联提交失败 [{work_dir.name}]: {(stderr or '').strip()}")

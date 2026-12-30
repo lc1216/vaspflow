@@ -174,7 +174,6 @@ class TaskSubmitter:
     SUBMIT_ENABLED = True
     @classmethod set_submit_enabled(enabled)                  # --no-submit 全局开关
     @staticmethod extract_job_id(stdout_text)                 # 从 "Submitted batch job N" 解析
-    @staticmethod _log_submission(...)                        # 追加写 SUBMISSION_LOG.txt
     @classmethod submit_job(work_dir, script_name="vasp_slurm.sh", desc="", verbose=True) -> str
     @classmethod submit_dependent_job(work_dir, parent_job_id, script_name="lobster_slurm.sh", desc="")
     @classmethod submit_batch(job_queue, script_name="vasp_slurm.sh") -> list[(name, dir, jid)]
@@ -203,7 +202,6 @@ class TaskSubmitter:
 * **守护回调契约**：`listener_callback(*args, log_file_path=<Path>, **kwargs)` ——
   回调必须接受 `log_file_path` 关键字参数（`daemonize` 会无条件传入）；
 * `--no-submit` 时 `daemonize` 直接跳过——演练模式不产生幽灵守护进程；
-* `_log_submission` 把每次提交追加写入**当前工作目录**的 `SUBMISSION_LOG.txt`（异常全部吞掉）。
 * **Windows 编码陷阱**：`subprocess.run(..., text=True)` 在 GBK 控制台遇到子进程输出 UTF-8 时，
   读取线程会死掉，`stdout` 变成 `None`（不是空串）。凡是解析 `sbatch`/`squeue` 输出的地方都要
   `res.stdout or ""` 兜底，并显式 `encoding="utf-8", errors="replace"`（原项目在 Linux 上跑，
