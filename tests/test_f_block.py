@@ -250,5 +250,93 @@ class TestUAdvice(unittest.TestCase):
         self.assertIn("Lu:", buf.getvalue())
 
 
+class _TTY:
+    def isatty(self):
+        return True
+
+
+class TestLrealPrompt(unittest.TestCase):
+    def setUp(self):
+        self._old_flag = core.F_BLOCK_LREAL_PROMPT_ENABLED
+        self._old_asked = core._F_BLOCK_LREAL_ASKED
+        self._old_ans = core._F_BLOCK_LREAL_ANSWER
+        core.F_BLOCK_LREAL_PROMPT_ENABLED = True
+        core._F_BLOCK_LREAL_ASKED = False
+        core._F_BLOCK_LREAL_ANSWER = False
+        core._F_BLOCK_ADVICE_SEEN.clear()
+
+    def tearDown(self):
+        core.F_BLOCK_LREAL_PROMPT_ENABLED = self._old_flag
+        core._F_BLOCK_LREAL_ASKED = self._old_asked
+        core._F_BLOCK_LREAL_ANSWER = self._old_ans
+
+    def _incar(self, text="LREAL = Auto\nENCUT = 520\n"):
+        d = pathlib.Path(tempfile.mkdtemp())
+        (d / "POSCAR").write_text(_poscar(["Lu", "O"]), encoding="utf-8")
+        (d / "INCAR").write_text(text, encoding="utf-8")
+        return d, d / "INCAR"
+
+    def test_prompt_yes_sets_lreal_false(self):
+        from unittest.mock import patch
+        _d, incar = self._incar()
+        with patch("builtins.input", return_value="y") as inp, \
+                patch("sys.stdin", _TTY()), contextlib.redirect_stdout(io.StringIO()) as buf:
+            core.smart_modify_incar(incar, {"ENCUT": 520})
+        txt = incar.read_text(encoding="utf-8")
+        self.assertRegex(txt, r"(?m)^\s*LREAL\s*=\s*\.FALSE\.")
+        self.assertTrue(inp.called)
+        prompt = inp.call_args[0][0]
+        self.assertIn("LREAL", prompt)
+        self.assertIn("Lu", prompt)
+        self.assertIn("已设置 LREAL = .FALSE.", buf.getvalue())
+
+    def test_prompt_no_keeps_auto(self):
+        from unittest.mock import patch
+        _d, incar = self._incar()
+        with patch("builtins.input", return_value="n"), \
+                patch("sys.stdin", _TTY()), contextlib.redirect_stdout(io.StringIO()):
+            core.smart_modify_incar(incar, {"ENCUT": 520})
+        self.assertRegex(incar.read_text(encoding="utf-8"), r"(?m)^\s*LREAL\s*=\s*Auto")
+
+    def test_already_false_does_not_ask(self):
+        from unittest.mock import patch
+        _d, incar = self._incar("LREAL = .FALSE.\nENCUT = 520\n")
+        with patch("builtins.input", side_effect=AssertionError("不应询问")), \
+                patch("sys.stdin", _TTY()), contextlib.redirect_stdout(io.StringIO()):
+            core.smart_modify_incar(incar, {"ENCUT": 520})
+        self.assertRegex(incar.read_text(encoding="utf-8"), r"(?m)^\s*LREAL\s*=\s*\.FALSE\.")
+
+    def test_non_interactive_does_not_change(self):
+        from unittest.mock import patch
+        _d, incar = self._incar()
+        with patch("builtins.input", side_effect=AssertionError("不应询问")), \
+                patch("sys.stdin", io.StringIO("")), contextlib.redirect_stdout(io.StringIO()):
+            core.smart_modify_incar(incar, {"ENCUT": 520})
+        self.assertRegex(incar.read_text(encoding="utf-8"), r"(?m)^\s*LREAL\s*=\s*Auto")
+
+    def test_answer_reused_once(self):
+        from unittest.mock import patch
+        _d, incar1 = self._incar()
+        d2 = pathlib.Path(tempfile.mkdtemp())
+        (d2 / "POSCAR").write_text(_poscar(["Lu", "O"]), encoding="utf-8")
+        (d2 / "INCAR").write_text("LREAL = Auto\nENCUT = 520\n", encoding="utf-8")
+        with patch("builtins.input", return_value="y"), \
+                patch("sys.stdin", _TTY()), contextlib.redirect_stdout(io.StringIO()):
+            core.smart_modify_incar(incar1, {"ENCUT": 520})
+        with patch("builtins.input", side_effect=AssertionError("不应再次询问")), \
+                patch("sys.stdin", _TTY()), contextlib.redirect_stdout(io.StringIO()):
+            core.smart_modify_incar(d2 / "INCAR", {"ENCUT": 520})
+        self.assertRegex((d2 / "INCAR").read_text(encoding="utf-8"), r"(?m)^\s*LREAL\s*=\s*\.FALSE\.")
+
+    def test_library_default_no_prompt(self):
+        from unittest.mock import patch
+        core.F_BLOCK_LREAL_PROMPT_ENABLED = False
+        _d, incar = self._incar()
+        with patch("builtins.input", side_effect=AssertionError("库调用不应询问")), \
+                patch("sys.stdin", _TTY()), contextlib.redirect_stdout(io.StringIO()):
+            core.smart_modify_incar(incar, {"ENCUT": 520})
+        self.assertRegex(incar.read_text(encoding="utf-8"), r"(?m)^\s*LREAL\s*=\s*Auto")
+
+
 if __name__ == "__main__":
     unittest.main()

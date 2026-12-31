@@ -220,6 +220,11 @@ def parse_poscar(poscar_path="POSCAR"):
     only_metals = all(el not in NON_METALS for el in elements)
     return elements, counts, has_tm, total_atoms, only_metals
 
+# 是否允许在 INCAR 改写时交互询问 LREAL=.FALSE.（仅 CLI 入口开启；库调用/测试默认关闭）
+F_BLOCK_LREAL_PROMPT_ENABLED = False
+_F_BLOCK_LREAL_ASKED = False
+_F_BLOCK_LREAL_ANSWER = False
+
 _F_U_NO_NEED = ("La", "Lu", "Ac", "Th", "Lr")
 _F_U_STRONG = ("Ce", "Eu", "Yb")
 _F_BLOCK_ADVICE_SEEN = set()
@@ -439,6 +444,54 @@ def _elements_beside_incar(incar_path):
     return []
 
 
+def _maybe_prompt_f_block_lreal(f_elements, lines, local_overrides, disabled_upper):
+    """检测到 f 区元素且当前 LREAL 不是 .FALSE. 时，交互询问是否设为 .FALSE.。
+
+    仅在 CLI 入口开启（F_BLOCK_LREAL_PROMPT_ENABLED=True）且 stdin 为终端时询问；
+    同一进程只问一次，答案复用于后续所有目录。PREC 不是逻辑值，因此这里处理的是 LREAL。
+    """
+    global _F_BLOCK_LREAL_ASKED, _F_BLOCK_LREAL_ANSWER
+    if "LREAL" in disabled_upper:
+        return
+    cur_val = None
+    for k in list(local_overrides.keys()):
+        if str(k).upper() == "LREAL":
+            cur_val = local_overrides.pop(k)
+            local_overrides["LREAL"] = cur_val
+            break
+    if cur_val is None:
+        for _line in lines:
+            _clean = _line.split("#")[0].split("!")[0]
+            if "=" in _clean:
+                _k, _v = _clean.split("=", 1)
+                if _k.strip().upper() == "LREAL":
+                    cur_val = _v.strip().split("(")[0].strip()
+    if cur_val is not None and str(cur_val).strip().lower() in (".false.", "false", ".f.", "f"):
+        return
+    if not F_BLOCK_LREAL_PROMPT_ENABLED:
+        return
+    try:
+        if not sys.stdin.isatty():
+            return
+    except Exception:
+        return
+    if not _F_BLOCK_LREAL_ASKED:
+        shown = cur_val if cur_val not in (None, "") else "未设置"
+        prompt = (f"[?] 检测到 f 区元素（{', '.join(f_elements)}）：建议将 LREAL 设为 .FALSE."
+                  f"（当前 LREAL = {shown}；PREC 是 Normal/Accurate 等字符串，不能设为 .FALSE.）。"
+                  f"是否将 LREAL 设为 .FALSE.？[Y/n]: ")
+        try:
+            ans = input(prompt).strip().lower()
+        except EOFError:
+            return
+        _F_BLOCK_LREAL_ASKED = True
+        _F_BLOCK_LREAL_ANSWER = ans not in ("n", "no")
+        print("      [√] 已设置 LREAL = .FALSE." if _F_BLOCK_LREAL_ANSWER
+              else "      [i] 保持原 LREAL 设置")
+    if _F_BLOCK_LREAL_ANSWER:
+        local_overrides["LREAL"] = ".FALSE."
+
+
 def smart_modify_incar(filepath, overrides, to_disable=None):
     """
     智能重构与覆写 INCAR 参数：
@@ -466,6 +519,11 @@ def smart_modify_incar(filepath, overrides, to_disable=None):
         # 不经过 setup_magmom_and_u 的模块（如 geo/adsorb/esc 后处理）也给出 U 建议；
         # 同一进程、同一 f 元素集合只提示一次（setup_magmom_and_u 已提示则跳过）。
         print_f_block_u_advice(_sib_elements)
+        # 检测到 f 元素时询问是否设 LREAL=.FALSE.（CLI 交互、同进程只问一次）
+        _maybe_prompt_f_block_lreal(
+            [str(e).strip().capitalize() for e in _sib_elements],
+            lines, local_overrides,
+            {str(k).upper() for k in to_disable})
     _keys_upper = {str(k).upper() for k in local_overrides}
     if 'LMAXMIX' not in _keys_upper and 'LMAXMIX' not in {str(k).upper() for k in to_disable}:
         if has_f_block(_sib_elements):

@@ -4,6 +4,7 @@ __version__ = "0.1.0"
 import sys
 
 try:
+    import core
     import opt
     import neb
     import conv
@@ -30,6 +31,8 @@ ui_module.set_script_postprocessor(slurm_gen.patch_job_script)
 
 
 def main():
+    # CLI 交互模式下，检测到 f 区元素时可以询问是否将 LREAL 设为 .FALSE.
+    core.F_BLOCK_LREAL_PROMPT_ENABLED = True
     raw_args = sys.argv[1:]
     if not raw_args:
         help.show_help()
