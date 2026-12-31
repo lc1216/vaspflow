@@ -299,6 +299,9 @@ def _inherit_incar_child(base_dir, base_incar, tp, original_poscar,
                            'AMIX_MAG', 'BMIX_MAG'])
 
     smart_modify_incar(tp / "INCAR", overrides, to_disable=to_disable)
+    # 含 f 元素时 LMAXMIX 必须为 6（smart_modify_incar 也会按同目录 POSCAR 自动补）
+    from core import apply_f_block_lmaxmix
+    apply_f_block_lmaxmix(tp / "INCAR", p_elements)
     return True
 
 

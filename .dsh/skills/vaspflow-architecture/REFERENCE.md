@@ -137,7 +137,7 @@ def main():
 | `get_fft_grid_from_outcar` | `(source_dir=".")` | 从 OUTCAR 抓 `NGXF/NGYF/NGZF`，返回 dict 或 None |
 | `get_kspacing_from_kpoints` | `(kpoints_path="KPOINTS")` | 从 KPOINTS 首行抓 K-Spacing |
 | `smart_modify_incar` | `(filepath, overrides, to_disable=None)` | **非破坏性**改写 INCAR，见下 |
-| `TM_DATA` / `TRANSITION_METALS` | 常量 | **29** 个过渡金属的 `{mag, u_default, u_range}`（3d/4d/5d 全序列 + Zn/Cd/Hg；`u_range` 只用于交互提示，不做校验） |
+| `TM_DATA` / `TRANSITION_METALS` | 常量 | **29** 个过渡金属的 `{mag, u_default, u_range}`（3d/4d/5d 全序列 + Zn/Cd/Hg）**加全部 30 个镧系/锕系**（`F_BLOCK_DATA` 提供 `l=3`、磁矩与 U 默认值）；`u_range` 只用于交互提示，不做校验 |
 | `ase_*` / `NEB` / `find_mic` | 转发名 | `core` 里替 ase 做了一次 try/except 并转发，但**全仓没有模块使用这些转发名**（各模块自己 `try: from ase…`）。属于可清理的死转发 |
 
 **错误契约（移植时要照抄的取舍）**：`parse_poscar` 有 **5 处 `sys.exit(1)`**（文件缺失/行数不足/缺计数行/计数行格式错/无法解析）。

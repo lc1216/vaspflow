@@ -26,11 +26,15 @@ NON_METALS = {'H', 'He', 'B', 'C', 'N', 'O', 'F', 'Ne', 'Si', 'P', 'S', 'Cl', 'A
               'As', 'Se', 'Br', 'Kr', 'Te', 'I', 'Xe', 'At', 'Rn'}
 
 # 含 4f/5f 电子的元素 —— 它们需要 LMAXMIX = 6（d 元素只要 4）
-F_BLOCK_ELEMENTS = {
-    "La", "Ce", "Pr", "Nd", "Pm", "Sm", "Eu", "Gd", "Tb", "Dy", "Ho", "Er",
-    "Tm", "Yb", "Lu",
-    "Ac", "Th", "Pa", "U", "Np", "Pu", "Am", "Cm", "Bk", "Cf", "Es", "Fm",
-}
+LANTHANIDES = (
+    "La", "Ce", "Pr", "Nd", "Pm", "Sm", "Eu", "Gd", "Tb", "Dy",
+    "Ho", "Er", "Tm", "Yb", "Lu",
+)
+ACTINIDES = (
+    "Ac", "Th", "Pa", "U", "Np", "Pu", "Am", "Cm", "Bk", "Cf",
+    "Es", "Fm", "Md", "No", "Lr",
+)
+F_BLOCK_ELEMENTS = set(LANTHANIDES) | set(ACTINIDES)
 
 
 def has_f_block(elements) -> bool:
@@ -76,6 +80,44 @@ def apply_f_block_lmaxmix(incar_path, elements=None):
         return False
 
 
+# f 区元素（镧系/锕系）的 MAGMOM 初值与 DFT+U 默认参数：
+#   mag       : 常见氧化态下未成对 f 电子数（仅作初始猜测，闭壳层/不预设为 0）
+#   u_default : 默认 Ueff (eV)；0.0 表示默认不加 U（LDAUL=-1），需要时交互/手工给非零值
+#   l         : Hubbard 轨道角动量；f 轨道固定为 3（d 轨道为 2）
+# 这些值只是起始建议，实际计算前请按体系氧化态/文献核对 U 与 MAGMOM。
+F_BLOCK_DATA = {
+    "La": {"mag": 0.0, "u_default": 0.0, "u_range": "0.0", "l": 3},
+    "Ce": {"mag": 1.0, "u_default": 4.5, "u_range": "4.0 - 5.0", "l": 3},
+    "Pr": {"mag": 2.0, "u_default": 4.5, "u_range": "4.0 - 5.0", "l": 3},
+    "Nd": {"mag": 3.0, "u_default": 4.5, "u_range": "4.0 - 5.0", "l": 3},
+    "Pm": {"mag": 4.0, "u_default": 4.5, "u_range": "4.0 - 5.0", "l": 3},
+    "Sm": {"mag": 5.0, "u_default": 4.5, "u_range": "4.0 - 5.0", "l": 3},
+    "Eu": {"mag": 6.0, "u_default": 4.5, "u_range": "4.0 - 5.0", "l": 3},
+    "Gd": {"mag": 7.0, "u_default": 4.5, "u_range": "4.0 - 5.0", "l": 3},
+    "Tb": {"mag": 6.0, "u_default": 4.5, "u_range": "4.0 - 5.0", "l": 3},
+    "Dy": {"mag": 5.0, "u_default": 4.5, "u_range": "4.0 - 5.0", "l": 3},
+    "Ho": {"mag": 4.0, "u_default": 4.5, "u_range": "4.0 - 5.0", "l": 3},
+    "Er": {"mag": 3.0, "u_default": 4.5, "u_range": "4.0 - 5.0", "l": 3},
+    "Tm": {"mag": 2.0, "u_default": 4.5, "u_range": "4.0 - 5.0", "l": 3},
+    "Yb": {"mag": 1.0, "u_default": 4.5, "u_range": "4.0 - 5.0", "l": 3},
+    "Lu": {"mag": 0.0, "u_default": 0.0, "u_range": "0.0", "l": 3},
+    "Ac": {"mag": 0.0, "u_default": 0.0, "u_range": "0.0", "l": 3},
+    "Th": {"mag": 0.0, "u_default": 0.0, "u_range": "0.0", "l": 3},
+    "Pa": {"mag": 1.0, "u_default": 4.0, "u_range": "3.0 - 6.0", "l": 3},
+    "U":  {"mag": 2.0, "u_default": 4.0, "u_range": "3.0 - 6.0", "l": 3},
+    "Np": {"mag": 3.0, "u_default": 4.0, "u_range": "3.0 - 6.0", "l": 3},
+    "Pu": {"mag": 4.0, "u_default": 4.0, "u_range": "3.0 - 6.0", "l": 3},
+    "Am": {"mag": 6.0, "u_default": 4.0, "u_range": "3.0 - 6.0", "l": 3},
+    "Cm": {"mag": 7.0, "u_default": 4.0, "u_range": "3.0 - 6.0", "l": 3},
+    "Bk": {"mag": 6.0, "u_default": 4.0, "u_range": "3.0 - 6.0", "l": 3},
+    "Cf": {"mag": 5.0, "u_default": 4.0, "u_range": "3.0 - 6.0", "l": 3},
+    "Es": {"mag": 4.0, "u_default": 4.0, "u_range": "3.0 - 6.0", "l": 3},
+    "Fm": {"mag": 3.0, "u_default": 4.0, "u_range": "3.0 - 6.0", "l": 3},
+    "Md": {"mag": 2.0, "u_default": 4.0, "u_range": "3.0 - 6.0", "l": 3},
+    "No": {"mag": 1.0, "u_default": 4.0, "u_range": "3.0 - 6.0", "l": 3},
+    "Lr": {"mag": 0.0, "u_default": 0.0, "u_range": "0.0", "l": 3},
+}
+
 TM_DATA = {
     'Sc': {'mag': 1.0, 'u_default': 0.0, 'u_range': '0.0 - 3.0'},
     'Ti': {'mag': 2.0, 'u_default': 3.0, 'u_range': '2.5 - 4.0'},
@@ -106,10 +148,9 @@ TM_DATA = {
     'Pt': {'mag': 0.0, 'u_default': 0.0, 'u_range': '0.0'},
     'Au': {'mag': 0.0, 'u_default': 0.0, 'u_range': '0.0'},
     'Hg': {'mag': 0.0, 'u_default': 0.0, 'u_range': '0.0'},
-    # 镧系：4f 电子，LDAUL 必须是 3（d 电子才是 2），否则 U 加到错误的轨道上
-    'La': {'mag': 0.0, 'u_default': 0.0, 'u_range': '0.0', 'l': 3},
-    'Ce': {'mag': 0.0, 'u_default': 4.5, 'u_range': '4.0 - 5.0', 'l': 3},
+    # 镧系/锕系：4f/5f 电子，LDAUL 用 3；统一由 F_BLOCK_DATA 提供完整条目
 }
+TM_DATA.update(F_BLOCK_DATA)
 TRANSITION_METALS = set(TM_DATA.keys())
 
 def parse_poscar(poscar_path="POSCAR"):
@@ -179,6 +220,17 @@ def parse_poscar(poscar_path="POSCAR"):
     only_metals = all(el not in NON_METALS for el in elements)
     return elements, counts, has_tm, total_atoms, only_metals
 
+def hubbard_l_token(el, u_val):
+    """DFT+U 的 LDAUL 取值：U=0 -> -1（不给 U）；否则按元素轨道取 l（f 区=3，其余=2）。"""
+    try:
+        if abs(float(u_val)) < 0.01:
+            return "-1"
+    except (TypeError, ValueError):
+        return "-1"
+    data = TM_DATA.get(el)
+    return str(data.get("l", 2)) if data else "-1"
+
+
 def setup_magmom_and_u(elements, counts, has_tm, context_name="体系", u_dict=None):
     if not has_tm: 
         return "", "", "", ""
@@ -190,7 +242,7 @@ def setup_magmom_and_u(elements, counts, has_tm, context_name="体系", u_dict=N
             if u_dict is not None and el in u_dict:
                 u_val = u_dict[el]
             else:
-                print(f"\n[*] V-MATE 检测到 [{context_name}] 存在过渡金属，准备配置磁矩与 DFT+U...")
+                print(f"\n[*] V-MATE 检测到 [{context_name}] 存在过渡金属/镧系/锕系元素，准备配置磁矩与 DFT+U...")
                 prompt = f"  [?] 请输入 {context_name} 中 {el} 的 U值 (范围: {data['u_range']}, 回车默认: {data['u_default']}): "
                 u_input = input(prompt).strip()
                 try:
@@ -199,8 +251,8 @@ def setup_magmom_and_u(elements, counts, has_tm, context_name="体系", u_dict=N
                     u_val = data['u_default']
                 if u_dict is not None:
                     u_dict[el] = u_val
-            _l = int(data.get('l', 2))      # d 电子填 2，f 电子（镧系/锕系）填 3
-            ldaul.append("-1" if abs(u_val) < 0.01 else str(_l))
+            # d 电子填 2，f 电子（镧系/锕系）填 3；U=0 时不写轨道（LDAUL=-1）
+            ldaul.append(hubbard_l_token(el, u_val))
             ldauu.append(str(u_val))
             ldauj.append("0")
         else:
@@ -299,6 +351,21 @@ def _nions_beside(incar_path):
     return 0
 
 
+def _elements_beside_incar(incar_path):
+    """读取 INCAR 同目录的 POSCAR/CONTCAR 的元素列表；读不到返回 []。"""
+    d = Path(incar_path).parent
+    for name in ("POSCAR", "CONTCAR"):
+        p = d / name
+        if p.is_file() and p.stat().st_size > 0:
+            try:
+                _cell, elements, _counts, _cart = read_poscar_geometry(p)
+                if elements:
+                    return list(elements)
+            except Exception:
+                pass
+    return []
+
+
 def smart_modify_incar(filepath, overrides, to_disable=None):
     """
     智能重构与覆写 INCAR 参数：
@@ -318,6 +385,26 @@ def smart_modify_incar(filepath, overrides, to_disable=None):
     with open(filepath, 'r', encoding='utf-8', errors='ignore') as f: 
         raw_lines = f.readlines()
     lines = [l.replace('\xa0', ' ') for l in raw_lines]
+
+    # 含 f 区元素时自动把 LMAXMIX 提到 6（调用方未显式覆盖/禁用时）：
+    # 所有走 smart_modify_incar 的模块因此统一获得 f 轨道补齐，不必各自记得调用。
+    _keys_upper = {str(k).upper() for k in local_overrides}
+    if 'LMAXMIX' not in _keys_upper and 'LMAXMIX' not in {str(k).upper() for k in to_disable}:
+        if has_f_block(_elements_beside_incar(filepath)):
+            _cur_lmax = None
+            for _line in lines:
+                _clean = _line.split('#')[0].split('!')[0]
+                if '=' in _clean:
+                    _k, _v = _clean.split('=', 1)
+                    if _k.strip().upper() == 'LMAXMIX':
+                        _cur_lmax = _v.strip()
+            try:
+                _cur_val = int(float(_cur_lmax)) if _cur_lmax else 0
+            except (TypeError, ValueError):
+                _cur_val = 0
+            if _cur_val < 6:
+                local_overrides['LMAXMIX'] = 6
+
     key_pattern = re.compile(r"^\s*#?\s*([A-Za-z0-9_]+)\s*=\s*([^#\n(]+)?(.*)?")
     
     best_occ = {}

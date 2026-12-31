@@ -22,6 +22,9 @@ ORBITAL_NUM_MAP = {
     'dz2': 1, 'dxz': 1, 'dyz': 1, 'dx2-y2': 1, 'dxy': 1,
     't2g': 3, 'eg': 2,
     'f': 7,
+    'fz3': 1, 'fxz2': 1, 'fyz2': 1, 'fz(x2-y2)': 1,
+    'fxyz': 1, 'fx(x2-3y2)': 1, 'fy(3x2-y2)': 1,
+    'f': 7,
     'sp3': 4, 'sp2': 3, 'sp': 2
 }
 

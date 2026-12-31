@@ -175,6 +175,14 @@ _ORB_KEYWORD_MAP = {
     'dxy': ['dxy'],
     'dxz': ['dxz'],
     'dyz': ['dyz'],
+    # f 轨道（LORBIT=11 的 7 条 f 分量，VASPKIT/LOBSTER 常见写法）
+    'fz3': ['fz3'],
+    'fxz2': ['fxz2', 'fxz^2'],
+    'fyz2': ['fyz2', 'fyz^2'],
+    'fz(x2-y2)': ['fz(x2-y2)', 'fz(x2-y', 'fzx2-y2'],
+    'fxyz': ['fxyz'],
+    'fx(x2-3y2)': ['fx(x2-3y2)', 'fx(x2-3y', 'fx(x2-3'],
+    'fy(3x2-y2)': ['fy(3x2-y2)', 'fy(3x2-y', 'fy(3x2'],
     'px': ['px'],
     'py': ['py'],
     'pz': ['pz'],
@@ -209,7 +217,17 @@ def find_orbital_cols(col_names, g_idx, orb_name):
         low = str(col).lower()
         if use_index and tag not in low:
             continue
-        if not any(kw in low for kw in keywords):
+        # 提取真正的轨道名 token（去掉自旋前后缀与原子标号），避免把 fxz2/fz(x2-y2)
+        # 误匹配成 d 轨道的 z2/x2-y（f 轨道补全后这个子串碰撞会实际发生）。
+        orb_tok = low
+        if orb_tok.startswith("up(") or orb_tok.startswith("dw("):
+            orb_tok = orb_tok[3:].rstrip(")")
+        for _suf in ("_up", "_dw", "-up", "-dw"):
+            if orb_tok.endswith(_suf):
+                orb_tok = orb_tok[:-len(_suf)]
+                break
+        orb_tok = orb_tok.split("_")[-1]
+        if not any(orb_tok == kw or orb_tok.startswith(kw) for kw in keywords):
             continue
         if low.startswith("up") or low.endswith("_up") or low.endswith("-up"):
             up_idx = idx

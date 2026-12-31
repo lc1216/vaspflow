@@ -8,8 +8,8 @@
    能量照常收敛、能量值看起来也正常，但物理上完全是另一个体系。
 2. **POSCAR 元素名个数 ≠ 计数个数** —— 名字行少写/写连了（如 `FeCoO`），
    VASP 仍按计数行读 6 个类型，后续全部错位。
-3. **INCAR 的 MAGMOM / LDAUL / LDAUU 组数与 NIONS 不符**，或 f 元素给了
-   `LDAUL = 2`（d 轨道）/ `LMAXMIX = 4`（应为 6）。
+3. **INCAR 的 MAGMOM / LDAUL / LDAUU 组数与 NIONS 不符**；或 f 元素在 LDAUU≠0
+   时给了 `LDAUL = 2`（d 轨道，加 U 必须用 3）；f 元素 `LMAXMIX < 6` 时给出提醒。
 """
 
 import re
@@ -21,7 +21,8 @@ try:
 except Exception:      # core 不可用时退回内置副本
     F_ELEMENTS = {
         "La", "Ce", "Pr", "Nd", "Pm", "Sm", "Eu", "Gd", "Tb", "Dy", "Ho", "Er",
-        "Tm", "Yb", "Lu", "Ac", "Th", "Pa", "U", "Np", "Pu", "Am", "Cm",
+        "Tm", "Yb", "Lu", "Ac", "Th", "Pa", "U", "Np", "Pu", "Am", "Cm", "Bk",
+        "Cf", "Es", "Fm", "Md", "No", "Lr",
     }
 
 _DIGITS = re.compile(r"^\d+$")
@@ -187,17 +188,37 @@ def check_dir(path) -> list:
         f_present = [n for n in names if n.capitalize() in F_ELEMENTS]
         if f_present:
             ldaul = _incar_value(ilines, "LDAUL")
+            ldauu = _incar_value(ilines, "LDAUU")
+            ldaul_vals = _split_incar_value(ldaul) if ldaul else []
+            ldauu_vals = _split_incar_value(ldauu) if ldauu else []
+            ldau_raw = _incar_value(ilines, "LDAU")
+            ldau_on = (ldau_raw is None) or (str(ldau_raw).strip().lower() not in (".false.", "false", ".f.", "f", "0"))
             if ldaul:
-                vals = _split_incar_value(ldaul)
                 for idx, name in enumerate(names):
-                    if name.capitalize() not in F_ELEMENTS or idx >= len(vals):
+                    if name.capitalize() not in F_ELEMENTS or idx >= len(ldaul_vals):
                         continue
-                    if vals[idx] not in ("3", "3.0"):
-                        issues.append((
-                            "fatal",
-                            f"{name} 是 f 元素（第 {idx + 1} 个物种），但 LDAUL = {vals[idx]}；"
-                            "4f/5f 必须给 3（d 电子才是 2），否则 U 加到了错误的轨道上。",
-                        ))
+                    lval = ldaul_vals[idx]
+                    uval = 0.0
+                    if idx < len(ldauu_vals):
+                        try:
+                            uval = float(ldauu_vals[idx])
+                        except (TypeError, ValueError):
+                            uval = 0.0
+                    try:
+                        lnum = int(float(lval))
+                    except (TypeError, ValueError):
+                        lnum = None
+                    if lnum == 3:
+                        continue
+                    # 只有真的对该 f 物种加了 U（LDAUU ≠ 0 且 LDAU 未关闭）时，LDAUL 才是错的；
+                    # LDAUL = -1 且 LDAUU = 0 只是"该元素不加 U"，是合法配置，不应拦提交。
+                    if not ldau_on or abs(uval) < 1e-12:
+                        continue
+                    issues.append((
+                        "fatal",
+                        f"{name} 是 f 元素（第 {idx + 1} 个物种），LDAUU = {uval:g} 但 LDAUL = {lval}；"
+                        "4f/5f 加 U 时必须给 3（d 电子才是 2），否则 U 加到了错误的轨道上。",
+                    ))
             lmaxmix = _incar_value(ilines, "LMAXMIX")
             try:
                 lmax_val = int(float(lmaxmix)) if lmaxmix else 4

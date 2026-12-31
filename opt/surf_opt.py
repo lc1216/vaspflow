@@ -7,7 +7,7 @@ import subprocess
 import numpy as np
 from pathlib import Path
 
-from core import parse_poscar, setup_magmom_and_u, smart_modify_incar, TM_DATA, TRANSITION_METALS, NON_METALS, detect_vacuum_axis
+from core import parse_poscar, setup_magmom_and_u, smart_modify_incar, TM_DATA, TRANSITION_METALS, NON_METALS, detect_vacuum_axis, hubbard_l_token
 from .common import (apply_vaspkit_kpoints, resolve_metal_smearing,
                      potcar_recommended_encut, read_incar_value, ask_ibrion, suggest_ibrion)
 from ui import TaskSubmitter
@@ -504,7 +504,7 @@ def run_surf_opt_workflow(args=None):
 
             if el in TRANSITION_METALS:
                 u_val = surf_u_dict.get(el, 0.0)
-                ldaul.append("-1" if abs(u_val) < 0.01 else "2")
+                ldaul.append(hubbard_l_token(el, u_val))
                 ldauu.append(str(u_val))
                 ldauj.append("0")
             else:

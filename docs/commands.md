@@ -357,9 +357,10 @@ python vaspflow.py check d1 d2 d3     # 批量检查
 | **POTCAR / POSCAR 元素顺序** | VASP 只认 POTCAR 的类型编号，POSCAR 的名字会被覆盖。顺序不一致 → 能量照常收敛但体系是错的 |
 | **POSCAR 名称行 vs 计数行** | 名字少写/写连（如 `FeCoO`）会让类型整体错位 |
 | MAGMOM 展开后的个数 | 必须等于 NIONS（VASP 把整行 token 全算进去）|
-| **f 元素 LDAUL** | Ce/La/U… 必须是 3（d 电子才是 2），否则 U 加错轨道 |
-| f 元素 LMAXMIX | 建议 6 |
+| **f 元素加 U 的 LDAUL** | La–Lu / Ac–Lr 的 **LDAUU ≠ 0** 时 LDAUL 必须是 3（d 电子才是 2），否则 U 加错轨道；`LDAUL=-1` 且 `LDAUU=0` 表示该元素不加 U，属合法配置 |
+| f 元素 LMAXMIX | 建议 6；含 f 区元素的 INCAR 生成/改写由 `smart_modify_incar` 自动补到 6（显式覆盖/禁用者除外）|
 | 重复标签 | 后者生效，容易误判 |
+| f 区元素默认数据 | 内置全部镧系/锕系（`core.F_BLOCK_ELEMENTS`）；`setup_magmom_and_u` 会为 f 区写 `LDAUL=3`（加 U 时）与默认 MAGMOM。f 元素的 U/MAGMOM 只是初始建议，请按氧化态和文献核对 |
 
 `TaskSubmitter.submit_job` 在 `sbatch` 前会自动跑这套检查：有致命问题时**询问是否仍然提交**（默认否）。批量脚本里想跳过：
 

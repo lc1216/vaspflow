@@ -210,7 +210,16 @@ class LobsterinGenerator:
         'Zr': '5s 4d', 'Nb': '5s 4d', 'Mo': '5s 4d', 'Ru': '5s 4d', 'Rh': '5s 4d',
         'Pd': '5s 4d', 'Ag': '5s 4d', 'Cd': '5s 4d', 'In': '5s 5p', 'Sn': '5s 5p',
         'Sb': '5s 5p', 'Te': '5s 5p', 'I': '5s 5p', 'Cs': '6s', 'Ba': '6s',
-        'W': '6s 5d', 'Pt': '6s 5d', 'Au': '6s 5d'
+        'W': '6s 5d', 'Pt': '6s 5d', 'Au': '6s 5d',
+        # 镧系/锕系：加入 f 轨道投影
+        'La': '6s 5d 4f', 'Ce': '6s 5d 4f', 'Pr': '6s 5d 4f', 'Nd': '6s 5d 4f',
+        'Pm': '6s 5d 4f', 'Sm': '6s 5d 4f', 'Eu': '6s 5d 4f', 'Gd': '6s 5d 4f',
+        'Tb': '6s 5d 4f', 'Dy': '6s 5d 4f', 'Ho': '6s 5d 4f', 'Er': '6s 5d 4f',
+        'Tm': '6s 5d 4f', 'Yb': '6s 5d 4f', 'Lu': '6s 5d 4f',
+        'Ac': '7s 6d 5f', 'Th': '7s 6d 5f', 'Pa': '7s 6d 5f', 'U': '7s 6d 5f',
+        'Np': '7s 6d 5f', 'Pu': '7s 6d 5f', 'Am': '7s 6d 5f', 'Cm': '7s 6d 5f',
+        'Bk': '7s 6d 5f', 'Cf': '7s 6d 5f', 'Es': '7s 6d 5f', 'Fm': '7s 6d 5f',
+        'Md': '7s 6d 5f', 'No': '7s 6d 5f', 'Lr': '7s 6d 5f'
     }
 
     def __init__(self, elements, threads=16):
