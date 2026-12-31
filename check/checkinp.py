@@ -56,7 +56,9 @@ def _incar_value(lines, key):
             continue
         k, v = line.split("=", 1)
         if k.strip().upper() == key.upper():
-            found = v.strip()
+            # INCAR 模板常在数值后跟 "(说明文字)"；VASP 不把它当值，
+            # 这里必须剥掉，否则 "LMAXMIX = 6 (Mixing...)" 会解析失败。
+            found = v.split("(", 1)[0].strip()
     return found
 
 

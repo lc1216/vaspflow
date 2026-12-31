@@ -100,6 +100,27 @@ class TestAutoLmaxmix(unittest.TestCase):
         self.assertRegex(incar.read_text(encoding="utf-8"),
                          r"(?m)^\s*LMAXMIX\s*=\s*4\b")
 
+    def test_existing_lmaxmix_6_with_description_kept(self):
+        # INCAR 模板常在数值后带 "(Mixing cut-off, 4-d, 6-f)" 说明；
+        # 不能把说明当值而误判成 LMAXMIX < 6。
+        d, incar = self._case(["Lu", "O"])
+        incar.write_text(
+            "ENCUT = 520\nLMAXMIX = 6 (Mixing cut-off, 4-d, 6-f)\n",
+            encoding="utf-8")
+        core.smart_modify_incar(incar, {"ENCUT": 520})
+        txt = incar.read_text(encoding="utf-8")
+        self.assertRegex(txt, r"(?m)^\s*LMAXMIX\s*=\s*6\b")
+        self.assertEqual(txt.count("LMAXMIX"), 1)
+
+    def test_existing_lmaxmix_4_with_description_raised(self):
+        d, incar = self._case(["Lu", "O"])
+        incar.write_text(
+            "ENCUT = 520\nLMAXMIX = 4 (For d elements)\n",
+            encoding="utf-8")
+        core.smart_modify_incar(incar, {"ENCUT": 520})
+        self.assertRegex(incar.read_text(encoding="utf-8"),
+                         r"(?m)^\s*LMAXMIX\s*=\s*6\b")
+
 
 class TestCheckFBlock(unittest.TestCase):
     def _dir(self, incar_text):
@@ -150,6 +171,28 @@ class TestCheckFBlock(unittest.TestCase):
         issues = checkinp.check_dir(d)
         self.assertTrue(any(lv == "warn" and "LASPH" in m for lv, m in issues))
         self.assertEqual([m for lv, m in issues if lv == "fatal"], [])
+
+    def test_f_lmaxmix_6_with_description_no_fatal(self):
+        # VASPFLOW 生成的 INCAR 会写成 "LMAXMIX = 6 (Mixing cut-off, ...)"；
+        # 自检不能把括号说明当作数值，否则会把 6 误读成 4 并误报致命。
+        d = self._dir(
+            self.BASE.replace(
+                "LMAXMIX = 6\n",
+                "LMAXMIX = 6 (Mixing cut-off, 4-d, 6-f)\n")
+            + "LDAUL = -1 2 -1 -1\nLDAUU = 0 4.5 0 0\n")
+        issues = checkinp.check_dir(d)
+        self.assertEqual([m for lv, m in issues if lv == "fatal"], [],
+                         f"LMAXMIX = 6 带说明时不应判致命: {issues}")
+
+    def test_f_lmaxmix_4_with_description_fatal(self):
+        d = self._dir(
+            self.BASE.replace(
+                "LMAXMIX = 6\n",
+                "LMAXMIX = 4 (For d elements)\n")
+            + "LDAUL = -1 2 -1 -1\nLDAUU = 0 4.5 0 0\n")
+        issues = checkinp.check_dir(d)
+        self.assertTrue(any(lv == "fatal" and "LMAXMIX = 4" in m
+                            for lv, m in issues))
 
 
 class TestSymFBlock(unittest.TestCase):
@@ -289,6 +332,25 @@ class TestLrealPrompt(unittest.TestCase):
         self.assertIn("LREAL", prompt)
         self.assertIn("Lu", prompt)
         self.assertIn("已设置 LREAL = .FALSE.", buf.getvalue())
+
+    def test_prompt_lists_only_f_elements_and_is_multiline(self):
+        from unittest.mock import patch
+        d = pathlib.Path(tempfile.mkdtemp())
+        (d / "POSCAR").write_text(
+            _poscar(["Na", "Fe", "Lu", "P", "O"]), encoding="utf-8")
+        (d / "INCAR").write_text("LREAL = Auto\nENCUT = 520\n",
+                                 encoding="utf-8")
+        with patch("builtins.input", return_value="y") as inp, \
+                patch("sys.stdin", _TTY()), contextlib.redirect_stdout(io.StringIO()):
+            core.smart_modify_incar(d / "INCAR", {"ENCUT": 520})
+        prompt = inp.call_args[0][0]
+        self.assertGreaterEqual(prompt.count("\n"), 2,
+                                f"提示应换行而不是挤成一行: {prompt!r}")
+        self.assertIn("检测到 f 区元素：Lu", prompt)
+        self.assertNotIn("Na", prompt)
+        self.assertNotIn("Fe", prompt)
+        self.assertRegex(prompt, r"检测到 f 区元素：[^\n]*Lu\n")
+        self.assertNotIn(", ", prompt.split("\n", 1)[0])
 
     def test_prompt_no_keeps_auto(self):
         from unittest.mock import patch

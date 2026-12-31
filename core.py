@@ -64,7 +64,7 @@ def apply_f_block_lmaxmix(incar_path, elements=None):
                 continue
             k, v = line.split("=", 1)
             if k.strip().upper() == "LMAXMIX":
-                cur = v.strip()
+                cur = v.split("(")[0].strip()
     except OSError:
         return False
     try:
@@ -242,7 +242,7 @@ def f_block_u_advice_lines(elements, current_u=None, context_name=None):
     head = "[!] 检测到 f 区元素"
     if context_name:
         head += f"（{context_name}）"
-    head += " —— DFT+U 设置建议（仅为起始参考，请按氧化态与文献核对）:"
+    head += " —— DFT+U 设置建议（仅作起始参考，请按氧化态与文献核对）:"
     lines = ["", head]
     for el in present:
         data = F_BLOCK_DATA.get(el, {})
@@ -267,15 +267,15 @@ def f_block_u_advice_lines(elements, current_u=None, context_name=None):
         else:
             note = "开壳 4f 元素：电子结构/缺陷/磁性/氧化还原建议加 U 或 HSE06；纯结构弛豫可先不加"
             sug = f"建议 Ueff≈{u_def:g} eV（参考范围 {rng}）"
-        line = f"  • {el}: {note}；{sug}"
+        lines.append(f"  • {el}: {note}")
+        cur_txt = ""
         if cur is not None:
-            line += (f"；当前采用值={cur:g} eV" if abs(cur) > 1e-12
-                     else "；当前采用值=0（不加 U）")
-        lines.append(line)
-    lines.append("  · 加 U 时要求 LDAUL=3、LDAUU≠0；不加 U 时 LDAUL=-1、LDAUU=0；含 f 元素时 LMAXMIX=6（由工具自动补齐）")
-    lines.append("  · 以上只是 vaspflow 默认建议，不是必须；可在交互提示中输入或手动修改 INCAR 覆盖")
-    lines.append("  · f 体系若出现 SCF 震荡/EDDDAV(ZHEGV)失败：先确认 LMAXMIX=6；可再试 ALGO=Normal、ISYM=0、"
-                 "LASPH=.TRUE.、LREAL=.FALSE. 并适当减小 AMIX/BMIX 后重跑")
+            cur_txt = (f"；当前采用值={cur:g} eV" if abs(cur) > 1e-12
+                       else "；当前采用值=0（不加 U）")
+        lines.append(f"      {sug}{cur_txt}")
+    lines.append("  · 加 U: LDAUL=3、LDAUU≠0；不加 U: LDAUL=-1、LDAUU=0；含 f 元素时 LMAXMIX=6（自动补齐）")
+    lines.append("  · 以上只是 vaspflow 默认建议，不是必须；可在交互提示中输入或手动修改 INCAR")
+    lines.append("  · SCF 震荡/EDDDAV(ZHEGV) 失败：先确认 LMAXMIX=6；可试 ALGO=Normal、ISYM=0、LASPH=.TRUE.、LREAL=.FALSE.")
     return lines
 
 
@@ -453,6 +453,13 @@ def _maybe_prompt_f_block_lreal(f_elements, lines, local_overrides, disabled_upp
     global _F_BLOCK_LREAL_ASKED, _F_BLOCK_LREAL_ANSWER
     if "LREAL" in disabled_upper:
         return
+    f_els = []
+    for _e in (f_elements or []):
+        _el = str(_e).strip().capitalize()
+        if _el in F_BLOCK_ELEMENTS and _el not in f_els:
+            f_els.append(_el)
+    if not f_els:
+        return
     cur_val = None
     for k in list(local_overrides.keys()):
         if str(k).upper() == "LREAL":
@@ -477,9 +484,9 @@ def _maybe_prompt_f_block_lreal(f_elements, lines, local_overrides, disabled_upp
         return
     if not _F_BLOCK_LREAL_ASKED:
         shown = cur_val if cur_val not in (None, "") else "未设置"
-        prompt = (f"[?] 检测到 f 区元素（{', '.join(f_elements)}）：建议将 LREAL 设为 .FALSE."
-                  f"（当前 LREAL = {shown}；PREC 是 Normal/Accurate 等字符串，不能设为 .FALSE.）。"
-                  f"是否将 LREAL 设为 .FALSE.？[Y/n]: ")
+        prompt = (f"[?] 检测到 f 区元素：{', '.join(f_els)}\n"
+                  f"    当前 LREAL = {shown}；建议设为 .FALSE.（PREC 不能设为 .FALSE.）\n"
+                  f"    是否将 LREAL 设为 .FALSE.？[Y/n]: ")
         try:
             ans = input(prompt).strip().lower()
         except EOFError:
@@ -533,7 +540,7 @@ def smart_modify_incar(filepath, overrides, to_disable=None):
                 if '=' in _clean:
                     _k, _v = _clean.split('=', 1)
                     if _k.strip().upper() == 'LMAXMIX':
-                        _cur_lmax = _v.strip()
+                        _cur_lmax = _v.split('(')[0].strip()
             try:
                 _cur_val = int(float(_cur_lmax)) if _cur_lmax else 0
             except (TypeError, ValueError):
