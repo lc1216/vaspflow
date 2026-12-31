@@ -220,6 +220,75 @@ def parse_poscar(poscar_path="POSCAR"):
     only_metals = all(el not in NON_METALS for el in elements)
     return elements, counts, has_tm, total_atoms, only_metals
 
+_F_U_NO_NEED = ("La", "Lu", "Ac", "Th", "Lr")
+_F_U_STRONG = ("Ce", "Eu", "Yb")
+_F_BLOCK_ADVICE_SEEN = set()
+
+
+def f_block_u_advice_lines(elements, current_u=None, context_name=None):
+    """生成 f 区元素（镧系/锕系）的 U 值设置建议（纯文本行，不打印）。"""
+    present = []
+    for e in (elements or []):
+        el = str(e).strip().capitalize()
+        if el in F_BLOCK_ELEMENTS and el not in present:
+            present.append(el)
+    if not present:
+        return []
+    head = "[!] 检测到 f 区元素"
+    if context_name:
+        head += f"（{context_name}）"
+    head += " —— DFT+U 设置建议（仅为起始参考，请按氧化态与文献核对）:"
+    lines = ["", head]
+    for el in present:
+        data = F_BLOCK_DATA.get(el, {})
+        u_def = float(data.get("u_default", 0.0))
+        rng = data.get("u_range", "0.0")
+        cur = None
+        if current_u is not None:
+            try:
+                if el in current_u:
+                    cur = float(current_u[el])
+            except (TypeError, ValueError):
+                cur = None
+        if el in _F_U_NO_NEED or abs(u_def) < 1e-12:
+            note = "4f/5f 空壳或全满（闭壳），通常不需要加 U"
+            sug = "建议 Ueff=0（LDAUL=-1，LDAUU=0）"
+        elif el in _F_U_STRONG:
+            note = "4f 强关联/混合价元素，做带隙、缺陷、氧化还原或磁性时通常建议加 U（或用 HSE06 交叉验证）"
+            sug = f"建议 Ueff≈{u_def:g} eV（参考范围 {rng}；Ueff=U−J，LDAUTYPE=2）"
+        elif el in ACTINIDES:
+            note = "开壳 5f 元素，通常建议加 U；5f 比 4f 更巡游，具体值需按体系/文献核对"
+            sug = f"建议 Ueff≈{u_def:g} eV（参考范围 {rng}）"
+        else:
+            note = "开壳 4f 元素：电子结构/缺陷/磁性/氧化还原建议加 U 或 HSE06；纯结构弛豫可先不加"
+            sug = f"建议 Ueff≈{u_def:g} eV（参考范围 {rng}）"
+        line = f"  • {el}: {note}；{sug}"
+        if cur is not None:
+            line += (f"；当前采用值={cur:g} eV" if abs(cur) > 1e-12
+                     else "；当前采用值=0（不加 U）")
+        lines.append(line)
+    lines.append("  · 加 U 时要求 LDAUL=3、LDAUU≠0；不加 U 时 LDAUL=-1、LDAUU=0；含 f 元素时 LMAXMIX=6（由工具自动补齐）")
+    lines.append("  · 以上只是 vaspflow 默认建议，不是必须；可在交互提示中输入或手动修改 INCAR 覆盖")
+    return lines
+
+
+def print_f_block_u_advice(elements, current_u=None, context_name=None, once=True):
+    """打印 f 区 U 建议；once=True 时同一进程内相同元素集合只打印一次。"""
+    lines = f_block_u_advice_lines(elements, current_u=current_u, context_name=context_name)
+    if not lines:
+        return
+    present = []
+    for e in (elements or []):
+        el = str(e).strip().capitalize()
+        if el in F_BLOCK_ELEMENTS and el not in present:
+            present.append(el)
+    key = tuple(sorted(present))
+    if once and key in _F_BLOCK_ADVICE_SEEN:
+        return
+    _F_BLOCK_ADVICE_SEEN.add(key)
+    print("\n".join(lines))
+
+
 def hubbard_l_token(el, u_val):
     """DFT+U 的 LDAUL 取值：U=0 -> -1（不给 U）；否则按元素轨道取 l（f 区=3，其余=2）。"""
     try:
@@ -232,8 +301,10 @@ def hubbard_l_token(el, u_val):
 
 
 def setup_magmom_and_u(elements, counts, has_tm, context_name="体系", u_dict=None):
-    if not has_tm: 
+    if not has_tm:
         return "", "", "", ""
+    # 检测到镧系/锕系时先打印 U 值设置建议（u_dict 已有值也会提示当前采用值）
+    print_f_block_u_advice(elements, current_u=u_dict, context_name=context_name)
     magmom_list, ldaul, ldauu, ldauj = [], [], [], []
     for el, count in zip(elements, counts):
         if el in TRANSITION_METALS:
@@ -388,9 +459,14 @@ def smart_modify_incar(filepath, overrides, to_disable=None):
 
     # 含 f 区元素时自动把 LMAXMIX 提到 6（调用方未显式覆盖/禁用时）：
     # 所有走 smart_modify_incar 的模块因此统一获得 f 轨道补齐，不必各自记得调用。
+    _sib_elements = _elements_beside_incar(filepath)
+    if has_f_block(_sib_elements):
+        # 不经过 setup_magmom_and_u 的模块（如 geo/adsorb/esc 后处理）也给出 U 建议；
+        # 同一进程、同一 f 元素集合只提示一次（setup_magmom_and_u 已提示则跳过）。
+        print_f_block_u_advice(_sib_elements)
     _keys_upper = {str(k).upper() for k in local_overrides}
     if 'LMAXMIX' not in _keys_upper and 'LMAXMIX' not in {str(k).upper() for k in to_disable}:
-        if has_f_block(_elements_beside_incar(filepath)):
+        if has_f_block(_sib_elements):
             _cur_lmax = None
             for _line in lines:
                 _clean = _line.split('#')[0].split('!')[0]

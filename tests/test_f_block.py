@@ -2,6 +2,7 @@
 """f 区元素（镧系/锕系）支持：数据、LDAUL/LMAXMIX、check、sym、PDOS/COHP 预设。"""
 
 import io
+import contextlib
 import pathlib
 import tempfile
 import unittest
@@ -186,6 +187,52 @@ class TestOrbitalsFBlock(unittest.TestCase):
         from esc.cohp.workflow import LobsterinGenerator
         self.assertIn("4f", LobsterinGenerator.ORBITAL_PRESETS["Lu"])
         self.assertIn("5f", LobsterinGenerator.ORBITAL_PRESETS["U"])
+
+
+class TestUAdvice(unittest.TestCase):
+    def setUp(self):
+        core._F_BLOCK_ADVICE_SEEN.clear()
+
+    def test_advice_lines(self):
+        lines = core.f_block_u_advice_lines(
+            ["Na", "Fe", "Ce", "Eu", "Lu", "U", "O"],
+            current_u={"Ce": 4.5, "Eu": 0.0, "Lu": 0.0, "U": 4.0},
+            context_name="测试")
+        txt = "\n".join(lines)
+        self.assertIn("检测到 f 区元素（测试）", txt)
+        self.assertIn("Lu:", txt)
+        self.assertIn("通常不需要加 U", txt)
+        self.assertIn("当前采用值=0（不加 U）", txt)
+        self.assertIn("Ce:", txt)
+        self.assertIn("Eu:", txt)
+        self.assertIn("当前采用值=0（不加 U）", txt)
+        self.assertIn("U:", txt)
+        self.assertIn("建议 Ueff", txt)
+        self.assertNotIn("Fe:", txt)
+        self.assertIn("LMAXMIX=6", txt)
+        self.assertEqual(core.f_block_u_advice_lines(["Fe", "O"]), [])
+
+    def test_setup_magmom_prints_advice(self):
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            core.setup_magmom_and_u(
+                ["Fe", "Lu", "O"], [1, 1, 1], True,
+                u_dict={"Fe": 4.5, "Lu": 0.0}, context_name="SYM")
+        out = buf.getvalue()
+        self.assertIn("检测到 f 区元素（SYM）", out)
+        self.assertIn("Lu:", out)
+        self.assertIn("通常不需要加 U", out)
+
+    def test_smart_modify_prints_advice_once(self):
+        d = pathlib.Path(tempfile.mkdtemp())
+        (d / "POSCAR").write_text(_poscar(["Lu", "O"]), encoding="utf-8")
+        (d / "INCAR").write_text("ENCUT = 520\n", encoding="utf-8")
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            core.smart_modify_incar(d / "INCAR", {"ENCUT": 520})
+            core.smart_modify_incar(d / "INCAR", {"ENCUT": 530})
+        self.assertEqual(buf.getvalue().count("检测到 f 区元素"), 1)
+        self.assertIn("Lu:", buf.getvalue())
 
 
 if __name__ == "__main__":

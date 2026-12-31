@@ -277,6 +277,15 @@ def run_check_cli(args=None) -> int:
             print(f"  [√] {target}: POTCAR / POSCAR / INCAR 一致，未发现问题")
         if any(lv == "fatal" for lv, _m in issues):
             bad += 1
+        # 手动 check 时同样给出 f 区 U 建议（与 INCAR 生成/改写时的提示一致）
+        try:
+            from core import print_f_block_u_advice
+            pfile = target / "POSCAR" if (target / "POSCAR").exists() else target / "CONTCAR"
+            els, _cnt = parse_poscar(pfile)
+            if els:
+                print_f_block_u_advice(els, context_name=f"check {target}")
+        except Exception:
+            pass
     if bad:
         print(f"\n[×] {bad} 个目录存在致命问题，修正前不要提交。")
         return 1

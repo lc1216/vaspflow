@@ -361,6 +361,7 @@ python vaspflow.py check d1 d2 d3     # 批量检查
 | f 元素 LMAXMIX | 建议 6；含 f 区元素的 INCAR 生成/改写由 `smart_modify_incar` 自动补到 6（显式覆盖/禁用者除外）|
 | 重复标签 | 后者生效，容易误判 |
 | f 区元素默认数据 | 内置全部镧系/锕系（`core.F_BLOCK_ELEMENTS`）；`setup_magmom_and_u` 会为 f 区写 `LDAUL=3`（加 U 时）与默认 MAGMOM。f 元素的 U/MAGMOM 只是初始建议，请按氧化态和文献核对 |
+| f 区 U 建议输出 | 检测到 f 区元素时，`setup_magmom_and_u` / INCAR 改写会自动打印 U 值设置建议（默认 Ueff/范围、是否通常需要 U、当前采用值）；同一进程内相同 f 元素组合只提示一次 |
 
 `TaskSubmitter.submit_job` 在 `sbatch` 前会自动跑这套检查：有致命问题时**询问是否仍然提交**（默认否）。批量脚本里想跳过：
 
