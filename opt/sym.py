@@ -939,23 +939,34 @@ def run_sym_workflow(args):
     print("\n======================================================================================")
     print(" 🔮 VASPFLOW SYM 模块: 晶体空间群拓扑与原子占位对称性深度解析")
     print("======================================================================================")
-    
+
+    base_dir = Path(".")
+    # 目标收纳总文件夹：传入参数即为文件夹名，未传默认为 sym
+    master_folder_name = args[0] if (args and len(args) > 0) else "sym"
+    parent_dir = base_dir / master_folder_name
+
+    # 已有 sym 结果目录：检查计算任务与报告（不要求当前目录有 POSCAR）
+    if parent_dir.is_dir():
+        try:
+            from .sym_report import has_calc_subdirs, check_existing_sym_folder
+            if has_calc_subdirs(parent_dir):
+                check_existing_sym_folder(parent_dir)
+                return
+        except Exception as e:
+            print(f"[-] 检查已有 sym 目录失败: {e!r}")
+            return
+
     if not SPGLIB_AVAILABLE:
         print("[-] 核心错误: 对称性分析功能强依赖 spglib 和 ase 模块！")
         print("    👉 请先在超算 python 环境中执行: pip install spglib ase")
         return
 
-    base_dir = Path(".")
-    
     # 严格读取当前目录下的 POSCAR
     poscar_path = base_dir / "POSCAR"
     if not poscar_path.exists() or poscar_path.stat().st_size == 0:
         print("[-] VASPFLOW 错误: 当前目录下未检测到有效的 POSCAR 结构文件！")
         return
 
-    # 目标收纳总文件夹：传入参数即为文件夹名，未传默认为 sym
-    master_folder_name = args[0] if (args and len(args) > 0) else "sym"
-    parent_dir = base_dir / master_folder_name
     base_incar = base_dir / "INCAR"
 
     try:
@@ -1022,6 +1033,12 @@ def run_sym_workflow(args):
             else:
                 _run_stepwise_codoping(atoms, dataset, base_dir, parent_dir,
                                        master_folder_name, poscar_path, base_incar)
+            try:
+                from .sym_report import announce_after_creation
+                if parent_dir.is_dir():
+                    announce_after_creation(parent_dir)
+            except Exception as e:
+                print(f"  [!] 生成 sym 报告失败: {e!r}")
             return
         if mode != '1':
             print("[*] SYM 分析流程正常结束。")
@@ -1135,6 +1152,12 @@ def run_sym_workflow(args):
             
         print(f"\n[√] 🎉 所有不等价占位文件夹已成功收纳至 `./{master_folder_name}/` 目录下！")
         _prompt_batch_submit(created, master_folder_name)
+        try:
+            from .sym_report import announce_after_creation
+            if parent_dir.is_dir():
+                announce_after_creation(parent_dir)
+        except Exception as e:
+            print(f"  [!] 生成 sym 报告失败: {e!r}")
         
     except Exception as e:
         print(f"[-] 解析过程中发生未知异常: {e}")

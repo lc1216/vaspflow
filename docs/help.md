@@ -38,7 +38,7 @@
 * `adsorb [outdir]`    : 含吸附分子的目录（优先 `CONTCAR`）；产出 `<outdir>/d<dist>/`（别名 `ads`）
 * `cont [dir]`       : 已算完的目录（需 `WAVECAR`/`CHGCAR`）（别名 `restart`）
 * `defect [dir]`     : 母版目录；产出 `defect/`（别名改目录名）
-* `sym [dir]`        : 母版目录；产出 `sym/`
+* `sym [dir]`        : 母版目录；产出 `<dir>/`（含 `SYM_REPORT.txt`；已有目录先检查计算与报告）
 ---
 ## 🔥 MD 模块
 * `aimd [dir]`       : 母版目录；产出 `aimd/`（含 `TEMPERATURE`、轨迹）

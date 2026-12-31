@@ -521,6 +521,12 @@ python vaspflow.py cell --vdw=mbd      # 也接受短名：d3bj/d3zero/d2/ts/tsh
     - 批量提交的等价手动命令会一并打印，方便你稍后自己跑。
 **产出**：每个构型目录内含重排后的 `POSCAR`（元素块连续，新元素紧随被替换元素之后）、继承母版并改写过的 `INCAR`（ISPIN/LDAU/AMIX 沿用母版策略）、`KPOINTS`、`vasp_slurm.sh`，以及 `vaspkit 103` 生成的 `POTCAR`（无 vaspkit 时只提示、不中断）。两种造样模式在结束时都可以**一次性批量提交**所有构型（走 `TaskSubmitter.submit_batch`，`--no-submit` 同样生效），也可以选择只建目录稍后自己 `sbatch`。
 
+**报告与已有目录复用**：造样结束后会在母目录 `<dir>/` 中生成 `SYM_REPORT.txt`（初始为进度报告）。再次执行 `python vaspflow.py sym <dir>` 且该目录已存在时，不要求当前目录有 POSCAR，也不会重新造样/提问，而是检查该目录内已有构型子目录（含 `INCAR/POSCAR` 等）：
+- 计算全部结束且报告已是最新 → 打印报告并提示“计算任务与报告都已完成”；
+- 计算全部结束但报告缺失/过旧 → 在目录内生成/刷新报告，表中列出各构型状态、TOTEN、E(sigma->0)、离子步与组分，给出最稳定结构（TOTEN 最低），并复制其 `CONTCAR` 为 `STABLE_CONTCAR`；
+- 计算尚未全部结束 → 刷新进度报告并提示稍后重跑。
+报告以末尾 `[REPORT_STATUS] COMPLETE/INCOMPLETE` 标记完成状态；`STABLE_CONTCAR` 仅在计算全部完成后生成。判定与 `conv status/sym_energy` 一致：以 `core.inspect_dir` 的 `完成(收敛)`/正常收尾为准；能量取最后一次 `FREE ENERGIE` 的 TOTEN，只有已结束且能读到 TOTEN 的构型参与排名，不同组分/ENCUT 仅作提示。
+
 ---
 
 ## 🔥 MD 模块 — 分子动力学、热力学退火与阿伦尼乌斯扩散
