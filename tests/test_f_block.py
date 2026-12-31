@@ -111,7 +111,7 @@ class TestCheckFBlock(unittest.TestCase):
 
     BASE = (
         "ISPIN = 2\nLDAU = .TRUE.\nLDAUTYPE = 2\n"
-        "LDAUJ = 0 0 0 0\nLMAXMIX = 6\nMAGMOM = 1*0.0 1*4.0 1*0.0 1*0\n"
+        "LDAUJ = 0 0 0 0\nLMAXMIX = 6\nLASPH = .TRUE.\nMAGMOM = 1*0.0 1*4.0 1*0.0 1*0\n"
     )
 
     def test_f_without_u_allowed(self):
@@ -134,6 +134,21 @@ class TestCheckFBlock(unittest.TestCase):
         d = self._dir(self.BASE.replace("LDAU = .TRUE.", "LDAU = .FALSE.")
                       + "LDAUL = -1 2 -1 -1\nLDAUU = 0 4.5 6.0 0\n")
         issues = checkinp.check_dir(d)
+        self.assertEqual([m for lv, m in issues if lv == "fatal"], [])
+
+    def test_f_lmaxmix_missing_fatal(self):
+        d = self._dir(self.BASE.replace("LMAXMIX = 6\n", "LMAXMIX = 4\n")
+                      + "LDAUL = -1 2 -1 -1\nLDAUU = 0 4.5 0 0\n")
+        issues = checkinp.check_dir(d)
+        self.assertTrue(any(lv == "fatal" and "LMAXMIX" in m and "ZHEGV" in m
+                            for lv, m in issues))
+        self.assertTrue(any(lv == "fatal" and "LMAXMIX" in m for lv, m in issues))
+
+    def test_f_lasph_warning(self):
+        d = self._dir(self.BASE.replace("LASPH = .TRUE.\n", "")
+                      + "LDAUL = -1 2 -1 -1\nLDAUU = 0 4.5 0 0\n")
+        issues = checkinp.check_dir(d)
+        self.assertTrue(any(lv == "warn" and "LASPH" in m for lv, m in issues))
         self.assertEqual([m for lv, m in issues if lv == "fatal"], [])
 
 

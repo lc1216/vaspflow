@@ -33,7 +33,7 @@ def _make_subdir(master, name, energy=None, converged=True, static=False, contca
     d = master / name
     d.mkdir(parents=True, exist_ok=True)
     (d / "POSCAR").write_text(POSCAR, encoding="utf-8")
-    (d / "INCAR").write_text("IBRION = -1\nISPIN = 2\n" if static else "IBRION = 2\nISPIN = 2\n",
+    (d / "INCAR").write_text("IBRION = -1\nISPIN = 2\nLMAXMIX = 6\nLASPH = .TRUE.\n" if static else "IBRION = 2\nISPIN = 2\nLMAXMIX = 6\nLASPH = .TRUE.\n",
                              encoding="utf-8")
     if energy is not None:
         (d / "OUTCAR").write_text(_outcar(energy, converged=converged, static=static), encoding="utf-8")
@@ -172,6 +172,17 @@ class TestSymReport(unittest.TestCase):
             self.assertIn("计算任务与报告都已完成", buf2.getvalue())
         finally:
             os.chdir(old)
+
+    def test_old_incar_missing_lmaxmix_warning(self):
+        _root, master = self._master()
+        d = _make_subdir(master, "Fe1", energy=-100.5)
+        (d / "INCAR").write_text("IBRION = 2\nISPIN = 2\n", encoding="utf-8")
+        with contextlib.redirect_stdout(io.StringIO()) as buf:
+            sym_report.check_existing_sym_folder(master)
+        out = buf.getvalue()
+        self.assertIn("LMAXMIX 缺失或 < 6", out)
+        self.assertIn("EDDDAV/ZHEGV", out)
+        self.assertIn("Fe1", out)
 
 
 if __name__ == "__main__":

@@ -9,7 +9,7 @@
 2. **POSCAR 元素名个数 ≠ 计数个数** —— 名字行少写/写连了（如 `FeCoO`），
    VASP 仍按计数行读 6 个类型，后续全部错位。
 3. **INCAR 的 MAGMOM / LDAUL / LDAUU 组数与 NIONS 不符**；或 f 元素在 LDAUU≠0
-   时给了 `LDAUL = 2`（d 轨道，加 U 必须用 3）；f 元素 `LMAXMIX < 6` 时给出提醒。
+   时给了 `LDAUL = 2`（d 轨道，加 U 必须用 3）；f 元素 `LMAXMIX < 6` 直接判致命（必须 6）；未设 `LASPH=.TRUE.` 给出建议。
 """
 
 import re
@@ -226,9 +226,17 @@ def check_dir(path) -> list:
                 lmax_val = 4
             if lmax_val < 6:
                 issues.append((
-                    "warn",
+                    "fatal",
                     f"体系含 f 元素 {', '.join(f_present)}，但 LMAXMIX = {lmax_val}；"
-                    "建议改 6，否则电荷混合收敛慢甚至发散。",
+                    "f 元素必须设置 LMAXMIX = 6（否则 PAW 电荷/密度混合不完整，"
+                    "常导致 SCF 发散或 EDDDAV/ZHEGV 失败）。",
+                ))
+            lasph = _incar_value(ilines, "LASPH")
+            if lasph is None or str(lasph).strip().lower() not in (".true.", "true", ".t.", "t"):
+                issues.append((
+                    "warn",
+                    f"体系含 f 元素 {', '.join(f_present)}，建议设置 LASPH = .TRUE.（非球形 PAW 修正，"
+                    "对 f 体系能量/收敛更稳）。",
                 ))
 
         # ---- 5. 重复标签 ----

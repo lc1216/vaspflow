@@ -269,6 +269,8 @@ def f_block_u_advice_lines(elements, current_u=None, context_name=None):
         lines.append(line)
     lines.append("  · 加 U 时要求 LDAUL=3、LDAUU≠0；不加 U 时 LDAUL=-1、LDAUU=0；含 f 元素时 LMAXMIX=6（由工具自动补齐）")
     lines.append("  · 以上只是 vaspflow 默认建议，不是必须；可在交互提示中输入或手动修改 INCAR 覆盖")
+    lines.append("  · f 体系若出现 SCF 震荡/EDDDAV(ZHEGV)失败：先确认 LMAXMIX=6；可再试 ALGO=Normal、ISYM=0、"
+                 "LASPH=.TRUE.、LREAL=.FALSE. 并适当减小 AMIX/BMIX 后重跑")
     return lines
 
 

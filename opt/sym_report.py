@@ -281,6 +281,50 @@ def write_report(master):
             "stable_ok": stable_ok}
 
 
+def _f_lmaxmix_warnings(rows):
+    """列出含 f 元素但 INCAR 的 LMAXMIX 缺失/<6 的子目录（多为旧版本生成的 INCAR）。"""
+    bad = []
+    for r in rows:
+        d = Path(r["dir"])
+        pos = d / "POSCAR"
+        els = []
+        try:
+            _cell, els, _cnt, _cart = core.read_poscar_geometry(pos)
+        except Exception:
+            els = []
+        if not core.has_f_block(els or []):
+            continue
+        val = None
+        try:
+            for raw in (d / "INCAR").read_text(encoding="utf-8", errors="ignore").splitlines():
+                clean = raw.replace("\xa0", " ").split("#")[0].split("!")[0]
+                if "=" in clean:
+                    k, v = clean.split("=", 1)
+                    if k.strip().upper() == "LMAXMIX":
+                        val = v.strip().split()[0] if v.strip() else None
+        except OSError:
+            pass
+        try:
+            lv = int(float(val)) if val is not None else 4
+        except (TypeError, ValueError):
+            lv = 4
+        if lv < 6:
+            bad.append((r["name"], val if val is not None else "缺失"))
+    return bad
+
+
+def _print_f_lmaxmix_warnings(rows):
+    bad = _f_lmaxmix_warnings(rows)
+    if not bad:
+        return
+    print("\n[!] 以下含 f 区元素的子目录 INCAR 中 LMAXMIX 缺失或 < 6（很可能是旧版本生成的 INCAR）：")
+    for name, val in bad:
+        print(f"    • {name}: LMAXMIX = {val}")
+    print("    f 元素必须设置 LMAXMIX = 6（否则可能出现 EDDDAV/ZHEGV 失败或 SCF 不收敛）。")
+    print("    请在这些目录的 INCAR 中补上/改为 LMAXMIX = 6 后重新提交；"
+          "可用 python vaspflow.py check <目录> 复查。")
+
+
 def announce_after_creation(master):
     """sym 造样完成后的报告写入（初始通常为 INCOMPLETE）。"""
     master = Path(master)
@@ -291,6 +335,7 @@ def announce_after_creation(master):
     except Exception as e:                                  # noqa: BLE001
         print(f"  [!] 生成 sym 报告失败: {e!r}")
         return None
+    _print_f_lmaxmix_warnings(res["rows"])
     n = len(res["rows"])
     done = sum(1 for r in res["rows"] if r["finished"])
     if res["all_done"]:
@@ -308,6 +353,7 @@ def check_existing_sym_folder(master):
     if not rows:
         print(f"[-] 目录 {master} 已存在，但未发现构型子目录（需含 INCAR/POSCAR 等输入或 VASP 输出）。")
         return
+    _print_f_lmaxmix_warnings(rows)
     n = len(rows)
     done = sum(1 for r in rows if r["finished"])
     all_done = done == n
