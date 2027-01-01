@@ -19,12 +19,10 @@ dependencies = [
     "psutil>=5.8",
 ]
 
-[project.scripts]
-vaspflow = "vaspflow:main"
-
 [tool.setuptools]
 py-modules = ["vaspflow", "core", "config", "cont", "dispersion", "freq", "help",
-              "logutil", "slurm_gen", "ui", "voltage"]
+              "logutil", "slurm_gen", "ui", "voltage", "pathutil", "external",
+              "errors", "vasp_output"]
 packages = ["aimd", "check", "conv", "esc", "esc.charge_density",
             "esc.charge_density.cdd_delta", "esc.cohp", "esc.work_function",
             "model", "neb", "opt", "tools"]

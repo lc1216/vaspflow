@@ -23,6 +23,16 @@ DEFAULT_BULK_ENERGIES = {
 }
 
 
+def _prompt_with_default(prompt: str, default: str) -> str:
+    """交互读取；在非交互（管道/CI/EOF）环境回落到默认值，避免后处理流程中断。"""
+    try:
+        value = input(prompt).strip()
+    except (EOFError, OSError):
+        print(f"{prompt}{default}  [非交互环境，使用默认值]")
+        return default
+    return value if value else default
+
+
 def _extract_last_toten_from_outcar(outcar_path: Path):
     """从 OUTCAR 中流式倒序读取最后一个收敛的 TOTEN 能量"""
     if not outcar_path.exists() or outcar_path.stat().st_size == 0:
@@ -217,6 +227,7 @@ def _calculate_polyhedral_metrics(contcar_path: Path, center_elem: str, ligand_e
 
 def run_voltage_calc(args=None):
     """📊 VASPFLOW VOLTAGE: 纯后处理单胞形变、开路电压及多面体几何演化中心"""
+    args = list(args or [])
     base_dir = Path(".")
     target_folder = args[0] if (args and len(args) > 0) else "defect"
     master_path = base_dir / target_folder
@@ -227,7 +238,7 @@ def run_voltage_calc(args=None):
 
     if not master_path.exists() or not master_path.is_dir():
         print(f"[-] 错误: 未定位到分析目录 '{target_folder}'！请确认该目录是否存在。")
-        return
+        return 1
 
     # 1. 扫描脱嵌相子目录
     candidate_phases = []
@@ -248,21 +259,28 @@ def run_voltage_calc(args=None):
 
     if not candidate_phases:
         print(f"[-] 错误: 在 ./{target_folder}/ 下未检索到符合命名规则的脱嵌相子目录！")
-        return
+        return 1
 
     elem_list = sorted(list(detected_elements))
     working_ion = elem_list[0]
     if len(elem_list) > 1:
         print(f"[*] 侦测到多种候选工作离子: {', '.join(elem_list)}")
-        user_ion = input(f"  [?] 请选择用于求解电压的工作离子 [默认: {working_ion}]: ").strip()
+        user_ion = _prompt_with_default(f"  [?] 请选择用于求解电压的工作离子 [默认: {working_ion}]: ", working_ion)
         if user_ion in elem_list:
             working_ion = user_ion
 
     filtered_phases = [p for p in candidate_phases if p['elem'].lower() == working_ion.lower()]
 
-    # 2. 读取同级母相 (del = 0)
+    # 2. 读取母相 (del = 0)：优先取工作目录（母版目录）的 CONTCAR/OUTCAR；
+    #    若不存在，则在分析目录内部寻找 del=0 母相（便于把母版与脱嵌相放在同一文件夹）。
     parent_contcar = base_dir / "CONTCAR"
     parent_outcar  = base_dir / "OUTCAR"
+    parent_source = "工作目录"
+    if not (parent_contcar.exists() and parent_outcar.exists()):
+        if (master_path / "CONTCAR").exists() and (master_path / "OUTCAR").exists():
+            parent_contcar = master_path / "CONTCAR"
+            parent_outcar  = master_path / "OUTCAR"
+            parent_source = f"分析目录 {target_folder}"
     all_phases = []
 
     if parent_contcar.exists() and parent_outcar.exists() and parent_contcar.stat().st_size > 0 and parent_outcar.stat().st_size > 0:
@@ -276,7 +294,7 @@ def run_voltage_calc(args=None):
                 'cell': parent_cell,
                 'contcar': parent_contcar
             })
-            print(f"[√] 成功捕获母目录未扣除母相 (del=0): TOTEN = {parent_toten:.6f} eV | 体积 = {parent_cell['volume']:.3f} Å³")
+            print(f"[√] 成功捕获母相 (del=0, 来源: {parent_source}): TOTEN = {parent_toten:.6f} eV | 体积 = {parent_cell['volume']:.3f} Å³")
         else:
             print("[-] 提示: 母目录下 CONTCAR 或 OUTCAR 数据尚未完整收敛，跳过母相。")
     else:
@@ -312,7 +330,7 @@ def run_voltage_calc(args=None):
 
     if len(all_phases) < 2:
         print("\n[-] 提示: 经过筛选后，已收敛的有效相数量不足 2 个，无法构筑物理演化曲线。")
-        return
+        return 1
 
     all_phases.sort(key=lambda x: x['del'])
 
@@ -330,8 +348,14 @@ def run_voltage_calc(args=None):
     # 5. 金属化学势配置
     def_mu = DEFAULT_BULK_ENERGIES.get(working_ion, -1.31)
     print("-" * 95)
-    mu_input = input(f"[?] 请输入金属单质 {working_ion} 的单个原子化学势 E({working_ion}_bulk) [单位 eV, 回车默认: {def_mu} eV]: ").strip()
-    mu_metal = float(mu_input) if mu_input else def_mu
+    mu_input = _prompt_with_default(
+        f"[?] 请输入金属单质 {working_ion} 的单个原子化学势 E({working_ion}_bulk) [单位 eV, 回车默认: {def_mu} eV]: ",
+        str(def_mu))
+    try:
+        mu_metal = float(mu_input)
+    except ValueError:
+        print(f"  [!] 无法解析化学势 '{mu_input}'，回退默认值 {def_mu} eV")
+        mu_metal = def_mu
     print(f"  [√] 选定单质参考化学势: E({working_ion}_bulk) = {mu_metal:.4f} eV/atom")
 
     # 6. 计算理论电压并生成 VOLTAGE_PROFILE.dat
@@ -385,17 +409,22 @@ def run_voltage_calc(args=None):
 
     # 7. 多面体畸变指数与多面体体积双矩阵统计
     print("-" * 95)
-    calc_poly = input("[?] 是否统计不同脱出深度下骨架配位多面体的畸变程度与多面体体积? (y/n, 默认 y): ").strip().lower() or 'y'
+    calc_poly = _prompt_with_default(
+        "[?] 是否统计不同脱出深度下骨架配位多面体的畸变程度与多面体体积? (y/n, 默认 y): ", 'y').lower()
     if calc_poly == 'y':
         with open(all_phases[0]['contcar'], 'r', encoding='utf-8') as f_tmp:
             el_line = [l.strip() for l in f_tmp if l.strip()][5]
             cand_metals = [e for e in el_line.split() if e.lower() != working_ion.lower() and e.lower() != 'o']
         
         def_tm = cand_metals[0] if cand_metals else "Fe"
-        target_tm = input(f"  -> 请输入用于统计多面体的中心金属元素 (如 Fe, V, 回车默认: {def_tm}): ").strip() or def_tm
-        ligand = input("  -> 请输入配体元素 (回车默认: O): ").strip() or "O"
-        cutoff_in = input("  -> 请输入配位搜索截断半径 Cutoff (单位 Å, 回车默认: 2.6): ").strip()
-        cutoff_r = float(cutoff_in) if cutoff_in else 2.6
+        target_tm = _prompt_with_default(f"  -> 请输入用于统计多面体的中心金属元素 (如 Fe, V, 回车默认: {def_tm}): ", def_tm)
+        ligand = _prompt_with_default("  -> 请输入配体元素 (回车默认: O): ", "O")
+        cutoff_in = _prompt_with_default("  -> 请输入配位搜索截断半径 Cutoff (单位 Å, 回车默认: 2.6): ", "2.6")
+        try:
+            cutoff_r = float(cutoff_in)
+        except ValueError:
+            print(f"  [!] 无法解析截断半径 '{cutoff_in}'，回退默认值 2.6 Å")
+            cutoff_r = 2.6
 
         distortion_matrix = []
         volume_matrix = []
@@ -474,3 +503,4 @@ def run_voltage_calc(args=None):
         print(f" {r['del']:^12d} | {ph_cell['volume']:^16.4f} | {r['toten']:^22.6f} | {v_step_display:^18} | {v_cum_display:^18} |")
 
     print("=" * sep_len + "\n")
+    return 0

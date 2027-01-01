@@ -782,7 +782,7 @@ def _start_local_batch(container, collect_name, checker, worker_kind, artifacts,
     print(f"  [*] 归集目录: ./{collect_name}/<子目录名>/ | 日志: ./{log_file.name}")
     TaskSubmitter.daemonize(_daemon_local_loop, container, collect_name, plan, worker_kind,
                             artifacts, collect_subdir, move, need_zval, log_file=log_file,
-                            label_override=label_override, force=force)
+                            label_override=label_override, force=force, local_only=True)
 
 
 def _start_slurm_batch(container, collect_name, checker, worker_kind, artifacts,

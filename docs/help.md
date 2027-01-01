@@ -1,12 +1,12 @@
 # VASPFLOW CLI 指令速查 (v.2026.10)
 > 本页只写怎么调：在哪执行、要哪些文件、产出什么。作用与交互细节见 `docs/commands.md`
 
-统一入口：`python ~/vasp/vaspflow/vaspflow.py <cmd> [args] [--no-submit]`
+统一入口：`python vaspflow.py <cmd> [args] [--no-submit]`
 ---
 ## 💡 全局开关
-* `--no-submit`         : 任意指令后可加；只生成文件，不提交作业、不启守护
+* `--no-submit`         : 任意指令后可加；只生成文件，不提交作业、不启需等待作业的守护（纯本地批处理同步执行）
 * `help` / `-h`         : 显示本页
-* `<cmd> [dir]`     : 目录名省略时用该模块默认位置
+* `<cmd> [dir]`     : 文件夹参数按命令解释（工作流输出子目录 / batch 批量容器 / 分析扫描根）；省略时用该模块默认位置
 ---
 ## ⚙️ SETUP（外部程序配置，代码在 tools/setup.py）
 * `setup`               : 交互式登记外部程序（LOBSTER / bader / chgsum），自动在给定目录里找可执行文件；写入 `~/.vaspflow.json`（别名 `config`）

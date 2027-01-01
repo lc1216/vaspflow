@@ -52,7 +52,7 @@ def main():
         import ui
     except Exception as e:                                   # noqa: BLE001
         print(f"  [FAIL] 无法 import: {e!r}")
-        sys.exit(1)
+        return 1
 
     chk(hasattr(slurm_gen, "patch_job_script"), "slurm_gen.patch_job_script（继承脚本自动修正）")
     chk(hasattr(slurm_gen, "_apply_machine_profile"), "slurm_gen._apply_machine_profile（机器配置覆盖层）")
@@ -133,8 +133,8 @@ def main():
     print("\n" + "=" * 60)
     print(f"结果: {ok} 项通过, {fail} 项失败, {warn} 项提示")
     print("=" * 60)
-    sys.exit(0 if fail == 0 else 1)
+    return 0 if fail == 0 else 1
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

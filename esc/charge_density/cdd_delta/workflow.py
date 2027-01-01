@@ -520,11 +520,10 @@ def build_one(calc_dir: Path, submit=True, task=TASK_SURFACE, dopants=None,
         # 而且 f 是与母版 CHGCAR 对比，LMAXMIX 只在混合阶段起作用。
         if apply_f_block_lmaxmix(tdir / "INCAR", per_atom):
             log(f"  [√] {tag}: 体系含 f 区元素 -> LMAXMIX = 6")
-        try:
-            subprocess.run(["vaspkit"], cwd=tdir, input="103\n", text=True,
-                           capture_output=True, timeout=180)
-        except Exception as exc:
-            log(f"  [!] {tag}: vaspkit 生成 POTCAR 失败: {exc}")
+        from external import run_vaspkit
+        ok_pot, msg_pot = run_vaspkit(tdir, "103\n", timeout=180)
+        if not ok_pot:
+            log(f"  [!] {tag}: vaspkit 生成 POTCAR 失败: {msg_pot}")
         _has_chg = (tdir / "CHGCAR").exists() and (tdir / "CHGCAR").stat().st_size > 0
         if _has_chg:
             log(f"  [i] {tag}: 已有 CHGCAR，跳过提交")
@@ -853,25 +852,6 @@ def siteref_pair(current_dir, ref_dir, radius=1.6, out_dir=None, log=print):
     return siteref_diff(pristine, doped, radius=radius, log=log, out_dir=out_dir)
 
 
-def _potcar_zval_sum(potcar: Path):
-    """POTCAR 里各物种 ZVAL × 原子数 的总和；读不到返回 None。"""
-    try:
-        text = Path(potcar).read_text(encoding="utf-8", errors="ignore")
-    except OSError:
-        return None
-    zv = None
-    total = 0.0
-    for line in text.splitlines():
-        if "ZVAL" in line and "=" in line:
-            try:
-                zv = float(line.split("=")[1].split()[0])
-            except (IndexError, ValueError):
-                zv = None
-        elif "TITEL" in line and zv is not None:
-            pass
-    return None if zv is None and total == 0 else total if total else None
-
-
 def _read_zval_per_species(potcar: Path):
     """返回 POTCAR 里每个物种的 ZVAL 列表（按出现顺序）。"""
     vals = []
@@ -1129,6 +1109,8 @@ def run_cdd3_workflow(args=None):
             root = Path(a)
 
     root = Path(root).resolve()
+    # 全局 --no-submit 在路由层已置位 TaskSubmitter；这里的本地参数解析只做补充
+    submit = submit and TaskSubmitter.SUBMIT_ENABLED
 
     print("\n" + "=" * 92)
     print(f" 🧬 VASPFLOW CDD: 三分量电荷密度差分  ➡️  {root}")
@@ -1237,7 +1219,9 @@ def run_cdd3_workflow(args=None):
             if not ref_poscar.exists():
                 print(f"[-] 找不到 {ref_poscar}")
                 return 1
-            got_cur = _read_poscar_full(root / "CONTCAR")
+            got_cur = _read_poscar_full(dirs[0] / "CONTCAR")
+            if got_cur is None:
+                got_cur = _read_poscar_full(dirs[0] / "POSCAR")
             got_ref = _read_poscar_full(ref_poscar)
             if got_cur is None or got_ref is None:
                 print("[-] CONTCAR 解析失败")
@@ -1302,7 +1286,7 @@ def run_cdd3_workflow(args=None):
         ans = input("\n  [?] 是否启动后台监视，每个结构的两份 CHGCAR 算完就自动做差分？"
                     "(y/n, 回车默认 y): ").strip().lower() or "y"
         if ans == "y":
-            _spawn_watcher(depth_sel)
+            _spawn_watcher(depth_sel, root)
         else:
             print("    作业算完后手动执行：")
             print(f"        python vaspflow.py cdd batch --diff --depth={depth_sel} --wait")
@@ -1354,15 +1338,21 @@ def _diff_loop(dirs, wait=False, interval=60):
     return 0 if not pending else 1
 
 
-def _spawn_watcher(depth_sel):
+def _spawn_watcher(depth_sel, root=None):
     """后台启动 cdd batch --diff --wait，日志写到 cdd_watch.log。"""
     import subprocess as sp
     import sys as _sys
+    from ui import TaskSubmitter
 
+    if not TaskSubmitter.SUBMIT_ENABLED:
+        print("  [~] [--no-submit] 不启动后台监视进程。")
+        return
     log_dir = Path(".")
     log = log_dir / "cdd_watch.log"
     cmd = [_sys.executable, str(Path(_sys.argv[0]).resolve()), "cdd", "batch",
            "--diff", "--wait", f"--depth={depth_sel}"]
+    if root is not None:
+        cmd.append(str(Path(root).resolve()))
     try:
         f = open(log, "a", encoding="utf-8")
         f.write(f"\n=== {__import__('time').strftime('%Y-%m-%d %H:%M:%S')} start watcher ===\n")

@@ -17,6 +17,7 @@ from .common import (detect_node_resources, retune_slurm_script,
                      _node_mem_gb)
 from logutil import LogFile
 from ui import TaskSubmitter, job_is_running, wait_jobs
+from errors import VaspflowError
 
 
 def check_vasp_convergence(calc_dir):
@@ -147,7 +148,7 @@ def _daemon_neb_supervision_loop(neb_dir, is_jid, fs_jid, spring_val, nsw_val, i
             log.write("[-] 自动化监管程序已强制终止，未派发任何后续 NEB 路径计算，保护计算资源。\n")
             log.write("!" * 80 + "\n")
             log.flush()
-            sys.exit(1)
+            raise VaspflowError("自动 NEB 终止：IS 或 FS 端点缺少有效 CONTCAR")
 
         if not ensure_endpoints_converged(neb_dir, log, ("IS", "FS")):
             log.write("\n" + "!" * 80 + "\n")
@@ -175,14 +176,14 @@ def _daemon_neb_supervision_loop(neb_dir, is_jid, fs_jid, spring_val, nsw_val, i
         except Exception as e:
             log.write(f"[-] NEB2 自动插值异常中断: {e}\n")
             log.flush()
-            sys.exit(1)
+            raise VaspflowError(f"NEB2 自动插值异常中断: {e}") from e
 
         path_dir = neb_dir / "path"
         slurm_script = path_dir / "vasp_slurm.sh"
         if not slurm_script.exists():
             log.write("[-] 错误: neb/path/ 下未找到 vasp_slurm.sh，无法自动提交 NEB 寻径计算。\n")
             log.flush()
-            sys.exit(1)
+            raise VaspflowError("neb/path 下未找到 vasp_slurm.sh，无法提交 NEB 寻径计算")
 
         log.write(f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] 阶段 3: 正在向集群提交 neb/path 寻径任务...\n")
         # 按 IMAGES 与用户选择的 CPU/GPU/内存重调脚本，避免超核（PartitionConfig）
@@ -209,7 +210,7 @@ def _daemon_neb_supervision_loop(neb_dir, is_jid, fs_jid, spring_val, nsw_val, i
         if not path_jid:
             log.write(f"[-] 提交 NEB 任务失败！\n")
             log.flush()
-            sys.exit(1)
+            raise VaspflowError("提交 NEB Path 任务失败")
 
         log.write(f"    [+] neb/path 作业提交成功: Job ID {path_jid}，进入静默轮询...\n")
         log.flush()

@@ -10,6 +10,7 @@ from core import parse_poscar, setup_magmom_and_u, get_fft_grid_from_outcar, get
 from .pdos_common import read_poscar_geometry, check_hubbard_species_consistency
 from ui import TaskSubmitter
 from .batch import is_batch_args
+from errors import VaspflowError
 
 MAG_THRESHOLD = 0.05
 
@@ -32,10 +33,10 @@ def read_poscar_geom(filename="POSCAR"):
     差一个因子；这里一并修正。
     """
     if not Path(filename).exists():
-        print(f"[-] 错误: 未找到 {filename} 文件！"); sys.exit(1)
+        raise VaspflowError(f"错误: 未找到 {filename} 文件！")
     cell, elements, counts, cart = read_poscar_geometry(filename)
     if cell is None:
-        print(f"[-] 错误: {filename} 解析失败（几何头异常）！"); sys.exit(1)
+        raise VaspflowError(f"错误: {filename} 解析失败（几何头异常）！")
     atom_symbols = []
     for el, count in zip(elements, counts): atom_symbols.extend([el]*count)
     coords = np.dot(cart, np.linalg.inv(cell))
@@ -168,7 +169,7 @@ def run_mag_workflow(args):
     output_mcif_incar = tp / "INCAR_mag.mcif"; output_mcif_outcar = tp / "OUTCAR_mag.mcif"
     mag_steps_file = tp / "OUTCAR_mag_steps.txt"
     
-    if not Path("POSCAR").exists(): print("[-] VASPFLOW 错误: 当前执行目录下缺失 POSCAR 拓扑引导结构！"); sys.exit(1)
+    if not Path("POSCAR").exists(): raise VaspflowError("VASPFLOW 错误: 当前执行目录下缺失 POSCAR 拓扑引导结构！")
     cell, symbols, coords = read_poscar_geom("POSCAR"); num_atoms = len(symbols)
     
     print("[*] 正在扫描 INCAR 初始磁性设定 (MAGMOM)...")
@@ -204,7 +205,7 @@ def run_chgspin(args=None):
         from .batch import run_chgspin_batch
         run_chgspin_batch((args or [])[1:])
         return
-    if not Path("CHGCAR").exists(): print("[-] 错误: 未找到 CHGCAR 文件！"); sys.exit(1)
+    if not Path("CHGCAR").exists(): raise VaspflowError("错误: 未找到 CHGCAR 文件！")
     print("=== [VASPFLOW MODE: CHGSPIN] 流式提取纯自旋密度 ===")
     grid_pattern = re.compile(r'^\s*(\d+)\s+(\d+)\s+(\d+)\s*$')
     try:

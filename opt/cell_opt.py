@@ -7,6 +7,7 @@ import numpy as np
 from .common import deploy_single_cell_calc, ask_vdw
 from core import detect_vacuum_axis
 from core import read_poscar_geometry
+from pathutil import resolve_target_dir, same_path, copy_asset, first_positional
 from ui import TaskSubmitter
 
 
@@ -28,15 +29,21 @@ def run_cell_workflow(args=None):
     print(" ⚙️  VASPFLOW 变胞晶格体积完全弛豫控制台 (ISIF=3)")
     print("=" * 80)
 
-    if not (base_dir / "POSCAR").exists():
-        # 只有 CONTCAR 时自动复制一份，省掉手动 mv
+    def _usable(p):
+        try:
+            return p.is_file() and p.stat().st_size > 0
+        except OSError:
+            return False
+
+    if not _usable(base_dir / "POSCAR"):
+        # POSCAR 缺失或为空时，若 CONTCAR 有效则复制一份（空 POSCAR 不能遮蔽 CONTCAR）
         contcar = base_dir / "CONTCAR"
-        if contcar.exists() and contcar.stat().st_size > 0:
-            shutil.copy2(contcar, base_dir / "POSCAR")
-            print("  [i] 当前目录没有 POSCAR，已从 CONTCAR 复制一份")
+        if _usable(contcar):
+            copy_asset(contcar, base_dir / "POSCAR")
+            print("  [i] 当前目录没有有效 POSCAR，已从 CONTCAR 复制一份")
         else:
-            print("[-] VASPFLOW 错误: 当前目录下缺失核心母版 POSCAR（也没有 CONTCAR）！")
-            return
+            print("[-] VASPFLOW 错误: 当前目录下缺失核心母版 POSCAR（也没有有效 CONTCAR）！")
+            return 1
 
     # ISIF=3 会让晶胞（含真空层）一起变。平板模型的真空层会被压实，
     # 表面原子随之被"推飞"——这类结构必须用 surf 的 ISIF=2。
@@ -51,8 +58,9 @@ def run_cell_workflow(args=None):
             print("    已中止。")
             return
 
-    is_folder_mode = bool(args and len(args) > 0)
-    target_dir = base_dir / args[0] if is_folder_mode else base_dir
+    # 文件夹参数通过统一解析器获取：自动跳过 --选项，且 '.'/当前目录按原位模式处理
+    target_dir = resolve_target_dir(args, default_name=None, base=base_dir)
+    is_folder_mode = not same_path(target_dir, base_dir)
 
     parent_ldauu_vals = None
     if (base_dir / "INCAR").exists():
@@ -90,6 +98,7 @@ def run_cell_workflow(args=None):
     print(" 🕹️️  VASPFLOW CELL 收敛参数交互向导面板 (直接敲击回车应用默认值)")
     print("-" * 80)
     user_inputs = {
+        'isif': 3,
         'algo': input("  -> 输入电子步电子优化器 ALGO (Normal/Fast/VeryFast, 默认 Normal): ").strip() or "Normal",
         'nelm': input("  -> 输入最大电子步 SCF 迭代步数 NELM (默认 200): ").strip() or "200",
         'nsw': input("  -> 输入最大离子步弛豫步数 NSW (默认 200): ").strip() or "200",
@@ -102,9 +111,9 @@ def run_cell_workflow(args=None):
     print("-" * 80)
 
     if is_folder_mode:
-        print(f"[*] 📂 [文件夹模式激活] 正在为您部署专属隔离工作区: ./{args[0]}/")
-        target_dir.mkdir(exist_ok=True)
-        shutil.copy2(base_dir / "POSCAR", target_dir / "POSCAR")
+        print(f"[*] 📂 [文件夹模式激活] 正在为您部署专属隔离工作区: {target_dir}/")
+        target_dir.mkdir(parents=True, exist_ok=True)
+        copy_asset(base_dir / "POSCAR", target_dir / "POSCAR")
     else:
         print(f"[*] 🚀 [原位模式激活] 将直接在当前 POSCAR 同级目录下原位生成/覆写计算输入文件。")
 
@@ -113,6 +122,6 @@ def run_cell_workflow(args=None):
 
     # 统一使用 TaskSubmitter 处理提交
     if (target_dir / "vasp_slurm.sh").exists():
-        sub_choice = input("[?] 是否立即提交 CELL 变胞优化作业？ (y/n, 回车默认 y): ").strip().lower() or 'y'
-        if sub_choice == 'y':
+        if TaskSubmitter.confirm_submit("[?] 是否立即提交 CELL 变胞优化作业？ (y/n, 回车默认 y): "):
             TaskSubmitter.submit_job(target_dir, "vasp_slurm.sh", desc="CELL Relaxation")
+    return 0

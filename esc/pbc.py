@@ -13,6 +13,7 @@ import shutil
 import subprocess
 import numpy as np
 from pathlib import Path
+from external import run_vaspkit
 
 from .pdos_common import (
     has_content as _has_content,
@@ -93,8 +94,13 @@ def extract_single_atom_p_dos(g_idx, tag, dest_file, cwd="."):
     for orb in orbitals:
         input_str += f"{g_idx}\n{orb}\n"
     input_str += "\n"
-    subprocess.run(['vaspkit'], input=input_str, cwd=cwd, text=True, capture_output=True)
     src_file = Path(cwd) / "PDOS_USER.dat"
+    if src_file.exists():
+        src_file.unlink()
+    ok, msg = run_vaspkit(cwd, input_str)
+    if not ok:
+        print(f"[-] VASPKIT 提取 {tag} (#{g_idx}) 失败: {msg}")
+        return False
     if not src_file.exists() or src_file.stat().st_size == 0:
         print(f"[-] VASPKIT 提取 {tag} (#{g_idx}) 失败！")
         return False

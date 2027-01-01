@@ -63,7 +63,7 @@ python ~/vasp/vaspflow/vaspflow.py <cmd> [args] [--no-submit]
 
 **`--no-submit`（Dry-Run 演练模式）**
 
-追加在任意指令之后（`--no-submit` / `-no-submit` / `--nosubmit` 均可）。全流程 100% 完整生成输入结构、缺陷造样、INCAR 参数继承与覆写、KPOINTS 与 POTCAR 配平，但**拦截向 Slurm 派发作业与后台守护监听**，便于快速做前置结构校验与目录检查。
+追加在任意指令之后（`--no-submit` / `-no-submit` / `--nosubmit` 均可）。全流程 100% 完整生成输入结构、缺陷造样、INCAR 参数继承与覆写、KPOINTS 与 POTCAR 配平，但**拦截向 Slurm 派发作业与需要等待作业的后台守护**，便于快速做前置结构校验与目录检查。纯本地的后处理批处理（如 `bader` 批量归集）在演练模式下会同步执行，不会提交任何作业。
 
 **参数位置**
 
@@ -268,9 +268,11 @@ python vaspflow.py model surf
 上面五个脚本里所有**机器相关**的东西（VASP 二进制路径、`srun`/`mpirun` 启动方式、账户、是否钉节点、墙钟、环境注入）都集中在 `slurm_gen.py` 的 `DEFAULT_CONFIG`，并可用一个 `vaspflow.conf.json` 覆盖。
 
 **加载顺序（前者优先）**：
-1. 环境变量 `VASPFLOW_CONFIG` 指向的文件
+1. 环境变量 `VASPFLOW_MACHINE_CONFIG`（推荐）或 `VASPFLOW_CONFIG` 指向的文件
 2. 当前工作目录的 `./vaspflow.conf.json`（按项目覆盖，例如临时切到 `vasp_gam`）
 3. `~/.config/vaspflow/vaspflow.conf.json`（按机器覆盖）
+
+> 外部工具配置（`setup` 写入的 `~/.vaspflow.json` / `.vaspflow.json`）与机器配置是两份独立文件；同一个 `VASPFLOW_CONFIG` 若指向工具配置，会被机器配置加载器识别并跳过。
 4. 内置 `DEFAULT_CONFIG`（**旧集群原行为**）
 
 **默认 = 旧集群**：不提供任何配置文件时，生成的 `vasp_slurm.sh` 与历史版本**逐字节一致**，老机器不受影响。
@@ -287,6 +289,8 @@ python vaspflow.py model surf
 | `account_from_node` | `true` | `true` = 旧行为（`-A <节点名>`）；`false` = 不写 `-A` |
 | `pin_node` | `true` | 是否用 `-w <节点>` 钉住具体节点 |
 | `walltime` | `"72:00:00"` | `-t` |
+| `partition` | `null` | 分区队列（`-p`）；`null` 表示沿用各模板内置的旧分区 |
+| `lobster_mem` | `null` | COHP 自动生成的 LOBSTER 作业脚本内存申请（`--mem`）；`null` 表示沿用旧模板的 `350G` |
 | `prelude` | `[]` | 追加在 `ulimit -s unlimited` 之后的环境行。**写具体行 → 作业脚本自包含**；也可以只写 `"source $HOME/env-vasp.sh"`。支持按类型区分：`{"cpu": [...], "gpu": [...]}`（列表形式则对所有类型生效）。模板里已有的行（`ulimit`/`OMP_NUM_THREADS`/`MKL_NUM_THREADS`）会自动跳过，不会重复 |
 | `env_block` | `null` | **整体替换**脚本里"2. 环境配置"那一整段。同样支持列表或 `{"gpu": [...]}` 形式。模板里的 NVHPC/CUDA/OneAPI 版本路径是写死的，换机器必须整段换掉——典型症状是 `OPAL_PREFIX` 指向不存在的目录，OpenMPI 直接崩 |
 
@@ -318,7 +322,7 @@ python vaspflow.py model surf
 
 这类脚本在 `TaskSubmitter.submit_job` 这**一个收口处**被就地修正（钩子由入口层 `vaspflow.py` 注入，`ui.py` 本身不认识 VASP）：
 
-- 只改机器相关的几行：`VASP_EXE` 的目录、`srun`/`mpirun`、`-A`、`-w`、`-t`、`prelude`；脚本正文（如 NEB 的 `IMAGES` 整除校验、用户手改的计划）**原样保留**；
+- 只改机器相关的几行：`VASP_EXE` 的目录、`srun`/`mpirun`、`-A`、`-w`、`-p`、`-t`、`prelude`；脚本正文（如 NEB 的 `IMAGES` 整除校验、用户手改的计划）**原样保留**；
 - `--no-submit` 演练模式下**同样生效**，所以你随后手工 `sbatch` 也是对的；
 - 默认配置下不改动任何字节；重复调用**幂等**（`prelude` 不会重复插入）；钩子抛异常**不会阻断**提交。
 
@@ -426,7 +430,7 @@ python vaspflow.py cell --vdw=mbd      # 也接受短名：d3bj/d3zero/d2/ts/tsh
   - **`[2]` 按原子层数**：沿真空轴自动把原子聚成层（与本层首原子坐标差 ≤ 0.5 Å 归为同层，因此层内 buckling 不会被拆开、相邻层也不会被合并），打印每层的 z 范围与原子数，再由你输入 **N** —— 从最靠近底部的一侧固定第 1 层到第 N 层。回车默认 `1`。
 **基底金属判定**：只看**被固定的那部分原子**（衬底）。若衬底元素全是金属，自动 `ISMEAR = 1`（Methfessel-Paxton）并**交互询问 `SIGMA`**（默认 `0.2`，回车即可）；若衬底含非金属（如 TiO₂ 的 O），保持模板原值不动。判定只看衬底的好处是"分子吸附在金属表面"也能正确识别（吸附分子不会被固定，不会把整体误判为非金属）。
 **K 点**：随后单独询问 K-Spacing（默认 `0.04`，`0` = 单 Gamma），并把真空法向的 k 点自动折为 1。
-**母版来源**：INCAR / vasp_slurm.sh / POSCAR 都按"当前目录 → 上一级 → 上两级"查找（`find_ancestor_file`）。典型布局 `Mo/{INCAR,POSCAR,...}` + `Mo/001/{POSCAR}` 时，在 `001/` 里跑 `surf` 会继承 **`Mo/INCAR`**，并打印实际来源路径。
+**母版来源**：INCAR / vasp_slurm.sh / POSCAR 都按"当前目录 → 上一级 → 上两级"查找（`find_ancestor_file`，**当前目录优先**）。当前目录显式放置的 INCAR / KPOINTS / 作业脚本不会被上级同名文件覆盖；只有本地缺失时才向上继承。典型布局 `Mo/{INCAR,POSCAR,...}` + `Mo/001/{POSCAR}` 时，在 `001/` 里跑 `surf` 会继承 **`Mo/INCAR`**，并打印实际来源路径。
 **LREAL / ENCUT**：再各问一次，`LREAL` 默认沿用母版（母版没有则 `Auto`）；`ENCUT` 默认取本目录 `POTCAR` 的 `1.3 × max(ENMAX)`（读不到才退回母版值），输入数字即覆盖。
 **产出**：`surf/POSCAR`（带 `Selective dynamics`，底层 `F F F`、其余 `T T T`）、`INCAR`（`ISIF=2`、`ISYM=0`、`LDIPOL/IDIPOL` 自动指向真空轴）、`KPOINTS`（真空法向 k 点折为 1）、`vasp_slurm.sh`。
 
@@ -483,7 +487,7 @@ python vaspflow.py cell --vdw=mbd      # 也接受短名：d3bj/d3zero/d2/ts/tsh
 **作用**：无损接续计算。提取 `CONTCAR` 转成 `POSCAR`，继承已收敛的 `WAVECAR`/`CHGCAR` 并配置热启动标签。
 
 ### `defect [dir]`
-**执行**：母版目录执行，**交互式**（选择缺陷/掺杂元素、扣除数量、是否随机乱序与随机种子）。默认收纳到 **`defect/`**。
+**执行**：母版目录执行，**交互式**（选择缺陷/掺杂元素、扣除数量、是否随机乱序与随机种子）。默认收纳到 **`defect/`**；给出 `dir` 时三种造样模式（含位点能量引导模式）都输出到该目录，母版仍从当前目录读取。
 **作用**：缺陷/掺杂与梯度剥离高通量引擎。支持 Spglib 空间群位点反演、链式梯度剥离与随机种子可复现乱序；全量深度继承母版收敛参数，并按**扣除原子数升序**批量提交。
 **产出**：`defect/<subdir>/` 系列；其子目录名通常形如 `Na15_del1`（元素 + 剩余数 + `_del` 扣除数）。
 
@@ -561,6 +565,7 @@ python vaspflow.py cell --vdw=mbd      # 也接受短名：d3bj/d3zero/d2/ts/tsh
 
 ### `volt [dir]` · 别名 `voltage` / `voltage_calc`
 **执行**：`python vaspflow.py volt [dir]`；**默认分析 `defect/`**。也接受 `volt calc [dir]`（`calc` 会被自动剥离）。
+**相目录与返回码**：子相扫描 `dir/`；母相优先读当前目录的 `CONTCAR` + `OUTCAR`，当前目录缺失时回退读取 `dir/` 中的母相并打印来源。目录不存在、扫描不到候选相或有效收敛相不足 2 个时打印原因并返回非零退出码。非交互运行（stdin 关闭/管道）时交互提问采用默认值。
 **作用**：脱嵌理论电压台阶与晶格演化求解。自动扫描并比对母相与子相收敛资产，**自动跳过未收敛子目录**。
 **产出**：晶格形变大表 `LATTICE_PARAMETERS.dat`、理论开路电压曲线 `VOLTAGE_PROFILE.dat`，以及骨架配位多面体 Baur 畸变指数/体积演化大表。
 
@@ -867,7 +872,7 @@ python vaspflow.py status H2O --csv > st.csv
 
 ### `cohp [dir]`
 **执行**：计算目录执行；默认子目录 `cohp/`。
-**作用**：晶体轨道哈密顿布居分析。支持点对点成键、单中心配体及类中心批量搜索，一个参数自由控制 COHP/COOP/COBI 开关；VASP 收敛后**自动级联提交 LOBSTER**（经统一调度器，`--no-submit` 同样生效）。
+**作用**：晶体轨道哈密顿布居分析。支持点对点成键、单中心配体及类中心批量搜索，一个参数自由控制 COHP/COOP/COBI 开关；VASP 收敛后**自动级联提交 LOBSTER**（经统一调度器，`--no-submit` 同样生效）。LOBSTER 可执行文件统一经由 `config` 工具登记表解析（环境变量 `LOBSTER_BIN`、工具配置、PATH、常见解压位置）；生成的 LOBSTER 作业脚本同样应用当前机器配置（账户、节点、分区、墙钟、prelude；内存由 `lobster_mem` 控制，默认 `350G`）。
 **产出**：可直接在 Origin 绘图的规整大表 `COHP_PLOT_DATA.dat`。
 
 ### 真空能级怎么取：非对称 slab 的两个平台

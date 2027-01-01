@@ -6,6 +6,7 @@ import math
 from contextlib import contextmanager
 import numpy as np
 from pathlib import Path
+from errors import VaspflowError
 
 try:
     from ase.io import read as ase_read
@@ -153,68 +154,119 @@ TM_DATA = {
 TM_DATA.update(F_BLOCK_DATA)
 TRANSITION_METALS = set(TM_DATA.keys())
 
-def parse_poscar(poscar_path="POSCAR"):
-    """
-    稳健解析 POSCAR 结构：
-    修复点：
-    1. 增加非空有效行长度检查；
-    2. 基于游标顺序逐段定位（注释 -> 标度 -> 3行点阵 -> 元素名称行/原子计数行），不受额外空行干扰。
+def _read_poscar_components(poscar_path="POSCAR"):
+    """全仓唯一的 POSCAR 结构读取内核。
+
+    返回 (lattice, elements, counts, cart_coords)；解析失败抛 ValueError。
+    保留标题行占位（标题为空也不会整体错位），支持 VASP4/5、Selective dynamics、
+    Direct/Cartesian/Kartesian 以及 VASP 的负标度（按目标体积解释）。
     """
     path = Path(poscar_path)
-    if not path.exists() or path.stat().st_size == 0:
-        print(f"[-] V-MATE 错误: 未找到有效结构文件 {poscar_path}！")
-        sys.exit(1)
-        
+    if not path.is_file() or path.stat().st_size == 0:
+        raise ValueError(f"未找到有效结构文件 {poscar_path}")
     with open(path, 'r', encoding='utf-8', errors='ignore') as f:
         raw_lines = f.readlines()
 
-    def _is_float(tok):
-        try:
-            float(tok)
-            return True
-        except ValueError:
-            return False
+    def _need(idx, what):
+        if idx >= len(raw_lines):
+            raise ValueError(f"{poscar_path} 文件行数不足，缺少{what}")
+        return raw_lines[idx]
 
-    def _is_number_line(text):
-        parts = text.split()
-        return bool(parts) and all(_is_float(p) for p in parts)
+    # POSCAR 前 5 行固定占位: 0:Title, 1:Scale, 2/3/4:Lattice。
+    scale_tokens = _need(1, "标度行").split()
+    if not scale_tokens:
+        raise ValueError(f"{poscar_path} 标度行为空")
+    try:
+        raw_scale = float(scale_tokens[0])
+        raw_lattice = np.array([
+            [float(x) for x in _need(i, "点阵行").split()[:3]]
+            for i in (2, 3, 4)
+        ], dtype=float)
+    except (TypeError, ValueError):
+        raise ValueError(f"{poscar_path} 的点阵/标度行格式异常")
+    if raw_lattice.shape != (3, 3):
+        raise ValueError(f"{poscar_path} 的点阵行不足 3 列")
 
-    # POSCAR 前 5 行位置固定: 0:Title, 1:Scale, 2/3/4:Lattice。
-    # 旧实现先过滤掉所有空行、再用固定下标 5 取元素行: 一旦标题行本身为空,
-    # 整体会上移一位, 原子计数行被当成元素行 -> 判为 VASP4 -> 元素名退化成
-    # X1/X2 -> has_tm 恒为 False, 从而静默关闭 MAGMOM/DFT+U。
-    if len(raw_lines) >= 5 and all(_is_number_line(raw_lines[i]) for i in (1, 2, 3, 4)):
-        body = [l.strip() for l in raw_lines[5:] if l.strip()]
+    # VASP: 标度为负时表示目标晶胞体积；按体积比开立方得到实际长度因子
+    if raw_scale < 0:
+        volume = abs(float(np.linalg.det(raw_lattice)))
+        if volume <= 0:
+            raise ValueError(f"{poscar_path} 点阵体积为零，无法解释负标度")
+        scale = (abs(raw_scale) / volume) ** (1.0 / 3.0)
     else:
-        # 表头内混入空行等异常格式: 退回"过滤空行"的稳健路径
-        body = [l.strip() for l in raw_lines if l.strip()][5:]
+        scale = raw_scale
+    lattice = raw_lattice * scale
 
-    if len(body) < 1:
-        print(f"[-] V-MATE 错误: {poscar_path} 文件行数不足，不是有效的 POSCAR！")
-        sys.exit(1)
-
-    tokens = body[0].split()
-
-    # 判断是否为 VASP5 包含元素符号的格式
-    if tokens and tokens[0].isalpha():
+    tokens = _need(5, "元素名称/原子计数行").split()
+    if not tokens:
+        raise ValueError(f"{poscar_path} 缺少元素名称/原子计数行")
+    if tokens[0].isalpha():
         elements = tokens
-        if len(body) < 2:
-            print(f"[-] V-MATE 错误: {poscar_path} 缺失原子计数行！")
-            sys.exit(1)
+        next_idx = 7
+        count_line = _need(6, "原子计数行")
         try:
-            counts = [int(x) for x in body[1].split()]
+            counts = [int(x) for x in count_line.split()]
         except ValueError:
-            print(f"[-] V-MATE 错误: {poscar_path} 原子计数行格式异常: {body[1]}")
-            sys.exit(1)
+            raise ValueError(f"{poscar_path} 原子计数行格式异常: {count_line.strip()}")
     else:
-        # VASP4 格式（无元素行，直接为计数行）
         try:
             counts = [int(x) for x in tokens]
-            elements = [f"X{i+1}" for i in range(len(counts))]
         except ValueError:
-            print(f"[-] V-MATE 错误: 无法解析 {poscar_path} 的元素或原子数: {body[0]}")
-            sys.exit(1)
-        
+            raise ValueError(f"{poscar_path} 无法解析元素或原子数: {' '.join(tokens)}")
+        elements = [f"X{i+1}" for i in range(len(counts))]
+        next_idx = 6
+
+    # 跳过可选的 Selective dynamics 行
+    if next_idx < len(raw_lines):
+        head = raw_lines[next_idx].strip().split()
+        if head and head[0][:1].lower() == 's':
+            next_idx += 1
+    if next_idx >= len(raw_lines):
+        raise ValueError(f"{poscar_path} 缺少坐标类型行")
+    coord_head = raw_lines[next_idx].strip().split()
+    if not coord_head:
+        raise ValueError(f"{poscar_path} 坐标类型行为空")
+    flag = coord_head[0][0].lower()
+    if flag in ('d', 'f'):
+        is_direct = True
+    elif flag in ('c', 'k'):
+        is_direct = False
+    else:
+        raise ValueError(f"{poscar_path} 无法识别的坐标类型: {coord_head[0]}")
+    coord_start = next_idx + 1
+
+    total_atoms = sum(counts)
+    coords = []
+    idx = coord_start
+    while idx < len(raw_lines) and len(coords) < total_atoms:
+        parts = raw_lines[idx].split()
+        idx += 1
+        if not parts:
+            continue
+        if len(parts) < 3:
+            raise ValueError(f"{poscar_path} 第 {idx} 行坐标格式异常: {raw_lines[idx-1].strip()}")
+        try:
+            coords.append([float(x) for x in parts[:3]])
+        except ValueError:
+            raise ValueError(f"{poscar_path} 第 {idx} 行坐标格式异常: {raw_lines[idx-1].strip()}")
+    if len(coords) != total_atoms:
+        raise ValueError(f"{poscar_path} 坐标行数 {len(coords)} 与原子总数 {total_atoms} 不符")
+
+    coords_arr = np.array(coords, dtype=float)
+    cart = np.dot(coords_arr, lattice) if is_direct else coords_arr * scale
+    return lattice, elements, counts, cart
+
+
+def parse_poscar(poscar_path="POSCAR"):
+    """解析 POSCAR 的元素/计数并返回 (elements, counts, has_tm, total_atoms, only_metals)。
+
+    结构读取统一走 _read_poscar_components；失败时抛出 VaspflowError（CLI 入口转为退出码 1）。
+    新代码可改用 read_poscar_geometry 或 _read_poscar_components（抛 ValueError/OSError）。
+    """
+    try:
+        _lattice, elements, counts, _cart = _read_poscar_components(poscar_path)
+    except (ValueError, OSError) as exc:
+        raise VaspflowError(f"V-MATE 错误: {exc}！") from exc
     total_atoms = sum(counts)
     has_tm = any(el in TRANSITION_METALS for el in elements)
     only_metals = all(el not in NON_METALS for el in elements)
@@ -260,14 +312,14 @@ def f_block_u_advice_lines(elements, current_u=None, context_name=None):
             sug = "建议 Ueff=0（LDAUL=-1，LDAUU=0）"
         elif el in _F_U_STRONG:
             note = "4f 强关联/混合价元素，做带隙、缺陷、氧化还原或磁性时通常建议加 U（或用 HSE06 交叉验证）"
-            sug = f"建议 Ueff≈{u_def:g} eV（参考范围 {rng}；Ueff=U−J，LDAUTYPE=2）"
+            sug = f"建议 Ueff≈{u_def:g} eV（参考范围 {rng}；Ueff=U-J，LDAUTYPE=2）"
         elif el in ACTINIDES:
             note = "开壳 5f 元素，通常建议加 U；5f 比 4f 更巡游，具体值需按体系/文献核对"
             sug = f"建议 Ueff≈{u_def:g} eV（参考范围 {rng}）"
         else:
             note = "开壳 4f 元素：电子结构/缺陷/磁性/氧化还原建议加 U 或 HSE06；纯结构弛豫可先不加"
             sug = f"建议 Ueff≈{u_def:g} eV（参考范围 {rng}）"
-        lines.append(f"  • {el}: {note}")
+        lines.append(f"  - {el}: {note}")
         cur_txt = ""
         if cur is not None:
             cur_txt = (f"；当前采用值={cur:g} eV" if abs(cur) > 1e-12
@@ -320,13 +372,23 @@ def setup_magmom_and_u(elements, counts, has_tm, context_name="体系", u_dict=N
             if u_dict is not None and el in u_dict:
                 u_val = u_dict[el]
             else:
-                print(f"\n[*] V-MATE 检测到 [{context_name}] 存在过渡金属/镧系/锕系元素，准备配置磁矩与 DFT+U...")
-                prompt = f"  [?] 请输入 {context_name} 中 {el} 的 U值 (范围: {data['u_range']}, 回车默认: {data['u_default']}): "
-                u_input = input(prompt).strip()
+                default_u = data['u_default']
+                u_val = default_u
+                interactive = False
                 try:
-                    u_val = float(u_input) if u_input else data['u_default']
-                except ValueError:
-                    u_val = data['u_default']
+                    interactive = bool(sys.stdin.isatty())
+                except Exception:
+                    interactive = False
+                if interactive:
+                    print(f"\n[*] V-MATE 检测到 [{context_name}] 存在过渡金属/镧系/锕系元素，准备配置磁矩与 DFT+U...")
+                    prompt = f"  [?] 请输入 {context_name} 中 {el} 的 U值 (范围: {data['u_range']}, 回车默认: {default_u}): "
+                    try:
+                        u_input = input(prompt).strip()
+                        u_val = float(u_input) if u_input else default_u
+                    except (EOFError, KeyboardInterrupt, OSError, ValueError):
+                        u_val = default_u
+                else:
+                    print(f"  [i] 非交互环境：{el} 的 U 值采用默认 {default_u} eV")
                 if u_dict is not None:
                     u_dict[el] = u_val
             # d 电子填 2，f 电子（镧系/锕系）填 3；U=0 时不写轨道（LDAUL=-1）
@@ -415,15 +477,18 @@ def magmom_for_incar(value, nions):
 
 
 def _nions_beside(incar_path):
-    """读 INCAR 同目录 POSCAR/CONTCAR 的 NIONS；读不到返回 0。"""
+    """读 INCAR 同目录 POSCAR/CONTCAR 的 NIONS；读不到返回 0。
+
+    复用统一 POSCAR 内核，避免 VASP4/空标题行/Selective dynamics 时取错行。
+    """
     base = Path(incar_path).parent
     for name in ('POSCAR', 'CONTCAR'):
         p = base / name
-        if not p.exists():
+        if not p.is_file() or p.stat().st_size == 0:
             continue
         try:
-            lines = p.read_text(encoding='utf-8', errors='ignore').splitlines()
-            return sum(int(x) for x in lines[6].split())
+            _lattice, _elements, counts, _cart = _read_poscar_components(p)
+            return sum(counts)
         except Exception:
             continue
     return 0
@@ -489,7 +554,7 @@ def _maybe_prompt_f_block_lreal(f_elements, lines, local_overrides, disabled_upp
                   f"    是否将 LREAL 设为 .FALSE.？[Y/n]: ")
         try:
             ans = input(prompt).strip().lower()
-        except EOFError:
+        except (EOFError, KeyboardInterrupt, OSError):
             return
         _F_BLOCK_LREAL_ASKED = True
         _F_BLOCK_LREAL_ANSWER = ans not in ("n", "no")
@@ -507,11 +572,9 @@ def smart_modify_incar(filepath, overrides, to_disable=None):
     2. 当 algo_override 为 None 时，严格保留并继承原 INCAR 中已有的 ALGO 参数，绝不强制抹杀改写为 Fast；
     3. 修复 ALGO 占位行逻辑，只在原文件确实缺少 ALGO 时才补充默认值。
     """
-    if to_disable is None: 
-        to_disable = []
-        
-    # 修复：创建字典浅拷贝，防止 pop 导致外部变量丢失键
-    local_overrides = dict(overrides)
+    # 键统一转大写：INCAR 标签与 API 调用方的大小写写法不应导致重复标签
+    local_overrides = {str(k).strip().upper(): v for k, v in dict(overrides or {}).items()}
+    to_disable = [str(k).strip().upper() for k in (to_disable or [])]
     has_algo_override = ('ALGO' in local_overrides)
     algo_override_val = local_overrides.get('ALGO', None)
     
@@ -676,49 +739,11 @@ def read_poscar_geometry(poscar_path="POSCAR"):
 
     返回 (lattice, elements, counts, cart_coords)；解析失败返回 (None, None, None, None)。
     原子顺序与 POSCAR 中元素块顺序一致（全局序号 1..N 对应 cart_coords[0..N-1]）。
+    解析细节统一在 _read_poscar_components 中实现。
     """
-    p = Path(poscar_path)
-    if not (p.is_file() and p.stat().st_size > 0):
-        return None, None, None, None
     try:
-        with open(p, 'r', encoding='utf-8', errors='ignore') as f:
-            lines = [line.strip() for line in f if line.strip()]
-        if len(lines) < 8:
-            return None, None, None, None
-        scale = float(lines[1].split()[0])
-        lattice = np.array([[float(x) for x in lines[i].split()[:3]] for i in range(2, 5)]) * scale
-
-        parts5 = lines[5].split()
-        if parts5 and parts5[0].isalpha() and not parts5[0].isdigit():
-            elements = parts5
-            counts = [int(x) for x in lines[6].split()]
-            check_start = 7
-        else:
-            counts = [int(x) for x in parts5]
-            elements = [f"X{i+1}" for i in range(len(counts))]
-            check_start = 6
-
-        coord_start, is_direct = None, True
-        for i in range(check_start, len(lines)):
-            head = lines[i].split()[0].lower()
-            if head.startswith('s'):
-                continue
-            if head.startswith('d'):
-                coord_start, is_direct = i + 1, True
-                break
-            if head.startswith('c') or head.startswith('k'):
-                coord_start, is_direct = i + 1, False
-                break
-        if coord_start is None:
-            return None, None, None, None
-
-        coords = []
-        for i in range(coord_start, coord_start + sum(counts)):
-            coords.append([float(x) for x in lines[i].split()[:3]])
-        coords = np.array(coords)
-        cart = np.dot(coords, lattice) if is_direct else coords * scale
-        return lattice, elements, counts, cart
-    except Exception:
+        return _read_poscar_components(poscar_path)
+    except (ValueError, OSError):
         return None, None, None, None
 
 
@@ -951,3 +976,24 @@ def get_inherited_algo(work_dir="."):
         except Exception:
             pass
     return algo_val
+
+
+def read_incar_value(incar_path, key, default=None):
+    """读取 INCAR 中某标签最后一个生效值（去注释/行尾括号说明），读不到返回 default。"""
+    p = Path(incar_path)
+    if not p.is_file():
+        return default
+    found = None
+    key_u = str(key).upper()
+    try:
+        with open(p, 'r', encoding='utf-8', errors='ignore') as f:
+            for raw in f:
+                line = raw.split('#')[0].split('!')[0]
+                if '=' not in line:
+                    continue
+                k, v = line.split('=', 1)
+                if k.strip().upper() == key_u:
+                    found = v.split('(')[0].strip()
+    except OSError:
+        return default
+    return found if found not in (None, '') else default

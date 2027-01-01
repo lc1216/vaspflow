@@ -42,10 +42,17 @@ TOOLS = {
             "~/vasp/lobster-*/lobster-*",
             "~/vasp/lobster-*/lobster-*/bin/lobster",
             "~/vasp/lobster-*/lobster-*/lobster",
+            "~/vasp/lobster-*/lobster-*/bin/lobster-*",
+            "~/vasp/lobster-*/lobster-*/lobster.x",
             "~/vasp/lobster-*/bin/lobster",
             "~/lobster-*/lobster-*",
+            "~/lobster-*/lobster-*/bin/lobster",
+            "~/lobster-*/lobster-*/lobster",
             "~/lobster-*/bin/lobster",
             "~/opt/lobster*/bin/lobster",
+            "~/opt/lobster*/lobster",
+            "~/software/lobster*/bin/lobster",
+            "~/conda3/lobster-*/lobster-*",
         ],
     },
     "bader": {
@@ -72,12 +79,16 @@ TOOLS = {
 # 配置文件读写
 # ---------------------------------------------------------------------------
 def config_path(write: bool = False) -> Path:
-    """配置文件路径。write=True 时返回要写入的位置（用户级）。"""
+    """配置文件路径。
+
+    存在项目级 .vaspflow.json 时读写都优先它（避免 setup 写用户级后被项目旧文件遮蔽）；
+    否则读取/写入用户级 ~/.vaspflow.json。
+    """
     env = os.environ.get(CONFIG_ENV)
     if env:
         return Path(env).expanduser()
     local = Path.cwd() / CONFIG_NAME
-    if local.exists() and not write:
+    if local.exists():
         return local
     return Path.home() / CONFIG_NAME
 
@@ -150,8 +161,12 @@ def find_executable(user_path, tool: str):
 
 
 def _guess(tool: str):
-    """按 globs / PATH 猜一个。"""
+    """按 PATH → 常见安装位置 的顺序猜一个（与文档声明的解析优先级一致）。"""
     spec = TOOLS.get(tool, {})
+    for name in spec.get("exe", (tool,)):
+        got = shutil.which(name)
+        if got:
+            return Path(got).resolve()
     for pat in spec.get("globs", ()):
         try:
             for hit in sorted(glob.glob(str(Path(pat).expanduser()))):
@@ -160,10 +175,6 @@ def _guess(tool: str):
                     return hp.resolve()
         except Exception:
             continue
-    for name in spec.get("exe", (tool,)):
-        got = shutil.which(name)
-        if got:
-            return Path(got).resolve()
     return None
 
 
@@ -204,5 +215,3 @@ def status(tool: str) -> str:
     if guessed:
         return f"{guessed}（自动找到，未写入配置）"
     return "未找到"
-
-

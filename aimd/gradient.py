@@ -15,6 +15,7 @@ except ImportError:
     ASE_AVAILABLE = False
 
 from core import smart_modify_incar, parse_poscar, setup_magmom_and_u, TM_DATA
+from external import run_vaspkit
 from ui import TaskSubmitter
 
 
@@ -114,7 +115,7 @@ def run_aimd_gradient_workflow(args=None):
                     line_clean = line.split('#')[0].split('!')[0].strip()
                     if '=' in line_clean:
                         k, v = map(str.strip, line_clean.split('=', 1))
-                        if k.upper() == 'ISPIN' and v == '2':
+                        if k.upper() == 'ISPIN' and v.split() and v.split()[0].split('(')[0] == '2':
                             parent_has_spin = True
         except Exception:
             pass
@@ -145,8 +146,12 @@ def run_aimd_gradient_workflow(args=None):
         if (root_dir / "vasp_slurm.sh").exists():
             shutil.copy2(root_dir / "vasp_slurm.sh", sub_dir / "vasp_slurm.sh")
 
-        subprocess.run(['vaspkit'], cwd=sub_dir, input="103\n", text=True, capture_output=True)
-        subprocess.run(['vaspkit'], cwd=sub_dir, input="102\n1\n1 1 1\n", text=True, capture_output=True)
+        ok, msg = run_vaspkit(sub_dir, "103\n")
+        if not ok:
+            print(f"  [!] {folder_name}: vaspkit 生成 POTCAR 失败: {msg}")
+        ok, msg = run_vaspkit(sub_dir, "102\n1\n1 1 1\n")
+        if not ok:
+            print(f"  [!] {folder_name}: vaspkit 生成 KPOINTS 失败: {msg}")
 
         if (root_dir / "INCAR").exists():
             shutil.copy2(root_dir / "INCAR", sub_dir / "INCAR")
@@ -198,7 +203,8 @@ def run_aimd_gradient_workflow(args=None):
     print("=" * 90)
 
     # 统一使用 TaskSubmitter 批量提交
-    batch_sub = input("[?] 是否立即向集群批量提交上述所有梯度计算作业？ (y/n, 默认 n): ").strip().lower() or 'n'
-    if batch_sub == 'y':
+    if TaskSubmitter.confirm_submit(
+            "[?] 是否立即向集群批量提交上述所有梯度计算作业？ (y/n, 默认 n): ", default="n"):
         job_queue = [(s_dir.name, s_dir, "AIMD-Grad") for s_dir in generated_folders]
         TaskSubmitter.submit_batch(job_queue, "vasp_slurm.sh")
+    return 0

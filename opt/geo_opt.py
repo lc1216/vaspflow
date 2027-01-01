@@ -3,13 +3,15 @@ import shutil
 from pathlib import Path
 from core import get_fft_grid_from_outcar, smart_modify_incar, parse_poscar
 from .common import apply_vaspkit_kpoints, resolve_metal_smearing, ask_ibrion
+from pathutil import copy_asset, copy_asset_if_nonempty, resolve_target_dir, same_path
 from ui import TaskSubmitter
 
 
 def run_geo_workflow(args=None):
     base_dir = Path(".")
-    target_folder = args[0] if (args and len(args) > 0) else "geo"
-    target_dir = base_dir / target_folder
+    target_dir = resolve_target_dir(args, default_name="geo", base=base_dir)
+    target_folder = target_dir.name if target_dir != base_dir else "."
+    in_place = same_path(target_dir, base_dir)
 
     print("\n" + "=" * 80)
     print(f" ⚙️  VASPFLOW 固定单胞几何优化工作流 -> [ 目标执行区: ./{target_dir.name}/ ]")
@@ -18,7 +20,7 @@ def run_geo_workflow(args=None):
     src_structure = base_dir / "CONTCAR" if (base_dir / "CONTCAR").exists() and (base_dir / "CONTCAR").stat().st_size > 0 else base_dir / "POSCAR"
     if not src_structure.exists() or src_structure.stat().st_size == 0:
         print("[-] VASPFLOW 错误: 当前目录下未检测到任何有效的 POSCAR 或 CONTCAR 引导结构！")
-        return
+        return 1
 
     print("-" * 80)
     print(" 🕹️  VASPFLOW GEO 收敛参数交互向导面板 (直接敲击回车应用默认值)")
@@ -33,13 +35,16 @@ def run_geo_workflow(args=None):
     user_kspace = input("  -> 输入 Gamma 方案下的 K-Spacing 步长 (键入 0 代表锁定单 Gamma 点 1x1x1, 默认 0): ").strip() or "0"
     print("-" * 80)
 
-    target_dir.mkdir(exist_ok=True)
-    shutil.copy2(src_structure, target_dir / "POSCAR")
-    print(f"  [√] 结构资产平移交割完毕: ./{target_dir.name}/POSCAR")
-
-    for f in ["POTCAR", "INCAR", "vasp_slurm.sh"]:
-        if (base_dir / f).exists():
-            shutil.copy2(base_dir / f, target_dir / f)
+    target_dir.mkdir(parents=True, exist_ok=True)
+    if not in_place:
+        copy_asset(src_structure, target_dir / "POSCAR")
+        for f in ["POTCAR", "INCAR", "vasp_slurm.sh"]:
+            copy_asset_if_nonempty(base_dir / f, target_dir / f)
+        print(f"  [√] 结构资产平移交割完毕: ./{target_folder}/POSCAR")
+    else:
+        # 原位模式：不改写母版 POSCAR；仅确保目标目录有可用 POSCAR
+        if copy_asset(src_structure, target_dir / "POSCAR") or (target_dir / "POSCAR").is_file():
+            print("[i] 原位模式：保留当前目录作为目标工作区")
 
     apply_vaspkit_kpoints(target_dir, user_kspace)
     grid = get_fft_grid_from_outcar(".")
@@ -80,6 +85,6 @@ def run_geo_workflow(args=None):
 
     # 统一使用 TaskSubmitter 处理提交
     if (target_dir / "vasp_slurm.sh").exists():
-        sub_choice = input("[?] 是否立即提交 GEO 优化作业？ (y/n, 回车默认 y): ").strip().lower() or 'y'
-        if sub_choice == 'y':
+        if TaskSubmitter.confirm_submit("[?] 是否立即提交 GEO 优化作业？ (y/n, 回车默认 y): "):
             TaskSubmitter.submit_job(target_dir, "vasp_slurm.sh", desc="GEO Optimization")
+    return 0

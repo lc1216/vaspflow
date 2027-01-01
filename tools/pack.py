@@ -589,7 +589,10 @@ def _pack_main(args=None):
     if list_only:
         print("\n[i] --list 只列出，未打包。指定层级与文件即可打包，例如：")
         for d, _dirs, cand in levels:
-            first = sorted(cand.items(), key=lambda kv: (-kv[1], kv[0]))[0][0]
+            ordered = sorted(cand.items(), key=lambda kv: (-kv[1], kv[0]))
+            if not ordered:
+                continue
+            first = ordered[0][0]
             print(f"      python vaspflow.py pack --depth={d} --name={first}")
         print("=" * 92)
         return 0
@@ -805,7 +808,8 @@ def _pack_main(args=None):
           f"（原始合计 {_fmt(_planned)}）")
     _t0 = _time.time()
     _update, _finish = _make_progress(_planned, log=print)
-    with tarfile.open(out, "w:gz", compresslevel=_level) as tf:
+    tf, finalize = _open_tar(out, _mode, _level)
+    try:
         for idx, d in enumerate(dirs):
             for fn in chosen:
                 pth = d / fn
@@ -818,6 +822,8 @@ def _pack_main(args=None):
         for e in extra_files:
             if e.exists():
                 _add_with_progress(tf, e, e.name, _update)
+    finally:
+        finalize()
     _finish()
     print(f"      用时 {_time.time() - _t0:.1f}s")
 

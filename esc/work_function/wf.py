@@ -10,6 +10,8 @@ from pathlib import Path
 from core import parse_poscar, get_fft_grid_from_outcar, smart_modify_incar
 from core import read_poscar_geometry, detect_vacuum_axis
 from ..esc_core import get_inherited_algo
+from external import run_vaspkit
+from pathutil import copy_asset, copy_asset_if_nonempty, same_path
 from ui import TaskSubmitter
 
 
@@ -123,11 +125,15 @@ def run_wf_workflow(args=None):
     src_structure = base_dir / "CONTCAR" if (base_dir / "CONTCAR").exists() and (base_dir / "CONTCAR").stat().st_size > 0 else base_dir / "POSCAR"
     if not src_structure.exists() or src_structure.stat().st_size == 0:
         print("[-] 错误: 当前目录下未检测到有效的 CONTCAR 或 POSCAR 结构资产！")
-        return
+        return 1
 
     target_dir.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(src_structure, target_dir / "POSCAR")
-    print(f"[*] 结构模型载入完成: {src_structure.name} ➡️ ./{target_folder}/POSCAR")
+    if same_path(target_dir, base_dir) and (base_dir / "POSCAR").is_file() \
+            and (base_dir / "POSCAR").stat().st_size > 0:
+        print("[i] 原位模式：保留当前目录的 POSCAR 不变")
+    else:
+        copy_asset(src_structure, target_dir / "POSCAR")
+        print(f"[*] 结构模型载入完成: {src_structure.name} ➡️ ./{target_folder}/POSCAR")
 
     # 2. 读取晶胞与几何（解析走共享内核），自动检测真空层指向轴
     cell, _wf_elements, _wf_counts, coords_cart = read_poscar_geometry(src_structure)
@@ -141,16 +147,16 @@ def run_wf_workflow(args=None):
     # 3. 平移可继承的必要环境资产
     inherited_files = ["INCAR", "POTCAR", "KPOINTS", "vasp_slurm.sh", "CHGCAR"]
     for f in inherited_files:
-        src_f = base_dir / f
-        if src_f.exists() and src_f.stat().st_size > 0:
-            shutil.copy2(src_f, target_dir / f)
+        if copy_asset_if_nonempty(base_dir / f, target_dir / f):
             print(f"  [+] 继承关键运行资产: {f}")
 
     # 若未找到 POTCAR 则调用 vaspkit 生成（同时检查非空，避免残留 0 字节文件抑制生成）
     _potcar = target_dir / "POTCAR"
     if not _potcar.exists() or _potcar.stat().st_size == 0:
         print(f"  [*] 未检测到有效 POTCAR，正在调用 vaspkit 103 生成...")
-        subprocess.run(['vaspkit'], cwd=target_dir, input="103\n", text=True, capture_output=True)
+        ok_pot, msg_pot = run_vaspkit(target_dir, "103\n")
+        if not ok_pot:
+            print(f"  [!] vaspkit 生成 POTCAR 失败: {msg_pot}")
 
     # 4. INCAR 参数覆盖与功函数标签注入
     inherited_algo = get_inherited_algo()
@@ -204,6 +210,6 @@ def run_wf_workflow(args=None):
     # 5. 可选自动派发 Slurm 计算 (统一收归至 TaskSubmitter)
     slurm_script = target_dir / "vasp_slurm.sh"
     if slurm_script.exists():
-        sub_choice = input("\n[?] 是否立即调用 sbatch 提交该作业？ (y/n, 回车默认 y): ").strip().lower() or 'y'
-        if sub_choice == 'y':
+        if TaskSubmitter.confirm_submit("\n[?] 是否立即调用 sbatch 提交该作业？ (y/n, 回车默认 y): "):
             TaskSubmitter.submit_job(target_dir, "vasp_slurm.sh", desc="WF Work Function")
+    return 0

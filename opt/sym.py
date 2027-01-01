@@ -7,12 +7,12 @@ import hashlib
 import subprocess
 from itertools import combinations, permutations
 from pathlib import Path
+from external import run_vaspkit
 
 try:
     from core import parse_poscar, setup_magmom_and_u, smart_modify_incar, TM_DATA
 except ImportError:
-    print("[-] 严重错误: 未能导入 core.py 核心解析模块！")
-    sys.exit(1)
+    raise ImportError("严重错误: 未能导入 core.py 核心解析模块！") from None
 
 try:
     import spglib
@@ -53,8 +53,10 @@ def _run_vaspkit_potcar(tp):
     if shutil.which("vaspkit") is None:
         print("      [!] 未检测到 vaspkit，跳过 POTCAR 生成（请手动放入 POTCAR）。")
         return False
-    subprocess.run(['vaspkit'], cwd=tp, input="103\n", text=True, capture_output=True)
-    return True
+    ok, msg = run_vaspkit(tp, "103\n")
+    if not ok:
+        print(f"      [!] vaspkit 生成 POTCAR 失败: {msg}")
+    return ok
 
 
 def _stage_common_files(base_dir, tp):
@@ -148,8 +150,7 @@ def _prompt_batch_submit(created, master_folder_name, script_name="vasp_slurm.sh
     if len(ready) > 10:
         print(f"    · ...（另有 {len(ready) - 10} 个）")
 
-    ans = input(f"[?] 是否立即批量提交这 {len(ready)} 个作业？ (y/n, 回车默认 y): ").strip().lower() or 'y'
-    if ans in ('n', 'no'):
+    if not TaskSubmitter.confirm_submit(f"[?] 是否立即批量提交这 {len(ready)} 个作业？ (y/n, 回车默认 y): "):
         print("[*] 已跳过提交。之后可自行批量提交：")
         print(f'    for d in ./{master_folder_name}/*/; do (cd "$d" && sbatch {script_name}); done')
         return []

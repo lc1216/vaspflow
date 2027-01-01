@@ -19,6 +19,7 @@ try:
     ASE_AVAILABLE = True
 except ImportError:
     ASE_AVAILABLE = False
+from errors import VaspflowError
 
 from core import smart_modify_incar
 from .common import _node_cpu_total
@@ -86,8 +87,7 @@ def _run_neb2_workflow_impl(args=None, auto_mode=False, n_replicas=7, interp_met
     # 分段模式（供 multi_neb 这类逐段推进的流水线使用）：调用方显式给出本段的
     # 起止结构与输出目录。不传时完全保持原有的 IS/FS + path/ 行为。
     if (is_path is None) != (fs_path is None):
-        print("[-] 错误: is_path 与 fs_path 必须成对提供！")
-        sys.exit(1)
+        raise VaspflowError("错误: is_path 与 fs_path 必须成对提供！")
     explicit_endpoints = (is_path is not None) and (fs_path is not None)
     # 端点/输出先解析成绝对路径，后续所有路径都基于 neb_dir，不再切换工作目录
     resolved_is = Path(is_path).expanduser().resolve() if explicit_endpoints else None
@@ -104,8 +104,7 @@ def _run_neb2_workflow_impl(args=None, auto_mode=False, n_replicas=7, interp_met
         neb_dir = Path(".")
 
     if not neb_dir.exists() or not neb_dir.is_dir():
-        print("[-] 错误: 未检测到有效的 NEB 工作空间！")
-        sys.exit(1)
+        raise VaspflowError("错误: 未检测到有效的 NEB 工作空间！")
 
     print("\n======================================================================================")
     print(f" 🧭 VASPFLOW NEB 工作流 (二): 跨周期路径插值控制台 ➡️ [ 工作域: {neb_dir.resolve()} ]")
@@ -119,8 +118,7 @@ def _run_neb2_workflow_impl(args=None, auto_mode=False, n_replicas=7, interp_met
     else:
         is_dir, fs_dir = neb_dir / "IS", neb_dir / "FS"
         if not is_dir.is_dir() or not fs_dir.is_dir():
-            print("[-] 错误: 工作空间内未检测到标准的端点文件夹 IS 或 FS！")
-            sys.exit(1)
+            raise VaspflowError("错误: 工作空间内未检测到标准的端点文件夹 IS 或 FS！")
 
         _is_cont, _fs_cont = is_dir / "CONTCAR", fs_dir / "CONTCAR"
         is_structure = _is_cont if (_is_cont.exists() and _is_cont.stat().st_size > 0) else (is_dir / "POSCAR")
@@ -128,12 +126,10 @@ def _run_neb2_workflow_impl(args=None, auto_mode=False, n_replicas=7, interp_met
         template_dir = is_dir
 
     if not is_structure.exists() or is_structure.stat().st_size == 0:
-        print(f"[-] 致命错误: 未检测到有效的初态结构 {is_structure.resolve()}！")
-        sys.exit(1)
+        raise VaspflowError(f"致命错误: 未检测到有效的初态结构 {is_structure.resolve()}！")
 
     if not fs_structure.exists() or fs_structure.stat().st_size == 0:
-        print(f"[-] 致命错误: 未检测到有效的末态结构 {fs_structure.resolve()}！")
-        sys.exit(1)
+        raise VaspflowError(f"致命错误: 未检测到有效的末态结构 {fs_structure.resolve()}！")
 
     print(f"  [+] 捕获初态结构资产: {is_structure}")
     print(f"  [+] 捕获末态结构资产: {fs_structure}")

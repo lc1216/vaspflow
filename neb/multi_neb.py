@@ -28,6 +28,8 @@ from .common import (detect_node_resources, recommend_neb_layout,
                      retune_slurm_script, retune_endpoints,
                      retune_existing_scripts, check_neb_script_layout,
                      _node_cpu_total, _node_mem_gb)
+from external import run_vaspkit
+from pathutil import copy_asset_if_nonempty
 from logutil import LogFile
 from ui import TaskSubmitter, job_is_running
 
@@ -165,7 +167,7 @@ def merge_multi_stage_trajectories(stage_dirs, output_traj_file):
         if not atoms_list:
             continue
 
-        start_frame = 1 if idx > 0 else 0
+        start_frame = 1 if (idx > 0 and len(atoms_list) > 1) else 0
         for atom_frame in atoms_list[start_frame:]:
             all_blocks.append(atom_frame)
 
@@ -529,7 +531,6 @@ def run_multi_neb_workflow(args=None):
                 images_arg = None
         elif not a.startswith("-") and a.strip():
             work_name = a.strip()
-            break
     # 当前目录本身已经是 NEB 工作目录（已有 IS/TS_n/FS）时，就地工作，不再套一层
     if len(scan_existing_endpoints(base_dir)) >= 2:
         work_dir = base_dir
@@ -672,6 +673,7 @@ def run_multi_neb_workflow(args=None):
             spring_val, nsw_val, interp_method,
             log_file=log_file,
             neb_gpus=neb_gpus, neb_cpt=neb_cpt,
+            neb_images=n_img,
         )
         print("  [√] 后台守护进程已启动（断点续算）")
         return
@@ -757,6 +759,17 @@ def run_multi_neb_workflow(args=None):
     print("\n[*] 正在生成各端点文件夹并按序提交优化计算...")
     print(f"    [索引对齐] 统一迁移原子锚点: 全局 #{min(global_pts) + 1} (数组槽位 {anchor_slot})；"
           f"各端点仅该原子位置不同，其余原子顺序完全一致。")
+    # 与 neb1 对齐：读取母版 KPOINTS 的 K-Spacing，而不是无条件用 Gamma 1x1x1
+    k_input_val = "0.04"
+    if (base_dir / "KPOINTS").exists():
+        try:
+            with open(base_dir / "KPOINTS", 'r', encoding='utf-8', errors='ignore') as kf:
+                match = re.search(r"K-Spacing(?:.*?):\s*([\d\.]+)", kf.readline(), re.IGNORECASE)
+            if match:
+                k_input_val = match.group(1).strip()
+        except Exception:
+            pass
+
     for s_idx, (sname, current_global) in enumerate(zip(state_names, global_pts)):
         s_dir = root_dir / sname
         s_dir.mkdir(exist_ok=True)
@@ -766,12 +779,19 @@ def run_multi_neb_workflow(args=None):
         ase_write(str(s_dir / "POSCAR"), st_atoms, format="vasp", direct=True)
 
         if (base_dir / "INCAR").exists():
-            shutil.copy2(base_dir / "INCAR", s_dir / "INCAR")
+            copy_asset_if_nonempty(base_dir / "INCAR", s_dir / "INCAR")
         if (base_dir / "vasp_slurm.sh").exists():
-            shutil.copy2(base_dir / "vasp_slurm.sh", s_dir / "vasp_slurm.sh")
+            copy_asset_if_nonempty(base_dir / "vasp_slurm.sh", s_dir / "vasp_slurm.sh")
 
-        subprocess.run(['vaspkit'], cwd=s_dir, input="103\n", text=True, capture_output=True)
-        subprocess.run(['vaspkit'], cwd=s_dir, input="102\n1\n1 1 1\n", text=True, capture_output=True)
+        ok_pot, msg_pot = run_vaspkit(s_dir, "103\n")
+        if not ok_pot:
+            print(f"  [!] {sname}: vaspkit 生成 POTCAR 失败: {msg_pot}")
+        if str(k_input_val).strip() in ["0", "0.0"]:
+            ok_ks, msg_ks = run_vaspkit(s_dir, "102\n1\n1 1 1\n")
+        else:
+            ok_ks, msg_ks = run_vaspkit(s_dir, f"102\n2\n{k_input_val}\n")
+        if not ok_ks:
+            print(f"  [!] {sname}: vaspkit 生成 KPOINTS 失败: {msg_ks}")
 
         p_elements, p_counts, p_has_tm, _, p_only_metals = parse_poscar(s_dir / "POSCAR")
         overrides = {'IBRION': 2, 'NSW': 500, 'ISIF': 2, 'EDIFF': "1E-05", 'EDIFFG': "-3E-02"}
@@ -839,4 +859,5 @@ def run_multi_neb_workflow(args=None):
         log_file=log_file,
         neb_gpus=neb_gpus,
         neb_cpt=neb_cpt,
+        neb_images=n_img,
     )

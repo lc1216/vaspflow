@@ -16,7 +16,11 @@ except ImportError:
     ASE_AVAILABLE = False
 
 from core import smart_modify_incar, parse_poscar, setup_magmom_and_u, TM_DATA, get_fft_grid_from_outcar
+from pathutil import copy_asset_if_nonempty
+from external import run_vaspkit
+from .aimd_core import write_poscar_without_velocity
 from ui import TaskSubmitter, job_is_running, wait_jobs as wait_slurm_jobs
+from errors import VaspflowError
 
 
 
@@ -74,7 +78,7 @@ def _daemon_arrhenius_supervision_loop(arrhenius_dir, opt_jid, temp_list, aimd_p
         if not opt_contcar.exists() or opt_contcar.stat().st_size == 0:
             log.write("[-] [熔断终止] opt/CONTCAR 不存在或为空！结构优化可能异常中断，停止分发 AIMD 计算以保护机时。\n")
             log.flush()
-            sys.exit(1)
+            raise VaspflowError("Arrhenius 缺陷态优化未产出有效 opt/CONTCAR")
 
         log.write(f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] [√] 结构优化顺利完成，提取到高精平衡态 CONTCAR！\n")
         log.write(f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] 阶段 2: 开始为多温区 Arrhenius 阵列部署 AIMD 计算空间...\n")
@@ -86,12 +90,12 @@ def _daemon_arrhenius_supervision_loop(arrhenius_dir, opt_jid, temp_list, aimd_p
             try:
                 t_dir.mkdir(exist_ok=True)
 
-                # 复制结构优化收敛后的 CONTCAR 作为 AIMD 初始 POSCAR
-                shutil.copy2(opt_contcar, t_dir / "POSCAR")
+                # 去掉 CONTCAR 末尾速度块再作为 AIMD 初始 POSCAR（否则 VASP 忽略 TEBEG）
+                if not write_poscar_without_velocity(opt_contcar, t_dir / "POSCAR"):
+                    shutil.copy2(opt_contcar, t_dir / "POSCAR")
 
                 for f in ["POTCAR", "KPOINTS", "vasp_slurm.sh"]:
-                    if (opt_dir / f).exists():
-                        shutil.copy2(opt_dir / f, t_dir / f)
+                    copy_asset_if_nonempty(opt_dir / f, t_dir / f)
 
                 # 注入当前温度下的 AIMD INCAR 控制参数
                 setup_aimd_incar_for_temp(
@@ -212,8 +216,12 @@ def run_arrhenius_workflow(args=None):
         if (root_dir / f).exists():
             shutil.copy2(root_dir / f, opt_dir / f)
 
-    subprocess.run(['vaspkit'], cwd=opt_dir, input="103\n", text=True, capture_output=True)
-    subprocess.run(['vaspkit'], cwd=opt_dir, input="102\n1\n1 1 1\n", text=True, capture_output=True)
+    ok, msg = run_vaspkit(opt_dir, "103\n")
+    if not ok:
+        print(f"  [!] vaspkit 生成 POTCAR 失败: {msg}")
+    ok, msg = run_vaspkit(opt_dir, "102\n1\n1 1 1\n")
+    if not ok:
+        print(f"  [!] vaspkit 生成 KPOINTS 失败: {msg}")
 
     parent_incar = root_dir / "INCAR"
     dest_opt_incar = opt_dir / "INCAR"

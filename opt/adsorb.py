@@ -25,6 +25,8 @@ from .common import (potcar_recommended_encut, read_incar_value,
                      resolve_metal_smearing, ask_ibrion, suggest_ibrion)
 from .surf_opt import (detect_layer_groups, detect_vacuum_axis, find_ancestor_file,
                        write_selective_poscar)
+from external import run_vaspkit
+from pathutil import first_positional, copy_asset, remove_files
 from ui import TaskSubmitter
 
 # 重复执行时需要清空的 VASP 输出（输入文件 POSCAR/INCAR/KPOINTS/POTCAR/脚本不在其列）
@@ -33,11 +35,20 @@ VASP_OUTPUTS = (
     "EIGENVAL", "IBZKPT", "PCDAT", "REPORT", "XDATCAR", "vasprun.xml", "WAVECAR",
 )
 
-# 色散校正选项（VASP 的 IVDW）
+# 旧 INCAR 里可能手写过的色散参数。切换 IVDW 方案（包括关闭色散）时统一注释掉，
+# 避免残留参数（如 LUSE_VDW/BPARAM/A1/A2）与新的 IVDW 方案叠加或冲突。
+VDW_STALE_KEYS = (
+    "LUSE_VDW", "AGGAC", "PARAM1", "PARAM2", "BPARAM", "A_MB", "J_MB",
+    "LVDW_EWALD", "LVDWEXPANSION", "VDW_S6", "VDW_SR", "VDW_A1", "VDW_A2",
+    "VDW_A3", "VDW_C6", "VDW_R0", "VDW_RADIUS", "VDW_D", "VDW_SCALING",
+    "VDW_CNRADIUS", "VDW_C6AU", "VDW_R0AU", "IVDW_NL",
+)
+
+# 色散校正选项（VASP 的 IVDW；与 dispersion.py 的数值含义保持一致）
 VDW_OPTIONS = {
-    "0": (None, "不开启"),
-    "1": (11, "DFT-D3(BJ)  IVDW=11（最常用）"),
-    "2": (12, "DFT-D3      IVDW=12"),
+    "0": (0, "关闭色散校正  IVDW=0"),
+    "1": (12, "DFT-D3(BJ)  IVDW=12（最常用）"),
+    "2": (11, "DFT-D3(zero) IVDW=11"),
     "3": (21, "TS/HI       IVDW=21"),
     "4": (20, "TS          IVDW=20"),
 }
@@ -349,7 +360,7 @@ def guess_ncore_from_slurm(script_path, max_ncore=4):
 def run_adsorb_workflow(args=None):
     """吸附距离扫描主流程。"""
     base_dir = Path(".")
-    target_folder = args[0] if (args and len(args) > 0) else None
+    target_folder = first_positional(args, None)
     out_root = base_dir / target_folder if target_folder else base_dir
 
     print("\n" + "=" * 90)
@@ -362,13 +373,13 @@ def run_adsorb_workflow(args=None):
         src = find_ancestor_file(base_dir, "POSCAR", prefer_parent=True)
     if src is None:
         print("[-] 错误：找不到 POSCAR（当前目录与上级都没有）")
-        return
+        return 1
     print(f"[*] 吸附模型来源: {src}")
 
     cell, elements, counts, cart = read_poscar_geometry(src)
     if cell is None or cart is None:
         print(f"[-] 错误：无法解析结构文件 {src}")
-        return
+        return 1
     total = len(cart)
 
     axis_idx, axis_name, max_gap = detect_vacuum_axis(cell, cart)
@@ -555,14 +566,14 @@ def run_adsorb_workflow(args=None):
     print(f"      [√] {vdw_label}")
 
     # 6) 电子/离子参数（继承母版，必要时覆盖）
-    inherited_incar = find_ancestor_file(base_dir, "INCAR", prefer_parent=True)
+    inherited_incar = find_ancestor_file(base_dir, "INCAR")
     # POTCAR 是**组分绑定**的：必须与当前 POSCAR 的物种严格一致。
     # 只能取当前目录（吸附模型本身）的 POTCAR；没有就稍后用 vaspkit 就地生成。
     # ⚠️ 绝不能用上级干净 slab 的 POTCAR —— 物种数不同会让 VASP 报
     #    "number of potentials on File POTCAR incompatible with number of species"。
     potcar_src = (base_dir / "POTCAR") if (base_dir / "POTCAR").exists() else None
-    kpoints_src = find_ancestor_file(base_dir, "KPOINTS", prefer_parent=True)
-    slurm_src = find_ancestor_file(base_dir, "vasp_slurm.sh", prefer_parent=True)
+    kpoints_src = find_ancestor_file(base_dir, "KPOINTS")
+    slurm_src = find_ancestor_file(base_dir, "vasp_slurm.sh")
 
     parent_lreal = (read_incar_value(inherited_incar, "LREAL") if inherited_incar else None) or "Auto"
     lreal_raw = input(f"\n  [?] LREAL (Auto/.FALSE./.TRUE., 回车沿用 {parent_lreal}): ").strip()
@@ -579,7 +590,11 @@ def run_adsorb_workflow(args=None):
     ediffg_raw = input(f"  [?] EDIFFG（eV/Å，负值为力判据；含 H 建议 -0.01，回车沿用 {parent_ediffg}）: ").strip()
     ediffg_val = ediffg_raw or parent_ediffg
 
-    submit_raw = input("\n  [?] 生成后是否立即批量提交？(y/n, 回车默认 y): ").strip().lower() or "y"
+    if TaskSubmitter.SUBMIT_ENABLED:
+        submit_raw = input("\n  [?] 生成后是否立即批量提交？(y/n, 回车默认 y): ").strip().lower() or "y"
+    else:
+        print("\n  [~] [--no-submit] 生成后不提交作业（跳过提交确认）")
+        submit_raw = "n"
 
     # 6.35) 热启动种子：**只能来自同结构**的密度。
     #   CHGCAR 是与离子构型绑定的实空间电荷密度。母版 001/ 的 CHGCAR 是不含
@@ -660,12 +675,17 @@ def run_adsorb_workflow(args=None):
         # 否则会覆盖输入的 POSCAR（上一个版本这么做过，很危险）
         sub = out_root / f"d{target:.2f}"
         if _overwrite and sub.exists():
-            # 整目录清空重建：旧的 POTCAR 也是组分绑定的（可能是干净 slab 的
-            # 1 物种版本），只删 VASP 输出而保留 POTCAR 会让新作业继续用错文件。
-            try:
-                shutil.rmtree(sub)
-            except OSError as exc:
-                print(f"  [!] 清空 {sub} 失败: {exc}")
+            # 只清理本工具生成的 VASP 输出/输入文件，保留用户放入目录的自定义文件。
+            # 旧 POTCAR 也是组分绑定的（可能是干净 slab 的 1 物种版本），必须一并清掉。
+            generated = tuple(VASP_OUTPUTS) + (
+                "POSCAR", "INCAR", "POTCAR", "KPOINTS", "vasp_slurm.sh", "CONTCAR")
+            remove_files(sub, generated)
+            for pat in ("vasp_*.out", "vasp_*.err"):
+                for pth in sub.glob(pat):
+                    try:
+                        pth.unlink()
+                    except OSError:
+                        pass
         sub.mkdir(parents=True, exist_ok=True)
 
         new_cart = shift_molecule(cart, mol_mask, delta, axis_idx, _dx, _dy)
@@ -684,18 +704,16 @@ def run_adsorb_workflow(args=None):
 
         # KPOINTS / vasp_slurm.sh 继承（这两个与组分无关）
         for name, srcdir in (("KPOINTS", kpoints_src), ("vasp_slurm.sh", slurm_src)):
-            if srcdir is not None and Path(srcdir).resolve() != (sub / name).resolve():
-                shutil.copy2(srcdir, sub / name)
+            if srcdir is not None:
+                copy_asset(srcdir, sub / name)
 
         # POTCAR：只能来自同结构，否则就地用 vaspkit(103) 生成，并校验物种数
         # POTCAR 一律在目标目录用 vaspkit(103) 生成 —— 它是组分绑定的，
         # 复制上级的（可能是干净 slab 的 1 物种版本）会直接让作业失败。
         potcar_dst = sub / "POTCAR"
-        try:
-            subprocess.run(["vaspkit"], cwd=sub, input="103\n", text=True,
-                           capture_output=True, timeout=180)
-        except Exception as exc:
-            print(f"  [!] 调用 vaspkit 生成 POTCAR 失败: {exc}")
+        ok_pot, msg_pot = run_vaspkit(sub, "103\n", timeout=180)
+        if not ok_pot:
+            print(f"  [!] 调用 vaspkit 生成 POTCAR 失败: {msg_pot}")
         # 统计 POTCAR 里的物种数：优先数 TITEL（标准写法），退化时数 PAW 头
         def _count_species(text):
             lines = text.splitlines()
@@ -779,8 +797,10 @@ def run_adsorb_workflow(args=None):
             print(f"  [!] 所有 {total} 个原子都被固定（零自由度）-> 自动改为单点计算"
                   f"（IBRION=-1, NSW=0）")
 
-        smart_modify_incar(incar_dst, overrides,
-                           to_disable=["LDIPOL", "IDIPOL"] if _ads_metal_substrate else [])
+        _to_disable = list(VDW_STALE_KEYS) if ivdw is not None else []
+        if _ads_metal_substrate:
+            _to_disable.extend(["LDIPOL", "IDIPOL"])
+        smart_modify_incar(incar_dst, overrides, to_disable=_to_disable)
         made.append((target, sub))
         print(f"\n  [√] 已生成 {sub}/  （距离 {target:.3f} Å，分子平移 {delta:+.3f} Å，"
               f"固定 {sum(fixed_mask)}/{total} 个原子，IVDW={ivdw}）")
@@ -790,15 +810,23 @@ def run_adsorb_workflow(args=None):
     # 8) 批量提交
     if submit_raw == "y":
         jobs = []
+        failed = []
         for target, sub in made:
             script = sub / "vasp_slurm.sh"
             if not script.exists():
                 print(f"  [!] {sub} 缺少 vasp_slurm.sh，跳过提交")
+                failed.append(sub.name)
                 continue
             job_id = TaskSubmitter.submit_job(sub, "vasp_slurm.sh",
                                               desc=f"Adsorb d={target:.2f}A")
-            jobs.append((target, sub.name, job_id))
+            if job_id:
+                jobs.append((target, sub.name, job_id))
+            else:
+                failed.append(sub.name)
         if jobs:
             print(f"\n[√] 已提交 {len(jobs)} 个作业：")
             for target, name, jid in jobs:
                 print(f"    · {name:<12s} d={target:.2f} Å  -> Job {jid}")
+        if failed:
+            print(f"  [-] {len(failed)} 个目录未提交成功（自检拦截/调度失败），见上方输出: {', '.join(failed[:8])}")
+    return 0

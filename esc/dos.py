@@ -6,9 +6,12 @@ import time
 import shutil
 import subprocess
 from pathlib import Path
-from core import get_fft_grid_from_outcar, smart_modify_incar, parse_poscar, get_inherited_algo
+from core import get_fft_grid_from_outcar, smart_modify_incar, parse_poscar, get_inherited_algo, read_poscar_geometry
+from external import run_vaspkit
+from pathutil import copy_asset, copy_asset_if_nonempty, same_path
 from ui import TaskSubmitter, job_is_running
 from .batch import is_batch_args, _force_flag
+from errors import VaspflowError
 
 # =========================================================================
 # 常量定义与公共工具函数
@@ -246,13 +249,13 @@ def execute_dos_post_processing(dos_dir: Path, target_summary_dir: Path, log=Non
 
     need_vaspkit = force or not _vaspkit_pdos_files(dos_dir) or not _has_content(dos_dir / "BAND.dat")
     if need_vaspkit:
-        if shutil.which("vaspkit") is None:
-            # 离线/未装 vaspkit 时不假装成功：跳过外部程序，仍做已有产物的融合与归集
-            log_print("[!] 未检测到 vaspkit 可执行文件，跳过 113/211；只做已有产物的融合与归集。")
-        else:
-            log_print(f"[*] 正在目录 [{dos_dir.resolve()}] 激活 VASPKIT 全自动数据提取流...")
-            subprocess.run(['vaspkit'], cwd=dos_dir, input="11\n113\n", text=True, capture_output=True)
-            subprocess.run(['vaspkit'], cwd=dos_dir, input="21\n211\n", text=True, capture_output=True)
+        log_print(f"[*] 正在目录 [{dos_dir.resolve()}] 激活 VASPKIT 全自动数据提取流...")
+        ok1, msg1 = run_vaspkit(dos_dir, "11\n113\n")
+        if not ok1:
+            log_print(f"[!] vaspkit 113/元素级 PDOS 提取失败: {msg1}；继续尝试能带提取并归集已有产物。")
+        ok2, msg2 = run_vaspkit(dos_dir, "21\n211\n")
+        if not ok2:
+            log_print(f"[!] vaspkit 211/能带提取失败: {msg2}；继续归集已有产物。")
     else:
         log_print("[·] 元素级 PDOS 与 BAND.dat 已存在，跳过 vaspkit 调用（--force 可强制重跑）。")
 
@@ -364,22 +367,27 @@ def _daemon_dos_listener(base_container_dir: Path, target_folder_name: str, job_
 def _execute_single_dos(source_dir: Path, target_folder_name='dos'):
     """在指定的单个计算目录下构建 DOS 静态环境并统一通过 TaskSubmitter 提交"""
     tp = source_dir / target_folder_name
-    tp.mkdir(exist_ok=True)
+    tp.mkdir(parents=True, exist_ok=True)
 
-    # 1. 复制静态计算基础资产
+    # 1. 复制静态计算基础资产（安全拷贝：target 与 source 同一目录时跳过）
     for f in ["KPOINTS", "WAVECAR", "CHGCAR", "INCAR", "vasp_slurm.sh", "POTCAR"]:
-        src_f = source_dir / f
-        if src_f.exists() and src_f.stat().st_size > 0:
-            shutil.copy2(src_f, tp / f)
+        copy_asset_if_nonempty(source_dir / f, tp / f)
 
-    # 2. 结构文件优先选用已收敛的 CONTCAR
-    shutil.copy2(source_dir / "CONTCAR", tp / "POSCAR")
+    # 2. 结构文件优先选用已收敛的 CONTCAR（原位目标时不要用 CONTCAR 覆盖 POSCAR）
+    if not same_path(tp, source_dir):
+        copy_asset(source_dir / "CONTCAR", tp / "POSCAR")
 
     # 3. 调用 vaspkit 生成高密 DOS K 网格 (03 -> 302)
     if shutil.which("vaspkit") is not None:
-        subprocess.run(['vaspkit'], cwd=tp, input="03\n302\n", text=True, capture_output=True)
-        if (tp / "KPATH.in").exists():
-            shutil.move(tp / "KPATH.in", tp / "KPOINTS")
+        ok_vk, msg_vk = run_vaspkit(tp, "03\n302\n")
+        if ok_vk and (tp / "KPATH.in").exists():
+            copy_asset(tp / "KPATH.in", tp / "KPOINTS")
+            try:
+                (tp / "KPATH.in").unlink()
+            except OSError:
+                pass
+        elif not ok_vk:
+            print(f"  [!] vaspkit 生成高密 DOS K 网格失败: {msg_vk}")
     else:
         print("  [!] 未检测到 vaspkit，跳过高密 DOS K 网格生成（沿用母版 KPOINTS）。")
 
@@ -499,10 +507,14 @@ def _run_dos_batch(container: Path, target_dir_name='dos', explicit=False, force
         print("\n[*] 全部子目录均已完成，本次不提交任何作业，只做后处理与归集。")
 
     print("-" * 80)
-    confirm = input(f"[?] 确认处理上述 {len(ready_dirs)} 个子目录"
-                    f"（待提交 {len(todo)} 个，已完成只归集 {len(pre_done)} 个），"
-                    f"汇总至 {cname}/{collect_name}/ ? [Y/n]: "
-                    ).strip().lower()
+    if TaskSubmitter.SUBMIT_ENABLED:
+        confirm = input(f"[?] 确认处理上述 {len(ready_dirs)} 个子目录"
+                        f"（待提交 {len(todo)} 个，已完成只归集 {len(pre_done)} 个），"
+                        f"汇总至 {cname}/{collect_name}/ ? [Y/n]: "
+                        ).strip().lower()
+    else:
+        print("  [~] [--no-submit] 跳过确认，按默认 Y 继续归集/演练。")
+        confirm = "y"
     if confirm in ['n', 'no']:
         print("[-] 操作已取消。")
         return
@@ -663,19 +675,9 @@ def _get_efermi_and_nbands(outcar_path="OUTCAR"):
     return efermi, nbands
 
 def _get_lattice_from_poscar(poscar_path="POSCAR"):
-    """读取 POSCAR 的真实笛卡尔晶格基矢"""
-    if not Path(poscar_path).exists():
-        return None
-    try:
-        with open(poscar_path, 'r', encoding='utf-8', errors='ignore') as f:
-            lines = [l.strip() for l in f if l.strip()]
-        scale = float(lines[1])
-        lat = []
-        for i in range(2, 5):
-            lat.append([float(x) * scale for x in lines[i].split()[:3]])
-        return lat
-    except Exception:
-        return None
+    """读取 POSCAR 的笛卡尔晶格基矢（复用 core 统一内核）"""
+    cell, _elements, _counts, _cart = read_poscar_geometry(poscar_path)
+    return cell.tolist() if cell is not None else None
 
 def _get_kgrid_from_kpoints(kpoints_path="KPOINTS"):
     """从 KPOINTS 读取规则网格尺寸 (N1, N2, N3)"""
@@ -854,8 +856,7 @@ def run_dos_90_workflow(args):
         shutil.copy2("POSCAR", tp / "POSCAR")
         source_poscar = "POSCAR"
     else:
-        print("[-] 错误: 当前目录缺失结构文件 (POSCAR/CONTCAR)！")
-        sys.exit(1)
+        raise VaspflowError("错误: 当前目录缺失结构文件 (POSCAR/CONTCAR)！")
 
     # 3. 稳健解析元素信息
     poscar_res = parse_poscar(source_poscar)

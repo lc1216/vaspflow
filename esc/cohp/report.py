@@ -193,18 +193,31 @@ def build_plot_dat(car_path, dat_path, nbonds=None):
             avg = sum(data.bonds[n][k] for n in names) / max(1, len(names))
             vals = [avg] + [data.bonds[n][k] for n in names]
             f.write(f"{data.energies[k]:16.6f}  " + "  ".join(f"{v:16.6f}" for v in vals) + "\n")
-    # 顺带把 ICOHP 表写出来（分面图要用）
-    pairs = Path(dat_path).parent / "cohp_pairs.csv"
-    try:
-        with open(pairs, "w", encoding="utf-8", newline="") as f:
-            import csv as _csv
-            w = _csv.writer(f)
-            w.writerow(["atom1", "atom2", "distance", "ICOHP"])
-            for n in names:
-                a, _, b = n.partition("-")
-                w.writerow([a, b, "", f"{data.icohp[n]:.6f}"])
-    except OSError:
-        pass
+    # 按曲线类型写各自的积分表：COHP→cohp_pairs.csv(ICOHP)、
+    # COOP→coop_pairs.csv(ICOP)、COBI→cobi_pairs.csv(ICOBI)。
+    # 旧实现把三种曲线都写到 cohp_pairs.csv，自动后处理循环里后写的会覆盖先写的。
+    kind_info = None
+    upper_name = car_path.name.upper()
+    for prefix, csv_name, kind in (
+            ("COHPCAR", "cohp_pairs.csv", "ICOHP"),
+            ("COOPCAR", "coop_pairs.csv", "ICOP"),
+            ("COBICAR", "cobi_pairs.csv", "ICOBI")):
+        if upper_name.startswith(prefix):
+            kind_info = (csv_name, kind)
+            break
+    if kind_info is not None:
+        csv_name, kind = kind_info
+        pairs = Path(dat_path).parent / csv_name
+        try:
+            with open(pairs, "w", encoding="utf-8", newline="") as f:
+                import csv as _csv
+                w = _csv.writer(f)
+                w.writerow(["atom1", "atom2", "distance", kind])
+                for n in names:
+                    a, _, b = n.partition("-")
+                    w.writerow([a, b, "", f"{data.icohp[n]:.6f}"])
+        except OSError:
+            pass
     return dat_path, len(names)
 
 

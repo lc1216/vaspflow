@@ -6,8 +6,9 @@
 
 ```bash
 python vaspflow.py cpu          # 生成 CPU 版 vasp_slurm.sh
-python vaspflow.py opt          # 结构优化（自动 INCAR/MAGMOM/U）
-python vaspflow.py esc          # 电子结构：DOS / 能带 / 功函数 / 电荷差分 …
+python vaspflow.py cell         # 变胞结构优化（ISIF=3）
+python vaspflow.py geo          # 固定单胞几何优化
+python vaspflow.py defect       # 缺陷/掺杂位点生成
 python vaspflow.py neb multi    # 多段连续迁移 NEB
 python vaspflow.py cohp compare # 两个结构的 COHP 对比（LOBSTER）
 python vaspflow.py check gpu    # 服务器 GPU 占用一览
@@ -18,7 +19,7 @@ python vaspflow.py check gpu    # 服务器 GPU 占用一览
 | 模块 | 能力 |
 |---|---|
 | **提交与脚本** | `cpu` / `gpu` / `vtst` / `w90` 四类模板；自动探测节点 CPU/GPU/内存给出推荐配置；`pack` 层级打包 |
-| **结构优化** | `opt` / `sym` / `defect_opt`：固定底层、对称性、缺陷/掺杂位点生成 |
+| **结构优化** | `cell` / `geo` / `surf` / `sym` / `defect`：固定底层、对称性、缺陷/掺杂位点生成 |
 | **电子结构 (esc)** | DOS、能带、功函数、电荷密度差分（`cdd`，支持表面/掺杂/**分子识别**）、Bader、COHP（LOBSTER）、禁带、BCA 等 |
 | **NEB** | `neb` 单段自动流程（IS/FS 收敛门禁）、`neb multi` 多段连续迁移（逐段门禁 + 断点续算） |
 | **AIMD** | 分子动力学提交与轨迹分析 |
@@ -51,7 +52,7 @@ conda activate vasp
 
 ## 机器配置
 
-把 `conf/vaspflow.conf.example.json` 复制到 `~/.config/vaspflow/vaspflow.conf.json`（或 `~/.vaspflow.json`）后按本机情况修改：
+把 `conf/vaspflow.conf.example.json` 复制到 `~/.config/vaspflow/vaspflow.conf.json`（或用环境变量 `VASPFLOW_MACHINE_CONFIG` 指定路径）后按本机情况修改：
 
 ```json
 {
@@ -66,7 +67,7 @@ conda activate vasp
 }
 ```
 
-不提供配置文件也能用，此时沿用母版脚本里的路径与设置。
+不提供配置文件也能用，此时沿用母版脚本里的路径与设置。外部工具（LOBSTER / Bader / chgsum）的配置保存在 `~/.vaspflow.json`（由 `setup` 管理），与机器配置 `vaspflow.conf.json` 是两份独立文件。
 
 外部工具（LOBSTER / Bader / chgsum）用：
 
@@ -78,7 +79,6 @@ python vaspflow.py setup
 
 ```bash
 python vaspflow.py help                  # 一级帮助
-python vaspflow.py esc                   # 电子结构子命令
 python vaspflow.py neb multi <目录名>     # 多段 NEB，默认输出到 neb_multi/
 python vaspflow.py cdd --task=molecule --formula=H2O
 python vaspflow.py check slurm --all
@@ -92,8 +92,12 @@ python vaspflow.py status <目录>          # 扫目录看是否算完
 ```
 vaspflow.py           入口与命令路由
 core.py               POSCAR/CONTCAR/INCAR 基础操作
-checks/               输入自检（check/checkinp.py）
+check/                输入自检（check/checkinp.py）与资源检查
 ui.py                 TaskSubmitter：唯一的 sbatch 入口
+pathutil.py           统一的路径解析与安全文件拷贝
+external.py           外部工具（vaspkit 等）调用封装
+errors.py             VaspflowError：库层统一的可报告错误（由 CLI 入口转为退出码）
+vasp_output.py        通用 VASP 输出解析（能量/收敛/组分）
 slurm_gen.py          唯一的脚本生成器
 opt/  esc/  neb/  aimd/  conv/  model/   各计算类型
 tools/                pack、setup 等辅助命令
@@ -104,7 +108,7 @@ docs/                 help.md、commands.md
 ## 自检
 
 ```bash
-python -m unittest discover -s tests -v    # 单元测试（29 项）
+python -m unittest discover -s tests -v    # 单元测试
 python samples/make_samples.py             # 生成样例数据
 python samples/run_samples.py              # 期望：通过 42 项，失败 0 项
 ```

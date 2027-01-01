@@ -18,7 +18,7 @@ import time
 from pathlib import Path
 
 import core
-from conv import sym_energy
+import vasp_output
 
 REPORT_NAME = "SYM_REPORT.txt"
 STABLE_NAME = "STABLE_CONTCAR"
@@ -103,7 +103,7 @@ def scan_results(master) -> list:
             status = "完成(静态)" if static else "结束未收敛"
         else:
             status = _STATUS_LABEL.get(state, str(state))
-        src, einfo = sym_energy.find_energy_source(d)
+        src, einfo = vasp_output.find_energy_source(d)
         toten = sigma0 = encut = None
         n_steps = info.get("ionic_steps", 0) or 0
         if isinstance(einfo, dict):
@@ -117,7 +117,7 @@ def scan_results(master) -> list:
         rows.append({
             "name": d.name,
             "dir": d,
-            "comp": sym_energy.read_composition(d),
+            "comp": vasp_output.read_composition(d),
             "toten": toten if finished else None,
             "sigma0": sigma0 if finished else None,
             "encut": encut,

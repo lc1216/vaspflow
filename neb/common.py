@@ -109,10 +109,15 @@ def retune_slurm_script(script, ntasks, cpus_per_task=None, gpus=None, cores=Non
 
     out, insert_at = [], None
     for line in lines:
-        if pat_ntasks.match(line) or pat_cpus.match(line) or pat_gres.match(line) or pat_mem.match(line):
+        drop_mem = (mem_gb is not None) and pat_mem.match(line)
+        if pat_ntasks.match(line) or pat_cpus.match(line) or pat_gres.match(line) or drop_mem:
             if insert_at is None:
                 insert_at = len(out)          # 记住第一条资源行的位置
-            continue                          # 全部丢弃，稍后统一插入
+            continue                          # 丢弃旧资源行，稍后统一插入
+        if pat_mem.match(line):
+            # 调用方没给新 mem_gb 时保留原有 --mem/--mem-per-cpu，不能静默删掉
+            out.append(line)
+            continue
         # mpirun：核数统一成 $SLURM_NTASKS，并改成「每 rank 绑一张卡」的包装。
         # 脚本级 export 只执行一次、被所有 rank 继承 -> 全挤 device 0（GPU0 显存爆满、其它卡空闲）。
         if re.match(r"^\s*(mpirun|srun)\b", line):

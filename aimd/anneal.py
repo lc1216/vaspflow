@@ -8,7 +8,11 @@ import subprocess
 from pathlib import Path
 
 from core import smart_modify_incar, parse_poscar, setup_magmom_and_u, TM_DATA
+from pathutil import copy_asset_if_nonempty
+from external import run_vaspkit
+from .aimd_core import write_poscar_without_velocity
 from ui import TaskSubmitter, job_is_running, wait_jobs as wait_slurm_jobs
+from errors import VaspflowError
 
 
 
@@ -56,7 +60,7 @@ def setup_aimd_incar(src_incar, dest_incar, poscar_path, tebeg, teend, nsw, poti
                 line_clean = line.split('#')[0].split('!')[0].strip()
                 if '=' in line_clean:
                     k, v = map(str.strip, line_clean.split('=', 1))
-                    if k.upper() == 'ISPIN' and v == '2':
+                    if k.upper() == 'ISPIN' and v.split() and v.split()[0].split('(')[0] == '2':
                         parent_has_spin = True
     except Exception:
         pass
@@ -150,18 +154,18 @@ def _daemon_aimd_anneal_loop(anneal_dir, heat_jid, cool_params, log_file_path=No
         if not heat_contcar.exists() or heat_contcar.stat().st_size == 0:
             log.write("[-] [熔断错误] heat/CONTCAR 缺失或为空，升温阶段异常终止！守护程序退出。\n")
             log.flush()
-            sys.exit(1)
+            raise VaspflowError("AIMD 退火升温阶段异常终止：heat/CONTCAR 缺失或为空")
 
         log.write(f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] [√] 升温阶段顺利完工，提取到有效 CONTCAR 资产！\n")
         log.write(f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] 阶段 2: 部署降温退火环境并派发任务...\n")
         log.flush()
 
         cool_dir.mkdir(exist_ok=True)
-        shutil.copy2(heat_contcar, cool_dir / "POSCAR")
+        if not write_poscar_without_velocity(heat_contcar, cool_dir / "POSCAR"):
+            shutil.copy2(heat_contcar, cool_dir / "POSCAR")
 
         for f in ["POTCAR", "KPOINTS", "vasp_slurm.sh"]:
-            if (heat_dir / f).exists():
-                shutil.copy2(heat_dir / f, cool_dir / f)
+            copy_asset_if_nonempty(heat_dir / f, cool_dir / f)
 
         t_heat = cool_params['t_heat']
         t_cool = cool_params['t_cool']
@@ -186,7 +190,7 @@ def _daemon_aimd_anneal_loop(anneal_dir, heat_jid, cool_params, log_file_path=No
         if not cool_jid:
             log.write(f"[-] 降温任务提交失败！\n")
             log.flush()
-            sys.exit(1)
+            raise VaspflowError("AIMD 退火降温任务提交失败")
 
         log.write(f"    [+] 降温作业派发成功: Job ID {cool_jid}，进入静默轮询...\n")
         log.flush()
@@ -263,15 +267,19 @@ def run_anneal_workflow(args=None):
     print("-" * 70)
 
     heat_dir = anneal_dir / "heat"
-    heat_dir.mkdir(exist_ok=True)
-    shutil.copy2(src_poscar, heat_dir / "POSCAR")
+    heat_dir.mkdir(parents=True, exist_ok=True)
+    if not write_poscar_without_velocity(src_poscar, heat_dir / "POSCAR"):
+        shutil.copy2(src_poscar, heat_dir / "POSCAR")
 
     for f in ["vasp_slurm.sh"]:
-        if (root_dir / f).exists():
-            shutil.copy2(root_dir / f, heat_dir / f)
+        copy_asset_if_nonempty(root_dir / f, heat_dir / f)
 
-    subprocess.run(['vaspkit'], cwd=heat_dir, input="103\n", text=True, capture_output=True)
-    subprocess.run(['vaspkit'], cwd=heat_dir, input="102\n1\n1 1 1\n", text=True, capture_output=True)
+    ok, msg = run_vaspkit(heat_dir, "103\n")
+    if not ok:
+        print(f"  [!] vaspkit 生成 POTCAR 失败: {msg}")
+    ok, msg = run_vaspkit(heat_dir, "102\n1\n1 1 1\n")
+    if not ok:
+        print(f"  [!] vaspkit 生成 KPOINTS 失败: {msg}")
 
     setup_aimd_incar(
         src_incar=root_dir / "INCAR",

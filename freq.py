@@ -13,8 +13,9 @@ try:
 except ImportError:
     ASE_AVAILABLE = False
 
-from core import parse_poscar, get_fft_grid_from_outcar, smart_modify_incar
-from esc.esc_core import get_inherited_algo
+from core import (parse_poscar, get_fft_grid_from_outcar, smart_modify_incar,
+                  get_inherited_algo)
+from external import run_vaspkit
 from ui import TaskSubmitter
 
 
@@ -201,7 +202,9 @@ def run_freq_workflow(args=None):
             shutil.copy2(base_dir / f, target_dir / f)
 
     if not (target_dir / "POTCAR").exists():
-        subprocess.run(['vaspkit'], cwd=target_dir, input="103\n", text=True, capture_output=True)
+        ok, msg = run_vaspkit(target_dir, "103\n")
+        if not ok:
+            print(f"  [!] vaspkit 生成 POTCAR 失败: {msg}")
 
     dest_incar = target_dir / "INCAR"
     if (base_dir / "INCAR").exists():
@@ -244,6 +247,6 @@ def run_freq_workflow(args=None):
     # 统一使用 TaskSubmitter 提交
     slurm_script = target_dir / "vasp_slurm.sh"
     if slurm_script.exists():
-        sub_choice = input("\n[?] 是否立即调用 sbatch 提交该作业？ (y/n, 回车默认 y): ").strip().lower() or 'y'
-        if sub_choice == 'y':
+        if TaskSubmitter.confirm_submit("\n[?] 是否立即调用 sbatch 提交该作业？ (y/n, 回车默认 y): "):
             TaskSubmitter.submit_job(target_dir, "vasp_slurm.sh", desc="Frequency Calculation")
+    return 0

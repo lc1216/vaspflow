@@ -8,12 +8,11 @@ import subprocess
 import numpy as np
 from pathlib import Path
 
-from core import parse_poscar, TM_DATA, smart_modify_incar
+from core import parse_poscar, TM_DATA, smart_modify_incar, read_poscar_full
 from ..pdos_common import read_poscar_geometry
 from ui import TaskSubmitter
 from ..esc_core import get_inherited_algo
-
-LOBSTER_PATH_FALLBACK = "/home/user/conda3/lobster-6.0.0/lobster-6.0.0"
+from config import TOOLS as _TOOL_SPECS, resolve as _resolve
 
 
 def parse_lobster_curve_to_plot_dat(lobster_car_path: Path, output_dat_path: Path, bond_mapping_file: Path = None):
@@ -124,53 +123,25 @@ def parse_lobster_curve_to_plot_dat(lobster_car_path: Path, output_dat_path: Pat
     return True
 
 
-LOBSTER_CANDIDATE_GLOBS = (
-    # 官方 zip 解压后：外层 lobster-6.0.0/，里面直接是名为 lobster-6.0.0 的可执行文件
-    "~/vasp/lobster-*/lobster-*",
-    "~/lobster-*/lobster-*",
-    "~/vasp/lobster-*/lobster-*/bin/lobster",
-    "~/vasp/lobster-*/lobster-*/lobster",
-    "~/vasp/lobster-*/lobster-*/bin/lobster-*",
-    "~/vasp/lobster-*/lobster-*/lobster.x",
-    "~/vasp/lobster-*/bin/lobster",
-    "~/vasp/lobster-*/lobster",
-    "~/lobster-*/lobster-*/bin/lobster",
-    "~/lobster-*/lobster-*/lobster",
-    "~/lobster-*/bin/lobster",
-    "~/opt/lobster*/bin/lobster",
-    "~/opt/lobster*/lobster",
-    "~/software/lobster*/bin/lobster",
-)
+def ensure_lobster_available():
+    """确保 lobster 可执行：统一走 config 的工具登记表（环境变量/配置/PATH/常见位置）。
 
-
-def _lobster_candidates():
-    """按优先级列出可能的 lobster 可执行文件。"""
-    out = []
+    唯一补充：config 只接受已具备可执行位的文件，这里对 $LOBSTER_BIN 与登记表里的
+    常见安装位置尝试自动 chmod +x，避免用户解压后忘记赋权。
+    """
+    got = _resolve("lobster")
+    if got and got != "lobster":
+        return got
+    candidates = []
     env_bin = os.environ.get("LOBSTER_BIN")
     if env_bin:
-        out.append(Path(env_bin).expanduser())
-    for pat in LOBSTER_CANDIDATE_GLOBS:
+        candidates.append(Path(env_bin).expanduser())
+    for pat in (_TOOL_SPECS.get("lobster", {}).get("globs") or ()):
         try:
-            out.extend(sorted(Path(p).expanduser() for p in glob.glob(pat)))
+            candidates.extend(sorted(Path(p).expanduser() for p in glob.glob(pat)))
         except Exception:
             continue
-    out.append(Path(LOBSTER_PATH_FALLBACK))
-    return out
-
-
-def ensure_lobster_available():
-    """确保 lobster 可执行：setup 配置 -> PATH -> $LOBSTER_BIN -> 常见解压位置。"""
-    try:
-        from config import resolve as _resolve
-        got = _resolve("lobster")
-        if got and got != "lobster":
-            return got
-    except Exception:
-        pass
-    if shutil.which("lobster"):
-        return shutil.which("lobster")
-
-    for cand in _lobster_candidates():
+    for cand in candidates:
         if not cand.is_file():
             continue
         try:
@@ -184,7 +155,7 @@ def ensure_lobster_available():
     print("  [!] 没找到 lobster 可执行文件。已尝试：")
     print("        PATH 里的 lobster")
     print("        $LOBSTER_BIN")
-    for pat in LOBSTER_CANDIDATE_GLOBS[:5]:
+    for pat in (_TOOL_SPECS.get("lobster", {}).get("globs") or ())[:5]:
         print(f"        {pat}")
     print("      解压后请 chmod +x，并 export PATH=.../bin:$PATH 或设 LOBSTER_BIN")
     return "lobster"
@@ -518,6 +489,13 @@ def required_bands(lobsterin_path, elements, counts):
 def create_lobster_slurm_script(target_dir, lobster_bin, lobster_cores):
     """生成 LOBSTER 专用提交脚本 + 后处理脚本 post_lobster.py。"""
     target_dir = Path(target_dir)
+    try:
+        from slurm_gen import _load_config, _apply_machine_profile
+        cfg = _load_config(verbose=False) or {}
+    except Exception:
+        cfg = {}
+        _apply_machine_profile = lambda text, script_type="cpu": text
+    lobster_mem = cfg.get("lobster_mem") or "350G"
     post_py = target_dir / "post_lobster.py"
     post_py.write_text(
         POST_SCRIPT.replace("{root}", str(_vaspflow_root())), encoding="utf-8")
@@ -533,7 +511,7 @@ def create_lobster_slurm_script(target_dir, lobster_bin, lobster_cores):
 #SBATCH -A slurm1               # 账户/项目名
 #SBATCH -N 1                    # 节点数
 #SBATCH --ntasks-per-node={lobster_cores}    # LOBSTER 最优线程数
-#SBATCH --mem=350G              # 内存限制
+#SBATCH --mem={lobster_mem}              # 内存限制
 #SBATCH -t 72:00:00             # 最大运行时间
 #SBATCH -J lobster_calc         # 作业名称
 #SBATCH -o lobster_%j.out       # 标准输出
@@ -597,6 +575,8 @@ fi
 
 echo "Done. 结果: COHPCAR.lobster / COOPCAR.lobster / COBI_CAR 与 *_PLOT_DATA.dat"
 """
+    # 统一应用当前机器配置（分区 / 账户 / 墙钟 / 环境 prelude）
+    content = _apply_machine_profile(content, "cpu")
     slurm_file.write_text(content, encoding="utf-8")
     slurm_file.chmod(0o755)
     return slurm_file
@@ -616,7 +596,7 @@ def run_cohp_workflow(args=None):
     src_structure = base_dir / "CONTCAR" if (base_dir / "CONTCAR").exists() and (base_dir / "CONTCAR").stat().st_size > 0 else base_dir / "POSCAR"
     if not src_structure.exists() or src_structure.stat().st_size == 0:
         print("[-] 错误: 当前目录下未检测到任何有效的 CONTCAR 或 POSCAR 结构资产！")
-        return
+        return 1
 
     cell, elements, counts, coords, atom_labels, atom_symbols = parse_structure_geometry(src_structure)
     label_to_idx = {label.lower(): idx for idx, label in enumerate(atom_labels)}
@@ -797,8 +777,8 @@ def run_cohp_workflow(args=None):
         print("    想要更可靠的 COHP，建议至少 3x3x3 或按 KSPACING≈0.25 Å⁻¹ 加密")
         ans = input("  [?] 是否自动改成 k 网格？(y/n, 回车默认 n): ").strip().lower() or "n"
         if ans == "y":
-            geom = _read_poscar_full(tp / "POSCAR")
-            cell = geom[1] if geom else None
+            geom = read_poscar_full(tp / "POSCAR")
+            cell = geom["lattice"] if geom else None
             mesh = _kmesh_from_cell(cell) if cell is not None else None
             if mesh:
                 (tp / "KPOINTS").write_text(
@@ -870,6 +850,7 @@ def run_cohp_workflow(args=None):
 
     # 必须走 TaskSubmitter：否则 --no-submit 演练模式拦不住这里的直接 sbatch
     vasp_job_id = TaskSubmitter.submit_job(tp, "vasp_slurm.sh", desc="COHP VASP 静态自洽")
+    lobster_jid = None
 
     if vasp_job_id:
         lobster_jid = TaskSubmitter.submit_dependent_job(
@@ -883,3 +864,7 @@ def run_cohp_workflow(args=None):
             print(f"     💡 完工后将自动生成作图数据: {', '.join([s.replace('.lobster', '_PLOT_DATA.dat') for s in status_tags])}")
     else:
         print("  [-] 未能提交 VASP 作业（或处于 --no-submit 模式），请手动提交: cd cohp && sbatch vasp_slurm.sh")
+
+    if not TaskSubmitter.SUBMIT_ENABLED:
+        return 0
+    return 0 if (vasp_job_id and lobster_jid) else 1

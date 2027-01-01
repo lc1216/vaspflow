@@ -3,39 +3,20 @@ import re
 import shutil
 import subprocess
 from pathlib import Path
-from core import parse_poscar, setup_magmom_and_u, smart_modify_incar, TM_DATA
+from core import (parse_poscar, setup_magmom_and_u, smart_modify_incar, TM_DATA,
+                  read_incar_value)
+from external import run_vaspkit
+from pathutil import copy_asset
 
 
 def apply_vaspkit_kpoints(target_dir, kspace_val):
     if str(kspace_val).strip() in ["0", "0.0", ""]:
-        subprocess.run(['vaspkit'], cwd=target_dir, input="102\n1\n1 1 1\n", text=True, capture_output=True)
+        ok, msg = run_vaspkit(target_dir, "102\n1\n1 1 1\n")
     else:
-        subprocess.run(['vaspkit'], cwd=target_dir, input=f"102\n2\n{kspace_val}\n", text=True, capture_output=True)
-
-
-def read_incar_value(incar_path, key):
-    """读 INCAR 里某个键的生效值（只看未注释的行，取最后一次出现），找不到返回 None。
-
-    会去掉行尾的 `(...)` 说明文字：VASP 不把括号当注释，但我们的模板里普遍用
-    `LREAL = .FALSE.  (Projection operators: automatic)` 这种写法，取值时不该
-    把说明文字也算进去。
-    """
-    p = Path(incar_path)
-    if not p.exists():
-        return None
-    pattern = re.compile(rf"^\s*{re.escape(key)}\s*=\s*([^#!\n]+)", re.IGNORECASE)
-    val = None
-    try:
-        with open(p, 'r', encoding='utf-8', errors='ignore') as f:
-            for line in f:
-                m = pattern.match(line)
-                if m:
-                    raw = m.group(1)
-                    raw = raw.split('(')[0]          # 去掉行内括号说明（可能重复出现）
-                    val = raw.strip()
-    except OSError:
-        return None
-    return val
+        ok, msg = run_vaspkit(target_dir, f"102\n2\n{kspace_val}\n")
+    if not ok:
+        print(f"  [!] vaspkit 生成 KPOINTS 失败: {msg}")
+    return ok
 
 
 def potcar_recommended_encut(potcar_path):
@@ -149,13 +130,14 @@ def deploy_single_cell_calc(target_dir, base_dir, spin_choice, user_inputs, pare
     """
     target_dir.mkdir(parents=True, exist_ok=True)
 
-    # 1. 组装 POTCAR 与 KPOINTS
-    subprocess.run(['vaspkit'], cwd=target_dir, input="103\n", text=True, capture_output=True)
+    # 1. 组装 POTCAR 与 KPOINTS（失败不崩溃，预检会拦住缺失 POTCAR）
+    ok_pot, msg_pot = run_vaspkit(target_dir, "103\n")
+    if not ok_pot:
+        print(f"  [!] vaspkit 生成 POTCAR 失败: {msg_pot}")
     apply_vaspkit_kpoints(target_dir, user_inputs.get('kspace', '0'))
 
-    # 2. 拷贝集群 Slurm 作业脚本
-    if (base_dir / "vasp_slurm.sh").exists() and base_dir.resolve() != target_dir.resolve():
-        shutil.copy2(base_dir / "vasp_slurm.sh", target_dir / "vasp_slurm.sh")
+    # 2. 拷贝集群 Slurm 作业脚本（安全拷贝，源==目标时跳过）
+    copy_asset(base_dir / "vasp_slurm.sh", target_dir / "vasp_slurm.sh")
 
     # 3. 处理 INCAR：继承母版 vs 全新模板
     parent_incar = base_dir / "INCAR"
@@ -167,12 +149,14 @@ def deploy_single_cell_calc(target_dir, base_dir, spin_choice, user_inputs, pare
     except OSError:
         _same_incar = False
     if inherit_parent_incar and parent_incar.exists() and parent_incar.stat().st_size > 0:
-        if _same_incar:
-            pass                     # 原位模式：源就是目标，无需复制
-        else:
-            shutil.copy2(parent_incar, target_incar)
+        if not _same_incar:
+            copy_asset(parent_incar, target_incar)
     else:
-        subprocess.run(['vaspkit'], cwd=target_dir, input="01\n101\nMGPUSR\n", text=True, capture_output=True)
+        ok_inc, msg_inc = run_vaspkit(target_dir, "01\n101\nMGPUSR\n")
+        if not ok_inc:
+            print(f"  [!] vaspkit 生成 INCAR 模板失败: {msg_inc}（将创建空白 INCAR 后写入显式参数）")
+    if not target_incar.exists():
+        target_incar.touch()
 
     # 4. 解析目标 POSCAR 结构
     p_elements, p_counts, p_has_tm, _, p_only_metals = parse_poscar(target_dir / "POSCAR")
@@ -215,11 +199,13 @@ def deploy_single_cell_calc(target_dir, base_dir, spin_choice, user_inputs, pare
 
     to_disable = []
 
-    # POTCAR ENMAX 动态修正（若未显式指定 ENCUT）
+    # POTCAR ENMAX 动态修正：只有用户和母版 INCAR 都没有显式 ENCUT 时才自动补
     if 'encut' not in user_inputs:
-        _enc = potcar_recommended_encut(target_dir / "POTCAR")
-        if _enc:
-            overrides['ENCUT'] = _enc
+        _existing_encut = read_incar_value(target_incar, "ENCUT") or read_incar_value(parent_incar, "ENCUT")
+        if not _existing_encut:
+            _enc = potcar_recommended_encut(target_dir / "POTCAR")
+            if _enc:
+                overrides['ENCUT'] = _enc
 
     # 5.5) 纯金属体系：自动切到金属展宽（ISMEAR=1），SIGMA 交互确认（默认 0.2）
     #      放在自旋分支之前 —— 纯金属无论开不开自旋都按金属展宽处理。
@@ -228,27 +214,28 @@ def deploy_single_cell_calc(target_dir, base_dir, spin_choice, user_inputs, pare
         overrides['ISMEAR'] = 1
         overrides['SIGMA'] = f"{metal_sigma:g}"
 
-    # 6. 处理自旋极化与 MAGMOM 重排
+    # 6. 处理自旋极化与 MAGMOM 重排（用户选择开自旋时，纯金属同样保持 ISPIN=2）
     if spin_choice == 'y':
-        if p_only_metals:
-            overrides['ISPIN'] = 1
-            to_disable.extend(['MAGMOM', 'LDAU', 'LDAUTYPE', 'LDAUL', 'LDAUU', 'LDAUJ'])
-        else:
-            shared_u_dict = {el: data['u_default'] for el, data in TM_DATA.items()}
-            if parent_ldauu_vals and len(parent_ldauu_vals) == len(p_elements):
-                for el, u_val_str in zip(p_elements, parent_ldauu_vals):
-                    try:
-                        shared_u_dict[el] = float(u_val_str)
-                    except ValueError:
-                        pass
+        shared_u_dict = {el: data['u_default'] for el, data in TM_DATA.items()}
+        if parent_ldauu_vals and len(parent_ldauu_vals) == len(p_elements):
+            for el, u_val_str in zip(p_elements, parent_ldauu_vals):
+                try:
+                    shared_u_dict[el] = float(u_val_str)
+                except ValueError:
+                    pass
 
-            mag_str, ldaul, ldauu, ldauj = setup_magmom_and_u(p_elements, p_counts, p_has_tm, context_name="Relax-Cell", u_dict=shared_u_dict)
-            overrides['ISPIN'] = 2
-            # 无过渡金属时 setup_magmom_and_u 返回空串，绝不能写出无值的 MAGMOM 行
-            if mag_str:
-                overrides['MAGMOM'] = mag_str
-            if p_has_tm:
-                overrides.update({'LDAU': ".TRUE.", 'LDAUTYPE': 2, 'LDAUL': ldaul, 'LDAUU': ldauu, 'LDAUJ': ldauj})
+        mag_str, ldaul, ldauu, ldauj = setup_magmom_and_u(
+            p_elements, p_counts, p_has_tm, context_name="Relax-Cell", u_dict=shared_u_dict)
+        overrides['ISPIN'] = 2
+        if mag_str:
+            overrides['MAGMOM'] = mag_str
+        else:
+            # 非过渡金属（如 Na 金属）：开自旋时显式给零初始磁矩，避免 VASP 默认 MAGMOM=1
+            overrides['MAGMOM'] = " ".join(f"{c}*0" for c in p_counts)
+        if p_has_tm:
+            overrides.update({'LDAU': ".TRUE.", 'LDAUTYPE': 2, 'LDAUL': ldaul, 'LDAUU': ldauu, 'LDAUJ': ldauj})
+        else:
+            to_disable.extend(['LDAU', 'LDAUTYPE', 'LDAUL', 'LDAUU', 'LDAUJ'])
     else:
         overrides['ISPIN'] = 1
         to_disable.extend(['MAGMOM', 'LDAU', 'LDAUTYPE', 'LDAUL', 'LDAUU', 'LDAUJ'])

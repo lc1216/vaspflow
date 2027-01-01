@@ -115,10 +115,13 @@ def _load_deletion_order_file(file_path: Path, chosen_el: str):
         return None
 
 
-def _run_site_energy_guided_workflow(base_dir, atoms, chosen_el, user_inputs, parent_ldauu_vals, spin_choice):
+def _run_site_energy_guided_workflow(base_dir, atoms, chosen_el, user_inputs, parent_ldauu_vals, spin_choice, out_root=None):
     """按不等价点位能量分级引导的梯度分层剥离全流程"""
-    sym_dir = base_dir / f"sym_{chosen_el}"
-    defect_dir = base_dir / f"defect_{chosen_el}"
+    # base_dir 始终是母版（INCAR/POTCAR/脚本）所在目录；out_root 是用户指定的输出目录。
+    # 二者分开，避免把 args[0] 当母版目录读取而找不到输入文件。
+    out_root = Path(out_root) if out_root is not None else base_dir
+    sym_dir = out_root / f"sym_{chosen_el}"
+    defect_dir = out_root / f"defect_{chosen_el}"
 
     print("\n" + "=" * 95)
     print(f" 🧪 【不等价点位能量分级引导脱嵌流水线】 ➡️ 目标元素: 【{chosen_el}】")
@@ -195,11 +198,14 @@ def _run_site_energy_guided_workflow(base_dir, atoms, chosen_el, user_inputs, pa
                 deploy_single_cell_calc(sub_path, base_dir, spin_choice, user_inputs, parent_ldauu_vals, inherit_parent_incar=True)
                 print(f"  [√] 单空位环境部署完成: ./{sym_dir.name}/{sub_name}/ (移除全局第 #{info['rep_idx']+1} 号原子)")
 
-            sub_choice = input(f"\n[?] 是否自动向 Slurm 提交这 {total_sites_count} 个单空位任务以计算位点能量? (y/n, 默认 y): ").strip().lower() or 'y'
-            if sub_choice == 'y':
+            if TaskSubmitter.confirm_submit(
+                    f"\n[?] 是否自动向 Slurm 提交这 {total_sites_count} 个单空位任务以计算位点能量? (y/n, 默认 y): "):
                 sym_queue = [(f"{chosen_el}{s_i}_vac", sym_dir / f"{chosen_el}{s_i}_vac", f"Site_{s_i}") for s_i in range(1, total_sites_count + 1)]
-                TaskSubmitter.submit_batch(sym_queue, "vasp_slurm.sh")
-                print(f"\n[!] 提示: 各位点单空位作业已提交至集群。请等待其收敛完毕后，再次运行本命令即可自动读取能量并进入第二阶段（分层累计扣取）！")
+                submitted = TaskSubmitter.submit_batch(sym_queue, "vasp_slurm.sh")
+                if submitted:
+                    print(f"\n[√] 已提交 {len(submitted)}/{len(sym_queue)} 个单空位作业。请等待其收敛完毕后，再次运行本命令即可自动读取能量并进入第二阶段（分层累计扣取）！")
+                else:
+                    print(f"\n[-] 没有作业被成功提交（--no-submit / 自检拦截 / 调度失败），详见上方输出。")
                 return
             else:
                 print(f"\n[*] 任务已生成至 ./{sym_dir.name}/，请手动计算收敛后重新运行。")
@@ -399,6 +405,9 @@ def run_defect_workflow(args=None):
 
     unique_elements = sorted(list(set(atoms.get_chemical_symbols())))
 
+    master_folder_name = args[0] if args and len(args) > 0 else "defect"
+    master_path = base_dir / master_folder_name
+
     if mode_sel == "3":
         print(f"\n当前超胞包含的可用元素列表: {', '.join(unique_elements)}")
         while True:
@@ -406,11 +415,12 @@ def run_defect_workflow(args=None):
             if chosen_el in unique_elements:
                 break
             print(f"[-] 错误: 元素 '{chosen_el}' 不存在于当前结构中，请重新输入。")
-        _run_site_energy_guided_workflow(base_dir, atoms, chosen_el, user_inputs, parent_ldauu_vals, spin_choice)
+        print(f"  [*] 输出目录: {master_path}/ (母版读取仍来自当前目录)")
+        _run_site_energy_guided_workflow(base_dir, atoms, chosen_el, user_inputs,
+                                         parent_ldauu_vals, spin_choice,
+                                         out_root=master_path)
         return
 
-    master_folder_name = args[0] if args and len(args) > 0 else "defect"
-    master_path = base_dir / master_folder_name
     master_path.mkdir(exist_ok=True)
 
     if mode_sel == "1":

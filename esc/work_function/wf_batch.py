@@ -12,6 +12,8 @@ from .wf import (read_poscar_geometry, detect_vacuum_axis, ask_gga,
                  strip_paren_descriptions)
 from .wf_report import _read_fermi, _structure_of, _find_series
 from core import inspect_dir as inspect_calc_dir, STATE_OK
+from external import run_vaspkit
+from pathutil import copy_asset, copy_asset_if_nonempty
 from ui import TaskSubmitter
 
 WF_INHERIT = ["INCAR", "POTCAR", "KPOINTS", "vasp_slurm.sh", "CHGCAR"]
@@ -51,20 +53,16 @@ def setup_one_wf(src_dir: Path, target: str = "wf", gga: str = None,
     axis_idx, axis_name, max_gap = detect_vacuum_axis(cell, cart)
     tdir = src_dir / target
     tdir.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(src, tdir / "POSCAR")
+    copy_asset_if_nonempty(src, tdir / "POSCAR")
 
     for name in WF_INHERIT:
-        s = src_dir / name
-        if s.exists() and s.stat().st_size > 0:
-            shutil.copy2(s, tdir / name)
+        copy_asset_if_nonempty(src_dir / name, tdir / name)
 
     pot = tdir / "POTCAR"
     if not pot.exists() or pot.stat().st_size == 0:
-        try:
-            subprocess.run(["vaspkit"], cwd=tdir, input="103\n", text=True,
-                           capture_output=True, timeout=180)
-        except Exception as exc:
-            log(f"  [!] {src_dir.name}: vaspkit 生成 POTCAR 失败: {exc}")
+        ok_pot, msg_pot = run_vaspkit(tdir, "103\n", timeout=180)
+        if not ok_pot:
+            log(f"  [!] {src_dir.name}: vaspkit 生成 POTCAR 失败: {msg_pot}")
 
     overrides = {
         "NSW": 0,
@@ -148,6 +146,7 @@ def run_wf_batch_workflow(args=None):
         elif not a.startswith("-"):
             root = Path(a)
 
+    no_submit = no_submit or (not TaskSubmitter.SUBMIT_ENABLED)
     print("\n" + "=" * 92)
     print(f" ⚡ VASPFLOW WF BATCH: 批量功函数计算  ➡️  {root.resolve()}")
     print("=" * 92)
@@ -212,18 +211,25 @@ def run_wf_batch_workflow(args=None):
     if no_submit:
         print("[i] 按 --no-submit，不提交作业")
     elif made:
-        ans = input(f"\n[?] 是否提交这 {len(made)} 个 wf 作业？(y/n, 回车默认 y): ").strip().lower() or "y"
-        if ans == "y":
+        if TaskSubmitter.confirm_submit(f"\n[?] 是否提交这 {len(made)} 个 wf 作业？(y/n, 回车默认 y): "):
             submitted = 0
+            failed = 0
             for d in made:
                 scr = d / _target / "vasp_slurm.sh"
                 if not scr.exists():
                     print(f"  [!] {d.name}: 缺少 vasp_slurm.sh，跳过")
+                    failed += 1
                     continue
                 jid = TaskSubmitter.submit_job(d / _target, "vasp_slurm.sh",
                                                 desc=f"WF {d.name}")
-                print(f"      {d.name:<14s} -> Job {jid}")
-                submitted += 1
-            print(f"\n[√] 已提交 {submitted} 个作业")
+                if jid:
+                    print(f"      {d.name:<14s} -> Job {jid}")
+                    submitted += 1
+                else:
+                    print(f"      {d.name:<14s} -> 未提交成功")
+                    failed += 1
+            print(f"\n[√] 已提交 {submitted} 个作业" + (f"，{failed} 个失败" if failed else ""))
+            if failed:
+                return 1
             print("    算完后运行:  python vaspflow.py wf report " + str(root))
     return 0

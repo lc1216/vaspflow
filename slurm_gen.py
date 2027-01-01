@@ -56,6 +56,10 @@ DEFAULT_CONFIG = {
     "pin_node": True,
     # 墙钟
     "walltime": "72:00:00",
+    # 分区（分区队列）；None 表示沿用各模板内置的旧分区
+    "partition": None,
+    # LOBSTER 后处理脚本的内存申请；None 表示沿用旧模板的 "350G"
+    "lobster_mem": None,
     # 环境行：追加在 ulimit 之后（可选）
     "prelude": [],
     # 整体替换"2. 环境配置"整段（可选）。
@@ -77,6 +81,10 @@ CONFIG = dict(DEFAULT_CONFIG)
 
 
 def _config_paths():
+    # 机器配置专用环境变量优先；兼容旧的 VASPFLOW_CONFIG（若它指向工具配置会在加载时忽略）
+    machine_env = os.environ.get("VASPFLOW_MACHINE_CONFIG")
+    if machine_env:
+        yield Path(machine_env)
     env = os.environ.get("VASPFLOW_CONFIG")
     if env:
         yield Path(env)
@@ -103,7 +111,18 @@ def _load_config(verbose=True):
         if not p.is_file():
             continue
         try:
-            cfg = _deep_merge(cfg, json.loads(p.read_text(encoding='utf-8')))
+            data = json.loads(p.read_text(encoding='utf-8'))
+            if not isinstance(data, dict):
+                raise ValueError("配置根节点必须是 JSON 对象")
+            # 兼容误把工具配置（.vaspflow.json，含 tools 段）设成 VASPFLOW_CONFIG 的情况
+            if "tools" in data and not any(k in data for k in (
+                    "vasp_exe", "vasp_bin_dir", "launcher", "account",
+                    "account_from_node", "pin_node", "walltime", "partition",
+                    "lobster_mem", "prelude",
+                    "env_block", "type_labels")):
+                print(f"[!] {p} 看起来是外部工具配置（.vaspflow.json），已跳过机器配置加载")
+                continue
+            cfg = _deep_merge(cfg, data)
             src = str(p.resolve())
             break
         except Exception as e:                       # noqa: BLE001
@@ -138,13 +157,24 @@ def _apply_machine_profile(text, script_type="cpu"):
     _EXE_RE = r'(?m)^(VASP_EXE=")([^"]*)(")'
     _EXE_COMMENTED_RE = r'(?m)^(#\s*VASP_EXE=")([^"]*)(")'
 
+    # 继承来的脚本不知道类型：若所有非空 vasp_exe 都指向同一目录，可安全派生 bin_dir
+    if not bin_dir and script_type is None:
+        _dirs = {posixpath.dirname(str(v).replace("\\", "/"))
+                 for v in (cfg.get('vasp_exe') or {}).values() if v}
+        if len(_dirs) == 1:
+            bin_dir = next(iter(_dirs))
+
     if exe_by_type:
-        def _retarget_typed(m):
+        # 生效行使用用户配置的完整可执行文件名；被注释的备用行（如 vasp_gam）只换目录
+        def _retarget_active(m):
+            return f'{m.group(1)}{exe_by_type}{m.group(3)}'
+
+        def _retarget_commented(m):
             new_path = posixpath.join(posixpath.dirname(exe_by_type),
                                       posixpath.basename(m.group(2)))
             return f'{m.group(1)}{new_path}{m.group(3)}'
-        text = re.sub(_EXE_RE, _retarget_typed, text)
-        text = re.sub(_EXE_COMMENTED_RE, _retarget_typed, text)
+        text = re.sub(_EXE_RE, _retarget_active, text)
+        text = re.sub(_EXE_COMMENTED_RE, _retarget_commented, text)
 
     elif bin_dir:
         def _retarget_guarded(m):
@@ -178,6 +208,11 @@ def _apply_machine_profile(text, script_type="cpu"):
     # 4) 是否钉节点（-w）
     if cfg.get('pin_node', True) is False:
         text = re.sub(r'(?m)^#SBATCH -w \S+.*$', '# 未固定节点（pin_node=false）', text)
+
+    # 4.5) 分区（-p）
+    part = cfg.get('partition')
+    if part:
+        text = re.sub(r'(?m)^#SBATCH -p \S+', f'#SBATCH -p {part}', text)
 
     # 5) 墙钟
     if cfg.get('walltime'):
@@ -316,7 +351,8 @@ def _parse_scontrol_node(node_name):
         'alloc_gpus': 0,
         'gpu_type': 'None',
         'state': 'unknown',
-        'partition': 'debug'
+        'partition': 'debug',
+        'threads_per_core': 0
     }
     try:
         res = subprocess.run(["scontrol", "show", "node", node_name], capture_output=True, text=True)
@@ -326,6 +362,9 @@ def _parse_scontrol_node(node_name):
             
             m_cpu = re.search(r'CPUTot=(\d+)', text)
             if m_cpu: info['total_cpus'] = int(m_cpu.group(1))
+
+            m_tpc = re.search(r'ThreadsPerCore=(\d+)', text)
+            if m_tpc: info['threads_per_core'] = int(m_tpc.group(1))
 
             m_acpu = re.search(r'CPUAlloc=(\d+)', text)
             if m_acpu: info['alloc_cpus'] = int(m_acpu.group(1))
@@ -557,9 +596,15 @@ def get_cluster_hardware_summary():
         alloc_cpu = slurm_info['alloc_cpus']
         idle_cpu = max(0, tot_cpu - alloc_cpu)
         
-        # 物理核数计算：默认基于超线程架构（物理核 = 总逻辑核的一半）
-        # 未开启超线程时逻辑线程数即为物理核数（旧实现的 //2 会把核数少算一半）
-        phy_cores = native_hw['physical_cores'] if native_hw['threads_per_core'] >= 2 else max(1, tot_cpu)
+        # 物理核数按“该节点自己的 CPUTot / ThreadsPerCore”计算（不能拿登录节点的
+        # lscpu 结果套到所有节点）；只有 Slurm 没有返回时才退回本机探测值。
+        node_tpc = slurm_info.get('threads_per_core') or 0
+        if slurm_info['total_cpus'] > 0:
+            if node_tpc <= 0:
+                node_tpc = native_hw['threads_per_core'] if len(node_names) == 1 else 1
+            phy_cores = max(1, tot_cpu // max(1, node_tpc))
+        else:
+            phy_cores = native_hw['physical_cores'] if native_hw['threads_per_core'] >= 2 else max(1, tot_cpu)
 
         tot_gpu = slurm_info['total_gpus'] if slurm_info['total_gpus'] > 0 else native_hw['gpus']
         alloc_gpu = slurm_info['alloc_gpus']
@@ -968,6 +1013,9 @@ def generate_slurm_script(script_type="cpu"):
         'w90': 'Wannier90 能带插值计算 (VASP 6.6.0)'
     }
     
+    if script_type.lower() not in type_map:
+        print(f"[-] 未知的脚本类型 '{script_type}'；可选: {', '.join(type_map)}")
+        return 1
     label = (CONFIG.get('type_labels') or {}).get(
         script_type.lower(), type_map.get(script_type.lower(), 'CPU 标准计算'))
     
@@ -1124,3 +1172,4 @@ def generate_slurm_script(script_type="cpu"):
     else:
         print(f"    • CPU 并行核数: {req_cpus} (严格对齐物理核心数，发挥超线程最佳性能)")
     print("=" * 105 + "\n")
+    return 0

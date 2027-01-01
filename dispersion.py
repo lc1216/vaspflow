@@ -148,7 +148,7 @@ def apply_dispersion(overrides, to_disable, value, incar_path=None, log=print):
 
     if incar_path is not None:
         try:
-            from opt.common import read_incar_value
+            from core import read_incar_value
             gga = (read_incar_value(incar_path, "GGA") or "").upper()
         except Exception:
             gga = ""

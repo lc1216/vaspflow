@@ -7,9 +7,13 @@ import subprocess
 import numpy as np
 from pathlib import Path
 
-from core import parse_poscar, setup_magmom_and_u, smart_modify_incar, TM_DATA, TRANSITION_METALS, NON_METALS, detect_vacuum_axis, hubbard_l_token
+from core import (parse_poscar, setup_magmom_and_u, smart_modify_incar, TM_DATA,
+                  TRANSITION_METALS, NON_METALS, detect_vacuum_axis, hubbard_l_token,
+                  read_poscar_geometry)
 from .common import (apply_vaspkit_kpoints, resolve_metal_smearing,
                      potcar_recommended_encut, read_incar_value, ask_ibrion, suggest_ibrion)
+from pathutil import copy_asset
+from external import run_vaspkit
 from ui import TaskSubmitter
 
 
@@ -18,14 +22,13 @@ from ui import TaskSubmitter
 MIN_SLAB_VACUUM = 8.0
 
 
-def find_ancestor_file(base_dir, name, max_up=4, prefer_parent=True):
+def find_ancestor_file(base_dir, name, max_up=4, prefer_parent=False):
     """查找母版文件。
 
-    `prefer_parent=True`（默认）时**从上级开始**向下找：../name、../../name，最后才 ./name。
-    原因：原位模式下当前目录里往往已经有一份**上次运行生成的** INCAR /
-    vasp_slurm.sh，若"当前目录优先"，就会把那份产物当成母版继续继承下去
-    （典型症状：ALGO / NELM 明明母版是 Normal / 200，结果继承了上一轮的
-    Fast / 90）。母版在本级、上级没有该文件时仍会回退到 ./name。
+    默认**当前目录优先**：./name、../name、../../name ……，找不到再逐级向上。
+    这样当前目录显式放置的 INCAR/KPOINTS/vasp_slurm.sh 始终是权威来源，
+    不会被上级目录同名文件悄悄覆盖；只有本地缺失时才回退继承上级母版。
+    `prefer_parent=True` 仅保留给确实需要绕过本地产物的特殊场景。
 
     典型布局：Mo/{INCAR,POSCAR,...} 是体相母版；Mo/001/ 放表面模型，\n    Mo/001/o/H2O/ 这类三层嵌套也能向上找到母版（max_up 默认 4）。
     """
@@ -162,8 +165,9 @@ def run_surf_opt_workflow(args=None):
     与 `cell` 一致：**不带目录名时原位生成**（直接写当前目录），带目录名才隔离输出。
     """
     base_dir = Path(".")
-    target_folder = args[0] if (args and len(args) > 0) else None
-    in_place = target_folder is None
+    from pathutil import first_positional
+    target_folder = first_positional(args, None)
+    in_place = target_folder is None or target_folder == "."
     target_dir = base_dir if in_place else base_dir / target_folder
 
     print("\n" + "=" * 90)
@@ -184,39 +188,18 @@ def run_surf_opt_workflow(args=None):
         else:
             print("[-] 错误: 当前目录下未检测到有效的表面模型文件！")
             print("    👉 请将构建好的表面结构命名为 POSCAR_surf 或 POSCAR 后重新运行。")
-            return
+            return 1
 
     print(f"[*] 成功定位表面结构源文件: {src_structure.name}")
     print(f"[*] 正在从输入结构中流式解耦晶格几何...")
 
-    with open(src_structure, 'r', encoding='utf-8', errors='ignore') as f:
-        raw_lines = [l.strip() for l in f if l.strip()]
-
-    scale = float(raw_lines[1])
-    cell = np.array([[float(x) for x in raw_lines[i].split()] for i in range(2, 5)]) * scale
-
-    line5 = raw_lines[5].split()
-    if line5[0].isalpha():
-        surf_elements = line5
-        surf_counts = [int(x) for x in raw_lines[6].split()]
-        start_idx = 7
-    else:
-        surf_counts = [int(x) for x in line5]
-        surf_elements = [f"X{i+1}" for i in range(len(surf_counts))]
-        start_idx = 6
-
-    if raw_lines[start_idx].lower().startswith('s'):
-        start_idx += 1
-    coord_type = raw_lines[start_idx].lower()
-    start_idx += 1
+    # 统一走 core 的 POSCAR 解析内核（支持空标题行 / VASP4 / Selective dynamics / 负标度）
+    cell, surf_elements, surf_counts, coords_cart = read_poscar_geometry(src_structure)
+    if cell is None or coords_cart is None:
+        print(f"[-] 错误: 无法解析结构文件 {src_structure}！")
+        return 1
 
     total_atoms = sum(surf_counts)
-    raw_coords = np.array([[float(x) for x in raw_lines[start_idx + i].split()[:3]] for i in range(total_atoms)])
-
-    if coord_type.startswith('d') or coord_type.startswith('f'):
-        coords_cart = np.dot(raw_coords, cell)
-    else:
-        coords_cart = raw_coords * scale
 
     # 2. 自动检测真空层所在轴
     vac_axis_idx, vac_axis_name, max_gap = detect_vacuum_axis(cell, coords_cart)
@@ -231,7 +214,7 @@ def run_surf_opt_workflow(args=None):
                   f"（低于判定阈值 {MIN_SLAB_VACUUM:.1f} Å）。")
             print("    👉 体相结构请用 cell/geo；确属表面模型的话请在法向补齐真空层，")
             print("       或显式命名为 POSCAR_surf 后重试（该名字不做真空层校验）。")
-            return
+            return 1
         print(f"    [√] 真空层校验通过（{max_gap:.3f} Å ≥ {MIN_SLAB_VACUUM:.1f} Å），按平板模型继续。")
 
     axis_coords = coords_cart[:, vac_axis_idx]
@@ -307,19 +290,19 @@ def run_surf_opt_workflow(args=None):
     dest_poscar = target_dir / "POSCAR"
 
     if in_place:
-        # 原位模式：目标就是当前目录
+        # 原位模式：目标就是当前目录；拷贝而不是移动，保留 POSCAR_surf 母版
         if src_structure.name == "POSCAR_surf":
-            shutil.move(str(src_structure), str(dest_poscar))
-            print("  [+] 已将 【POSCAR_surf】 重命名为 ./POSCAR（原位生成）")
+            copy_asset(src_structure, dest_poscar)
+            print("  [+] 已从 【POSCAR_surf】 复制为 ./POSCAR（原位生成，源文件保留）")
         else:
             print("  [+] 原位模式：直接在当前目录就地重写 POSCAR（注入 Selective dynamics）")
     elif fallback_from_poscar:
         # 回退场景：母版 POSCAR 还要留给 cell/geo 等流程，复制而不是移动
-        shutil.copy2(src_structure, dest_poscar)
+        copy_asset(src_structure, dest_poscar)
         print(f"  [+] 已从 【POSCAR】 复制表面结构至: ./{target_folder}/POSCAR（原 POSCAR 保留）")
     else:
-        shutil.move(str(src_structure), str(dest_poscar))
-        print(f"  [+] 已将 【POSCAR_surf】 移动并重命名为: ./{target_folder}/POSCAR")
+        copy_asset(src_structure, dest_poscar)
+        print(f"  [+] 已将 【POSCAR_surf】 复制为: ./{target_folder}/POSCAR（源文件保留）")
 
     write_selective_poscar(
         output_path=dest_poscar,
@@ -334,7 +317,9 @@ def run_surf_opt_workflow(args=None):
 
     # 5. POTCAR 与 KPOINTS 自动生成
     print(f"\n  [*] 正在 [{where}] 调用 vaspkit (103) 生成匹配 POTCAR...")
-    subprocess.run(['vaspkit'], cwd=target_dir, input="103\n", text=True, capture_output=True)
+    ok, msg = run_vaspkit(target_dir, "103\n")
+    if not ok:
+        print(f"  [!] vaspkit 生成 POTCAR 失败: {msg}")
 
     kspace_input = input("  [?] 请输入表面体系 K-Spacing (单位 2*pi/A, 回车默认 0.04, 输入 0 为单 Gamma): ").strip() or "0.04"
     apply_vaspkit_kpoints(target_dir, kspace_input)
@@ -394,8 +379,8 @@ def run_surf_opt_workflow(args=None):
     print("-" * 70)
 
     # 6. INCAR 继承与调整
-    # 母版 INCAR：优先当前目录，其次向上（典型是 ../INCAR —— 表面模型放在
-    # Mo/001/ 里，体相母版在 Mo/）。这样在 001/ 里跑 surf 也能继承到母版参数。
+    # 母版 INCAR：当前目录优先（显式放好的 INCAR 不被上级覆盖），本地缺失再
+    # 逐级向上继承（典型是 ../INCAR —— 表面模型放在 Mo/001/ 里，体相母版在 Mo/）。
     parent_incar = find_ancestor_file(base_dir, "INCAR") or (base_dir / "INCAR")
     dest_incar = target_dir / "INCAR"
     if parent_incar.exists() and parent_incar.resolve() != dest_incar.resolve():
@@ -539,7 +524,7 @@ def run_surf_opt_workflow(args=None):
     _src_sbatch = find_ancestor_file(base_dir, "vasp_slurm.sh") or (base_dir / "vasp_slurm.sh")
     _dst_sbatch = target_dir / "vasp_slurm.sh"
     if _src_sbatch.exists() and _src_sbatch.resolve() != _dst_sbatch.resolve():
-        shutil.copy2(_src_sbatch, _dst_sbatch)
+        copy_asset(_src_sbatch, _dst_sbatch)
 
     print("\n" + "=" * 90)
     print(f"[√] 🎉 表面模型弛豫环境构建完毕！执行路径: {target_dir.resolve()}/")
@@ -547,6 +532,6 @@ def run_surf_opt_workflow(args=None):
 
     # 统一使用 TaskSubmitter 提交
     if (target_dir / "vasp_slurm.sh").exists():
-        sub_choice = input("\n[?] 是否立即调用 sbatch 提交表面弛豫作业？ (y/n, 回车默认 y): ").strip().lower() or 'y'
-        if sub_choice == 'y':
+        if TaskSubmitter.confirm_submit("\n[?] 是否立即调用 sbatch 提交表面弛豫作业？ (y/n, 回车默认 y): "):
             TaskSubmitter.submit_job(target_dir, "vasp_slurm.sh", desc="SURF Slab Relaxation")
+    return 0

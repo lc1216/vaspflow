@@ -109,13 +109,19 @@ def check_dir(path) -> list:
     """返回 [(level, message)]；level 为 'fatal' 或 'warn'。"""
     d = Path(path)
     issues = []
-    poscar = d / "POSCAR" if (d / "POSCAR").exists() else d / "CONTCAR"
+    # 母版结构优先 CONTCAR，但必须是“存在且非空”；空 POSCAR 不能遮蔽有效 CONTCAR
+    def _usable(p: Path) -> bool:
+        try:
+            return p.is_file() and p.stat().st_size > 0
+        except OSError:
+            return False
+    poscar = d / "CONTCAR" if _usable(d / "CONTCAR") else d / "POSCAR"
     incar = d / "INCAR"
     potcar = d / "POTCAR"
 
     names, counts = parse_poscar(poscar)
     if not names or not counts:
-        issues.append(("warn", f"{poscar.name} 读不到元素名/计数行，跳过结构检查"))
+        issues.append(("fatal", f"缺少有效的 POSCAR/CONTCAR（{poscar.name} 为空或无法解析元素/计数行），无法核对输入"))
         return issues
 
     # ---- 1. POSCAR 名称行与计数行个数 ----
@@ -131,10 +137,10 @@ def check_dir(path) -> list:
     # ---- 2. POTCAR 与 POSCAR 的元素顺序 ----
     titles = parse_potcar_titles(potcar) if potcar.exists() else []
     if not titles:
-        if potcar.exists():
+        if potcar.exists() and potcar.stat().st_size > 0:
             issues.append(("warn", "POTCAR 里没解析到 TITEL 行（格式异常？）"))
         else:
-            issues.append(("warn", "没有 POTCAR，无法核对元素顺序"))
+            issues.append(("fatal", "缺少有效的 POTCAR（空文件或不存在），VASP 无法运行"))
     else:
         if len(titles) != len(counts):
             issues.append((

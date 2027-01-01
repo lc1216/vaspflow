@@ -15,6 +15,8 @@ except ImportError:
     ASE_AVAILABLE = False
 
 from core import parse_poscar, setup_magmom_and_u, get_fft_grid_from_outcar, smart_modify_incar, TM_DATA
+from external import run_vaspkit
+from errors import VaspflowError
 
 
 def run_neb1_workflow(args=None, target_base=None):
@@ -26,8 +28,7 @@ def run_neb1_workflow(args=None, target_base=None):
     print("======================================================================================")
     
     if not ASE_AVAILABLE:
-        print("[-] 核心错误: 结构衍生功能强依赖 ASE 模块，请先执行: pip install ase")
-        sys.exit(1)
+        raise VaspflowError("核心错误: 结构衍生功能强依赖 ASE 模块，请先执行: pip install ase")
         
     if Path("CONTCAR").exists() and Path("CONTCAR").stat().st_size > 0:
         src_structure = Path("CONTCAR")
@@ -36,8 +37,7 @@ def run_neb1_workflow(args=None, target_base=None):
         src_structure = Path("POSCAR")
         print(f"  [-] 警告: 未找到 CONTCAR，降级采用当前目录下的初始结构: ./POSCAR")
     else:
-        print("[-] VASPFLOW 错误: 当前执行目录下未检测到任何有效的 CONTCAR 或 POSCAR 引导结构！")
-        sys.exit(1)
+        raise VaspflowError("VASPFLOW 错误: 当前执行目录下未检测到任何有效的 CONTCAR 或 POSCAR 引导结构！")
         
     print(f"[*] 正在从母版 【{src_structure}】 中解耦晶格拓扑并建立原子索引库...")
     atoms = ase_read(str(src_structure))
@@ -114,7 +114,7 @@ def run_neb1_workflow(args=None, target_base=None):
                 iline_clean = iline.split('#')[0].split('!')[0].strip()
                 if '=' in iline_clean:
                     k, v = map(str.strip, iline_clean.split('=', 1))
-                    if k.upper() == 'ISPIN' and v == '2':
+                    if k.upper() == 'ISPIN' and v.split() and v.split()[0].split('(')[0] == '2':
                         parent_has_spin = True
                     if k.upper() == 'LDAUU':
                         parent_ldauu = v.split()
@@ -156,12 +156,16 @@ def run_neb1_workflow(args=None, target_base=None):
             shutil.copy2("vasp_slurm.sh", target_dir / "vasp_slurm.sh")
         
         print(f"  [*] 正在 [{target_dir}] 子目录下唤醒 vaspkit (103) 自动组装缺陷态 POTCAR...")
-        subprocess.run(['vaspkit'], cwd=target_dir, input="103\n", text=True, capture_output=True)
+        ok, msg = run_vaspkit(target_dir, "103\n")
+        if not ok:
+            print(f"  [!] vaspkit 生成 POTCAR 失败: {msg}")
         print(f"  [*] 正在 [{target_dir}] 子目录下唤醒 vaspkit 自动重构 KPOINTS (注入参数: {k_input_val})...")
         if str(k_input_val).strip() in ["0", "0.0"]:
-            subprocess.run(['vaspkit'], cwd=target_dir, input="102\n1\n1 1 1\n", text=True, capture_output=True)
+            ok, msg = run_vaspkit(target_dir, "102\n1\n1 1 1\n")
         else:
-            subprocess.run(['vaspkit'], cwd=target_dir, input=f"102\n2\n{k_input_val}\n", text=True, capture_output=True)
+            ok, msg = run_vaspkit(target_dir, f"102\n2\n{k_input_val}\n")
+        if not ok:
+            print(f"  [!] vaspkit 生成 KPOINTS 失败: {msg}")
         
         p_elements, p_counts, p_has_tm, _, p_only_metals = parse_poscar(target_dir / "POSCAR")
         

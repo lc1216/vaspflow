@@ -7,6 +7,8 @@ import shutil
 import subprocess
 from pathlib import Path
 
+from check import check_dir, format_issues
+
 
 # =========================================================================
 # 提交前脚本后处理钩子（由入口层注入，保持 ui 与具体领域解耦）
@@ -168,6 +170,8 @@ def job_is_running(job_id, retries=3, retry_interval=5):
          其它失败（控制节点抖动等）会重试，仍然失败则保守地按"仍在运行"
          处理并打印警告，绝不静默推进流水线。
     """
+    if job_id is None or str(job_id).strip().lower() in ("", "none", "?"):
+        return False
     attempts = max(1, int(retries))
     for attempt in range(attempts):
         try:
@@ -185,7 +189,8 @@ def job_is_running(job_id, retries=3, retry_interval=5):
         if res.returncode == 0:
             for row in (res.stdout or "").strip().splitlines()[1:]:
                 tokens = row.split()
-                if tokens and tokens[0] == str(job_id):
+                if tokens and (tokens[0] == str(job_id)
+                               or tokens[0].startswith(str(job_id) + "_")):
                     return True
             return False
         if attempt < attempts - 1:
@@ -234,8 +239,23 @@ class TaskSubmitter:
         cls.SUBMIT_ENABLED = enabled
         if not enabled:
             print("\n" + "=" * 90)
-            print(" ⚠️  [DRY-RUN 模式已激活]: 流程将完整生成所有配置与目录，但不会向 Slurm 派发任何作业 (--no-submit)")
+            print(" [!] [DRY-RUN 模式已激活]: 流程将完整生成所有配置与目录，但不会向 Slurm 派发任何作业 (--no-submit)")
             print("=" * 90)
+
+    @classmethod
+    def confirm_submit(cls, prompt="[?] 是否立即提交作业？ (y/n, 回车默认 y): ", default="y"):
+        """交互确认是否提交；--no-submit 下不再询问，非交互 EOF 安全返回 False。"""
+        if not cls.SUBMIT_ENABLED:
+            print("  [~] [--no-submit] 跳过提交确认（环境已生成，不向 Slurm 提交）")
+            return False
+        try:
+            raw = input(prompt).strip().lower()
+        except (EOFError, KeyboardInterrupt, OSError):
+            print("\n  [!] 非交互环境无法确认提交，已取消提交（目录与脚本已生成）。")
+            return False
+        if not raw:
+            return str(default).lower() in ("y", "yes")
+        return raw in ("y", "yes")
 
     @staticmethod
     def extract_job_id(stdout_text: str) -> str:
@@ -277,11 +297,11 @@ class TaskSubmitter:
         if key in cls._CHECK_CACHE:
             return cls._CHECK_CACHE[key]
         try:
-            from check import check_dir, format_issues
             issues = check_dir(work_dir)
         except Exception as exc:
-            issues = []
-            print(f"  [!] 输入自检模块不可用（跳过自检）: {exc}")
+            cls.LAST_CHECK_ERROR = f"输入自检模块异常，拒绝提交: {exc}"
+            print(f"  [-] 输入自检模块异常，已拒绝提交（fail-closed）: {exc}")
+            return False
         text = format_issues(issues)
         if text and verbose:
             print(text)
@@ -326,6 +346,14 @@ class TaskSubmitter:
                 print(f"      [-] 调度错误: {work_dir.name}/ 目录下未找到执行脚本 '{script_name}'！")
             return None
 
+        # 演练模式：不改写业务逻辑、不做交互预检，只按当前机器配置修正脚本后返回
+        if not cls.SUBMIT_ENABLED:
+            _apply_script_postprocessor(work_dir, script_name)
+            if verbose:
+                desc_tag = f" ({desc})" if desc else ""
+                print(f"      [~] [--no-submit] 环境已成功组装就绪，跳过作业提交: {work_dir.name}/{script_name}{desc_tag}")
+            return None
+
         # 提交前自检：POTCAR/POSCAR 顺序、MAGMOM 个数、f 元素 LDAUL 等
         if not cls._precheck(work_dir, verbose=verbose):
             if cls.LAST_CHECK_ERROR and not verbose:
@@ -334,13 +362,6 @@ class TaskSubmitter:
 
         # 提交前就地修正脚本（钩子由入口层注入；未注入 = 不改动任何东西）
         _apply_script_postprocessor(work_dir, script_name)
-
-        # 核心拦截：检测是否为 --no-submit 模式
-        if not cls.SUBMIT_ENABLED:
-            if verbose:
-                desc_tag = f" ({desc})" if desc else ""
-                print(f"      [~] [--no-submit] 环境已成功组装就绪，跳过作业提交: {work_dir.name}/{script_name}{desc_tag}")
-            return None
 
         # sbatch 必须在 PATH 里；找不到时给出明确原因，而不是抛一个古怪的 OSError
         sbatch_bin = shutil.which("sbatch")
@@ -378,9 +399,15 @@ class TaskSubmitter:
             print(f"      [-] 级联错误: {work_dir.name}/ 目录下缺少脚本 '{script_name}'！")
             return None
 
-        if not cls.SUBMIT_ENABLED or not parent_job_id:
+        if not cls.SUBMIT_ENABLED:
+            # 演练模式也要按当前机器配置修正复制来的脚本
+            _apply_script_postprocessor(work_dir, script_name)
             print(f"      [~] [--no-submit] 跳过级联依赖作业提交: {work_dir.name}/{script_name}")
             return None
+        if not parent_job_id:
+            print(f"      [-] 级联提交缺少父作业 Job ID，跳过: {work_dir.name}/{script_name}")
+            return None
+        _apply_script_postprocessor(work_dir, script_name)
 
         sbatch_bin = shutil.which("sbatch")
         if sbatch_bin is None:
@@ -407,7 +434,7 @@ class TaskSubmitter:
         """批量提交任务队列"""
         if not cls.SUBMIT_ENABLED:
             print("\n" + "-" * 90)
-            print("  ⚠️  [UI 统一调度中心 - DRY RUN]: 已激活 --no-submit，以下生成的子环境均不执行 sbatch:")
+            print("  [!] [UI 统一调度中心 - DRY RUN]: 已激活 --no-submit，以下生成的子环境均不执行 sbatch:")
             print("-" * 90)
             for name, c_dir, tag in job_queue:
                 # 即使不提交，也把脚本按当前机器配置修正好（用户随后手工 sbatch 也正确）
@@ -431,13 +458,22 @@ class TaskSubmitter:
         return success_records
 
     @staticmethod
-    def daemonize(listener_callback, *args, log_file: Path = Path("vaspflow_daemon.log"), **kwargs):
-        """统一后台 Double-fork 守护进程注入器 (若处于 --no-submit 模式则直接安全跳过守护)"""
+    def daemonize(listener_callback, *args, log_file: Path = Path("vaspflow_daemon.log"),
+                  local_only: bool = False, **kwargs):
+        """统一后台 Double-fork 守护进程注入器。
+
+        --no-submit 演练模式下：提交型守护（需要 sbatch / 等待 Slurm）直接跳过；
+        local_only=True 的纯本地批量任务（bader/chgspin 归集）仍应真实完成，
+        此时同步执行监听回调并写入同一日志文件。
+        """
+        log_file = Path(log_file)
+        if not TaskSubmitter.SUBMIT_ENABLED and local_only:
+            print(f"  [~] [--no-submit] 纯本地批量任务：在当前进程同步执行（日志: {log_file}）。")
+            listener_callback(*args, log_file_path=log_file, **kwargs)
+            return
         if not TaskSubmitter.SUBMIT_ENABLED:
             print(f"  [~] [--no-submit] 当前为非提交模式，自动取消注入后台守护监听进程。")
             return
-
-        log_file = Path(log_file)
         print(f"\n  🚀 正在将监听进程注入后台守护系统...")
         print(f"  📄 实时守护日志保存在: ./{log_file.name}")
 

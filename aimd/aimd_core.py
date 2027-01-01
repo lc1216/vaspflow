@@ -14,6 +14,7 @@ except ImportError:
     ASE_AVAILABLE = False
 
 from core import smart_modify_incar, parse_poscar, setup_magmom_and_u, TM_DATA
+from external import run_vaspkit
 from ui import TaskSubmitter
 
 
@@ -29,15 +30,20 @@ def write_poscar_without_velocity(src_structure, dest_poscar):
     if len(lines) < 8:
         return False
     try:
-        count_line = lines[6] if not lines[5].strip().replace("-", "").replace(".", "").isdigit() else lines[5]
-        counts = [int(x) for x in lines[6].split()]
+        first6 = lines[5].split()
+        if first6 and first6[0].isalpha():
+            counts = [int(x) for x in lines[6].split()]
+            scan_from = 7
+        else:
+            counts = [int(x) for x in first6]
+            scan_from = 6
     except Exception:
         return False
     n = sum(counts)
     coord_start = None
-    for k in range(7, min(len(lines), 12)):
+    for k in range(scan_from, min(len(lines), scan_from + 4)):
         s = lines[k].strip().lower()
-        if s.startswith(("direct", "cartesian")):
+        if s.startswith(("d", "c", "k", "f")) and "=" not in s and not s[:1].isdigit():
             coord_start = k + 1
             break
     if coord_start is None:
@@ -189,10 +195,14 @@ def run_aimd_workflow(args=None):
         shutil.copy2(base_dir / "vasp_slurm.sh", tp / "vasp_slurm.sh")
 
     print(f"  [*] 正在 [./{target_folder}] 子目录下调用 vaspkit (103) 生成匹配 POTCAR...")
-    subprocess.run(['vaspkit'], cwd=tp, input="103\n", text=True, capture_output=True)
+    ok, msg = run_vaspkit(tp, "103\n")
+    if not ok:
+        print(f"  [!] vaspkit 生成 POTCAR 失败: {msg}")
 
     print(f"  [*] 正在 [./{target_folder}] 子目录下配置 Gamma 单点 KPOINTS (1 1 1)...")
-    subprocess.run(['vaspkit'], cwd=tp, input="102\n1\n1 1 1\n", text=True, capture_output=True)
+    ok, msg = run_vaspkit(tp, "102\n1\n1 1 1\n")
+    if not ok:
+        print(f"  [!] vaspkit 生成 KPOINTS 失败: {msg}")
 
     parent_incar = base_dir / "INCAR"
     dest_incar = tp / "INCAR"
@@ -210,7 +220,7 @@ def run_aimd_workflow(args=None):
                     line_clean = line.split('#')[0].split('!')[0].strip()
                     if '=' in line_clean:
                         k, v = map(str.strip, line_clean.split('=', 1))
-                        if k.upper() == 'ISPIN' and v == '2':
+                        if k.upper() == 'ISPIN' and v.split() and v.split()[0].split('(')[0] == '2':
                             parent_has_spin = True
         except Exception:
             pass
@@ -296,6 +306,6 @@ def run_aimd_workflow(args=None):
     # 统一使用 TaskSubmitter 处理提交
     slurm_script = tp / "vasp_slurm.sh"
     if slurm_script.exists():
-        sub_choice = input("[?] 是否立即调用 sbatch 提交该作业？ (y/n, 回车默认 y): ").strip().lower() or 'y'
-        if sub_choice == 'y':
+        if TaskSubmitter.confirm_submit("[?] 是否立即调用 sbatch 提交该作业？ (y/n, 回车默认 y): "):
             TaskSubmitter.submit_job(tp, "vasp_slurm.sh", desc="AIMD Calculation")
+    return 0

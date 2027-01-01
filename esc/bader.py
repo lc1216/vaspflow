@@ -8,16 +8,10 @@ import shutil
 import subprocess
 from pathlib import Path
 from core import parse_poscar, smart_modify_incar, get_fft_grid_from_outcar, get_inherited_algo
+from pathutil import copy_asset, copy_asset_if_nonempty
 from ui import TaskSubmitter, job_is_running
 from .batch import is_batch_args, run_bader_batch, run_bader_vtst_batch
-
-# =====================================================================
-# 🛠️ VTST Scripts 路径配置中心
-# =====================================================================
-VTST_SCRIPTS_DIR = "/home/user/vasp/vtstscripts-1040"
-
-
-
+from errors import VaspflowError
 
 def get_bader_cmd():
     """解析 bader 执行程序：setup 配置 -> ~/.bashrc 别名 -> PATH。"""
@@ -46,14 +40,18 @@ def get_bader_cmd():
 
 
 def get_chgsum_script():
-    """动态检索 chgsum.pl 路径"""
-    custom_path = Path(VTST_SCRIPTS_DIR) / "chgsum.pl"
-    if custom_path.exists():
-        return str(custom_path)
+    """动态检索 chgsum.pl 路径：统一由 config 工具配置（环境变量/配置/PATH/常见位置）解析。"""
+    try:
+        from config import resolve as _resolve
+        got = _resolve("chgsum")
+        if got and got != "chgsum.pl" and Path(got).is_file():
+            return got
+    except Exception:
+        pass
     which_path = shutil.which("chgsum.pl")
     if which_path:
         return which_path
-    return str(custom_path)
+    return "chgsum.pl"
 
 
 def generate_bader_summary(tp, base_dir=None):
@@ -145,8 +143,7 @@ def run_bader_workflow(args):
 
     src_chgcar = base_dir / "CHGCAR"
     if not src_chgcar.exists() or src_chgcar.stat().st_size == 0:
-        print("[-] VASPFLOW 错误: 当前执行目录下未检测到关键的电荷密度资产 CHGCAR！")
-        sys.exit(1)
+        raise VaspflowError("VASPFLOW 错误: 当前执行目录下未检测到关键的电荷密度资产 CHGCAR！")
 
     print(f"[*] 正在复制电荷密度资产至隔离执行空间...")
     shutil.copy2(src_chgcar, tp / "CHGCAR")
@@ -250,6 +247,10 @@ def run_bader_vtst_workflow(args, deploy_only=False):
     has_aeccar_in_tp = (tp / "AECCAR0").exists() and (tp / "AECCAR2").exists() and (tp / "AECCAR0").stat().st_size > 0
 
     # 2. 若缺少资产，自动部署并提交任务
+    # 批量部署阶段只负责“缺资产时提交生成作业”，已有 AECCAR 不应在这里重复执行后处理
+    if deploy_only and (has_aeccar_in_base or has_aeccar_in_tp):
+        return None
+
     if not has_aeccar_in_base and not has_aeccar_in_tp:
         print(f"  [-] [前置检测] 当前目录下未检测到 AECCAR0 和 AECCAR2 资产！")
         print(f"  [*] 正在自动化构建生成全电子资产的高精自洽计算环境...")
@@ -261,14 +262,12 @@ def run_bader_vtst_workflow(args, deploy_only=False):
         # tp 与 base_dir 可能是同一个目录（例如在名为 bader_vtst 的目录里运行 bader_vtst），
         # 那时 copy2 会变成"复制到自身"，在 POSIX 上抛 SameFileError。
         if tp.resolve() != base_dir.resolve():
-            shutil.copy2(src_structure, tp / "POSCAR")
-
+            copy_asset_if_nonempty(src_structure, tp / "POSCAR")
             for f in ["POTCAR", "KPOINTS", "vasp_slurm.sh", "WAVECAR", "CHGCAR"]:
-                if (base_dir / f).exists() and (base_dir / f).stat().st_size > 0:
-                    shutil.copy2(base_dir / f, tp / f)
+                copy_asset_if_nonempty(base_dir / f, tp / f)
 
-        if (base_dir / "INCAR").exists():
-            shutil.copy2(base_dir / "INCAR", tp / "INCAR")
+        # 安全拷贝：即使 cwd 名字恰好等于 target_dir（tp==base_dir）也不会 SameFileError
+        copy_asset_if_nonempty(base_dir / "INCAR", tp / "INCAR")
 
         inherited_algo = get_inherited_algo()
         overrides = {

@@ -8,6 +8,7 @@ import subprocess
 from pathlib import Path
 from core import get_fft_grid_from_outcar, smart_modify_incar, get_inherited_algo
 from ui import TaskSubmitter, job_is_running
+from errors import VaspflowError
 
 
 def get_sigma_from_incar(incar_path="INCAR"):
@@ -99,28 +100,44 @@ def _parse_eigenval_structure():
     if start_line is None:
         return False, [], []
 
-    # 2. 连续读取该 k 点的所有能带行（序号必须严格递增 1,2,3...）
+    # 2. 逐个 k 点解析所有能带区块（不能只取第一个 k 点：
+    #    间接带隙体系的 VBM/CBM 往往不在同一个 k 点）
     up_bands = []
     dn_bands = []
     is_spin = False
-    expected_idx = 1
-    for line in lines[start_line:]:
-        parts = line.split()
-        if len(parts) not in (3, 5):
-            break
-        if not parts[0].isdigit() or int(parts[0]) != expected_idx:
-            break
-        if not _is_float(parts[1]):
-            break
+    def _consume_block(pos):
+        nonlocal is_spin
+        expected_idx = 1
+        while pos < len(lines):
+            parts = lines[pos].split()
+            if len(parts) not in (3, 5):
+                break
+            if not parts[0].isdigit() or int(parts[0]) != expected_idx:
+                break
+            if not _is_float(parts[1]):
+                break
+            if len(parts) == 5:
+                is_spin = True
+                up_bands.append({'idx': expected_idx, 'e': float(parts[1]), 'occ': float(parts[3]), 's': 'u'})
+                dn_bands.append({'idx': expected_idx, 'e': float(parts[2]), 'occ': float(parts[4]), 's': 'd'})
+            else:
+                up_bands.append({'idx': expected_idx, 'e': float(parts[1]), 'occ': float(parts[2]), 's': 'u'})
+            expected_idx += 1
+            pos += 1
+        return pos
 
-        if len(parts) == 5:
-            is_spin = True
-            up_bands.append({'idx': expected_idx, 'e': float(parts[1]), 'occ': float(parts[3]), 's': 'u'})
-            dn_bands.append({'idx': expected_idx, 'e': float(parts[2]), 'occ': float(parts[4]), 's': 'd'})
-        else:
-            up_bands.append({'idx': expected_idx, 'e': float(parts[1]), 'occ': float(parts[2]), 's': 'u'})
-        expected_idx += 1
-
+    # 先消费第一个 k 点区块，再继续查找后续 k 点
+    i = _consume_block(start_line)
+    while i < len(lines):
+        if i + 1 < len(lines):
+            k_parts = lines[i].split()
+            first_band = lines[i + 1].split()
+            if (len(k_parts) == 4 and all(_is_float(p) for p in k_parts)
+                    and len(first_band) in (3, 5)
+                    and first_band[0] == '1' and _is_float(first_band[1])):
+                i = _consume_block(i + 1)
+                continue
+        i += 1
     if not up_bands:
         return False, [], []
 
@@ -501,8 +518,11 @@ def run_fband_workflow(args):
             job_records.append((sub_name, tp, jid))
 
     if not job_records:
+        if not TaskSubmitter.SUBMIT_ENABLED:
+            print("[~] [--no-submit] 环境已生成，未提交任何 PARCHG 任务。")
+            return 0
         print("[-] 错误: 未能成功提交任何计算任务。")
-        return
+        return 1
 
     with open(log_file_path, "w", encoding="utf-8") as log:
         log.write(f"=== F-BAND 全自旋禁带监听初始化 ({time.strftime('%Y-%m-%d %H:%M:%S')}) ===\n")
@@ -584,8 +604,11 @@ def run_batch_parchg_workflow():
             job_records.append((sub_name, tp, jid))
 
     if not job_records:
+        if not TaskSubmitter.SUBMIT_ENABLED:
+            print("[~] [--no-submit] 环境已生成，未提交任何批量 PARCHG 任务。")
+            return 0
         print("[-] 错误: 没有成功提交任何批量 PARCHG 任务。")
-        return
+        return 1
 
     with open(log_file_path, "w", encoding="utf-8") as log:
         log.write(f"=== PARCHG 批量监听初始化 ({time.strftime('%Y-%m-%d %H:%M:%S')}) ===\n")
@@ -615,8 +638,7 @@ def run_single_parchg_workflow(args):
 
     ex_data = parse_parchg_bands(spin_t, band_t)
     if not ex_data:
-        print(f"[-] 错误：无法解析轨道 ({spin_t}, {band_t}) 的能带区间。请确认当前目录下存在有效的 EIGENVAL！")
-        sys.exit(1)
+        raise VaspflowError(f"错误：无法解析轨道 ({spin_t}, {band_t}) 的能带区间。请确认当前目录下存在有效的 EIGENVAL！")
 
     tp = Path(target_dir)
     tp.mkdir(exist_ok=True)
@@ -660,6 +682,6 @@ def run_parchg_workflow(args):
         print("[-] VASPFLOW 错误: PARCHG 参数不完整！")
         print("    单轨示例: python vaspflow.py parchg t vbm [输出文件夹名]")
         print("    批量示例: python vaspflow.py parchg batch")
-        sys.exit(1)
+        raise VaspflowError()
     else:
         run_single_parchg_workflow(args)
